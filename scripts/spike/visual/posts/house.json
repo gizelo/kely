@@ -1,0 +1,34 @@
+{
+  "id": "house",
+  "lang": "de",
+  "look": "editorial",
+  "brand": {
+    "name": "House of Smile",
+    "handle": "houseofsmile.de",
+    "background": "#F8F9F5",
+    "surface": "#E9EEDD",
+    "text": "#212518",
+    "accent": "#86AB36",
+    "headingFont": "Manrope",
+    "bodyFont": "Inter",
+    "logo": { "src": "../brands/house/logo.png", "lightOnly": true, "heightPx": 58, "wordmark": "House of Smile" },
+    "notes": "houseofsmile.de computed styles: Sora headings (no Cyrillic, so Manrope substitutes), Inter body, #F8F9F5 and #E9EEDD backgrounds, #212518 text, #86AB36 green. Logo: the site's 277x242 raster webp, converted to PNG; used only on light tones, wordmark elsewhere. The old Kely slide used a blue accent that is not on the site."
+  },
+  "slides": [
+    { "archetype": "cover", "slots": {
+      "eyebrow": "Zahnarztpraxis Heidelberg",
+      "headline": "Viele Fragen vor dem Zahnarzttermin?" } },
+    { "archetype": "list", "slots": {
+      "title": "Bei House of Smile",
+      "items": [
+        "Wir nehmen uns Zeit für Ihr Anliegen",
+        "Wir erklären Behandlungsmöglichkeiten",
+        "Wir sprechen auch über mögliche Alternativen"
+      ] } },
+    { "archetype": "cta", "slots": {
+      "headline": "Sie möchten Ihre Fragen persönlich besprechen?",
+      "body": "Vereinbaren Sie einen Termin in unserer Praxis in Heidelberg.",
+      "action": "Termin vereinbaren" } }
+  ],
+  "before": [ "../../../../output/playwright/house-a99890d8/slide-1.png" ]
+}

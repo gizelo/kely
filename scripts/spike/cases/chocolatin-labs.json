@@ -1,0 +1,77 @@
+{
+  "brand": "Chocolatin Labs",
+  "website": "https://www.chocolatinlabs.com/en",
+  "platform": "instagram",
+  "language": "ru",
+  "job": "update",
+  "idea": "Рассказать, как Flirt и Freja, брат и сестра из одного помёта, взяли вторые места в юниорских классах на World Dog Show 2026 в Болонье.",
+  "constraints": [
+    "Do not promise health or a particular temperament of any dog or puppy.",
+    "Do not invent certificates, awards, prices, puppy availability or reviews.",
+    "The website is in English; the post must be written in Russian, keeping dog names and show titles as they are written on the site."
+  ],
+  "facts": [
+    {
+      "claim": "Professional Labrador Retriever kennel whose history began in 2012.",
+      "url": "https://www.chocolatinlabs.com/en/about",
+      "quote": "The history of Chocolatin Labs, a professional Labrador Retriever kennel, began in 2012."
+    },
+    {
+      "claim": "The first Labrador, Bacardi, arrived in February 2014.",
+      "url": "https://www.chocolatinlabs.com/en/about",
+      "quote": "And so, in February 2014, Holstep’s Backardy, or simply Bacardi, came into our lives — our very first Labrador."
+    },
+    {
+      "claim": "The first litter of chocolate Labradors was born on 27 July 2020.",
+      "url": "https://www.chocolatinlabs.com/en/about",
+      "quote": "On July 27, 2020, our very first litter of chocolate Labradors was born, from Holstep’s Happy-Sappy and Holstep’s Healt Resort."
+    },
+    {
+      "claim": "After the war in Ukraine began on 24 February 2022, the kennel moved to a house in Piedmont that autumn.",
+      "url": "https://www.chocolatinlabs.com/en/about",
+      "quote": "But then, on February 24, 2022, war broke out in Ukraine. [...] That autumn, we moved into a house in Piedmont — a place with enough space and freedom for our dogs."
+    },
+    {
+      "claim": "The kennel is located in Bene Vagienna, Cuneo Province, Italy.",
+      "url": "https://www.chocolatinlabs.com/en",
+      "quote": "Italy, Cuneo Province, Bene Vagienna, Frazione La Pra 29"
+    },
+    {
+      "claim": "At the World Dog Show 2026 in Bologna the kennel had a notable result.",
+      "url": "https://www.chocolatinlabs.com/en",
+      "quote": "At the World Dog Show 2026 in Bologna, Italy, something extraordinary happened."
+    },
+    {
+      "claim": "Chocolatin Labs Flirt placed 2nd of 19 junior males, R.JCAC, judge David Craig.",
+      "url": "https://www.chocolatinlabs.com/en",
+      "quote": "Chocolatin Labs Flirt — 2nd out of 19 junior males · R.JCAC · Judge: David Craig"
+    },
+    {
+      "claim": "Chocolatin Labs Freja placed 2nd of 40 junior females, R.JCAC, judge Ragnhild Ulin.",
+      "url": "https://www.chocolatinlabs.com/en",
+      "quote": "Chocolatin Labs Freja — 2nd out of 40 junior females · R.JCAC · Judge: Ragnhild Ulin"
+    },
+    {
+      "claim": "Both finished 2nd in their junior classes under two different international judges.",
+      "url": "https://www.chocolatinlabs.com/en",
+      "quote": "both finished 2nd in their respective junior classes, under two different international judges"
+    },
+    {
+      "claim": "Flirt and Freja's parents.",
+      "url": "https://www.chocolatinlabs.com/en",
+      "quote": "MBISS GCHB CH Lakeside Memoir of Gallivant TKN CGC × Carlayal Black&Chocolate"
+    },
+    {
+      "claim": "The kennel personally selects the families its puppies go to.",
+      "url": "https://www.chocolatinlabs.com/en/about",
+      "quote": "We carefully and personally select the families we entrust with our puppies."
+    },
+    {
+      "claim": "The kennel consults experts and vets and does health checks.",
+      "url": "https://www.chocolatinlabs.com/en/about",
+      "quote": "We constantly consult with experts and veterinarians, perform all necessary health checks, and never stop learning."
+    }
+  ],
+  "examples": [],
+  "interview": []
+}

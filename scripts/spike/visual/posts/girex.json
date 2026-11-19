@@ -1,0 +1,49 @@
+{
+  "id": "girex",
+  "lang": "en",
+  "look": "block",
+  "brand": {
+    "name": "Girex",
+    "handle": "girex.io",
+    "background": "#0C0D0F",
+    "surface": "#18191C",
+    "text": "#F5F5F5",
+    "accent": "#0758FF",
+    "headingFont": "Manrope",
+    "bodyFont": "Inter",
+    "logo": { "src": "../brands/girex/logo.svg", "heightPx": 30, "wordmark": "GIREX" },
+    "notes": "girex.io computed styles: Manrope 800 headings, Inter body, #0C0D0F/#141414 backgrounds, #F5F5F5 text, #0758FF primary blue, #278CFF link blue. Logo: the site's own inline SVG, recoloured to currentColor."
+  },
+  "slides": [
+    { "archetype": "cover", "slots": {
+      "eyebrow": "Cross-border exchange",
+      "headline": "Cross-border money movement has a model behind it.",
+      "sub": "Here’s Girex’s: a P2P marketplace built around a simpler route." } },
+    { "archetype": "list", "slots": {
+      "title": "The model’s moving parts",
+      "items": [
+        "P2P marketplace: the starting point is peer to peer",
+        "Verified local merchants",
+        "Escrow-protected exchange",
+        "Any currency to any currency through a cross-border marketplace"
+      ] } },
+    { "archetype": "image", "slots": {
+      "eyebrow": "In development",
+      "headline": "A map alongside offer cards",
+      "caption": "Interface in development. Rates shown are example values, not current offers." },
+      "image": { "src": "../brands/girex/product-map.png", "alt": "Girex interface: offer cards next to a map of Prague", "focus": "18% 30%" } },
+    { "archetype": "quote", "slots": {
+      "eyebrow": "Before you choose",
+      "quote": "A useful question before any cross-border route: what is the exchange model, and what protections are stated?" } },
+    { "archetype": "cta", "slots": {
+      "headline": "Review the model before deciding whether it fits your transfer needs.",
+      "body": "Girex gives you a model to review.",
+      "action": "girex.io" } }
+  ],
+  "before": [
+    "../../../../output/playwright/girex-live/slide-1.png",
+    "../../../../output/playwright/girex-live/slide-2.png",
+    "../../../../output/playwright/girex-live/slide-3.png",
+    "../../../../output/playwright/girex-live/slide-4.png"
+  ]
+}
