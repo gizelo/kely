@@ -1,0 +1,41 @@
+{
+  "id": "chocolatin",
+  "lang": "ru",
+  "look": "editorial",
+  "brand": {
+    "name": "Chocolatin Labs",
+    "handle": "chocolatinlabs.com",
+    "background": "#F7EFE7",
+    "surface": "#EEE1D2",
+    "text": "#57422D",
+    "accent": "#DF6610",
+    "headingFont": "Montserrat",
+    "bodyFont": "Golos Text",
+    "logo": { "src": "../brands/chocolatin/logo.svg", "heightPx": 46, "wordmark": "Chocolatin Labs" },
+    "notes": "chocolatinlabs.com computed styles: Poppins 700 headings (no Cyrillic, so Montserrat substitutes), cream #F7EFE7, brown #977451 band, dark brown #57422D headings, orange #DF6610 button. Surface is a derived tint. Logo: the site's logo-full.svg, recoloured to currentColor."
+  },
+  "slides": [
+    { "archetype": "cover", "slots": {
+      "eyebrow": "Питомник в Италии",
+      "headline": "Что стоит узнать о питомнике шоколадных лабрадоров?",
+      "sub": "Краткое знакомство с Chocolatin Labs и его собаками." } },
+    { "archetype": "number", "slots": {
+      "eyebrow": "С чего всё началось",
+      "value": "2012",
+      "label": "История питомника началась в 2012 году",
+      "body": "Сегодня питомник находится в Италии и посвящён шоколадным лабрадорам-ретриверам." } },
+    { "archetype": "number", "slots": {
+      "eyebrow": "World Dog Show 2026",
+      "value": "2-е", "context": "из 19", "label": "Flirt, юниорский класс",
+      "value2": "2-е", "context2": "из 40", "label2": "Freja, юниорский класс",
+      "body": "Flirt и Freja — брат и сестра из одного помёта." } },
+    { "archetype": "cta", "slots": {
+      "headline": "Подробнее об истории питомника и его собаках — на сайте",
+      "action": "chocolatinlabs.com/en" } }
+  ],
+  "before": [
+    "../../../../output/playwright/chocolatin-8a5ff8dc/slide-1.png",
+    "../../../../output/playwright/chocolatin-8a5ff8dc/slide-2.png",
+    "../../../../output/playwright/chocolatin-8a5ff8dc/slide-3.png"
+  ]
+}

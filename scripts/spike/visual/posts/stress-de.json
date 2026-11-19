@@ -1,0 +1,59 @@
+{
+  "id": "stress-de",
+  "lang": "de",
+  "look": "index",
+  "brand": {
+    "name": "House of Smile",
+    "handle": "houseofsmile.de",
+    "background": "#F8F9F5",
+    "surface": "#E9EEDD",
+    "text": "#212518",
+    "accent": "#86AB36",
+    "headingFont": "Manrope",
+    "bodyFont": "Inter",
+    "logo": {
+      "src": "../brands/house/logo.png",
+      "lightOnly": true,
+      "heightPx": 58,
+      "wordmark": "House of Smile"
+    },
+    "notes": "Synthetic stress copy, not for publication: long German compounds at and beyond slot limits."
+  },
+  "slides": [
+    {
+      "archetype": "cover",
+      "slots": {
+        "eyebrow": "Stresstest Komposita",
+        "headline": "Kostenübernahmeerklärung und Behandlungsmöglichkeiten verständlich",
+        "sub": "Zahnfleischentzündungsbehandlung, Wurzelkanalbehandlung und Prophylaxemaßnahmen im Überblick."
+      }
+    },
+    {
+      "archetype": "list",
+      "slots": {
+        "title": "Implantatversorgungsmöglichkeiten",
+        "items": [
+          "Kieferorthopädische Behandlungsplanung",
+          "Parodontalbehandlungsbedürftigkeit feststellen",
+          "Zahnersatzversorgungsmöglichkeiten",
+          "Mundhygieneinstruktionen und Fluoridierungsmaßnahmen für Kinder und Jugendliche ab sechs Jahren"
+        ]
+      }
+    },
+    {
+      "archetype": "number",
+      "slots": {
+        "value": "12.500",
+        "label": "Absichtlich über dem Limit von fünf Zeichen",
+        "body": "Diese Folie soll fehlschlagen und zeigen, dass der Renderer Überläufe meldet statt still abzuschneiden."
+      }
+    },
+    {
+      "archetype": "quote",
+      "slots": {
+        "quote": "Dieser Text ist absichtlich viel zu lang für den Zitat-Slot: Er beschreibt Behandlungsmöglichkeiten, Kostenübernahmeerklärungen, Prophylaxemaßnahmen, Wurzelkanalbehandlungen und Zahnfleischentzündungsbehandlungen so ausführlich, dass selbst die kleinste erlaubte Schriftgröße nicht mehr reicht und der Renderer den Überlauf melden muss.",
+        "attribution": "Synthetischer Überlauftest"
+      }
+    }
+  ]
+}

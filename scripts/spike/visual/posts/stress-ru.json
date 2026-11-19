@@ -1,0 +1,30 @@
+{
+  "id": "stress-ru",
+  "lang": "ru",
+  "look": "block",
+  "brand": {
+    "name": "Chocolatin Labs",
+    "handle": "chocolatinlabs.com",
+    "background": "#F7EFE7",
+    "surface": "#EEE1D2",
+    "text": "#57422D",
+    "accent": "#DF6610",
+    "headingFont": "Montserrat",
+    "bodyFont": "Golos Text",
+    "logo": { "src": "../brands/chocolatin/logo.svg", "heightPx": 46, "wordmark": "Chocolatin Labs" },
+    "notes": "Synthetic stress copy, not for publication: long Russian words at slot limits."
+  },
+  "slides": [
+    { "archetype": "cover", "slots": {
+      "eyebrow": "Стресс-тест кириллицы",
+      "headline": "Высокопрофессиональная социализация щенков-лабрадоров",
+      "sub": "Достопримечательности, взаимоотношения и человеконенавистничество — длинные слова для проверки переносов." } },
+    { "archetype": "quote", "slots": {
+      "quote": "Ответственное разведение — это предварительное планирование, внимательность и последовательность на протяжении многих лет работы.",
+      "attribution": "Синтетическая цитата для теста" } },
+    { "archetype": "cta", "slots": {
+      "headline": "Узнайте больше о питомнике и его собаках",
+      "body": "Подробности — на официальном сайте питомника.",
+      "action": "chocolatinlabs.com/ru-version" } }
+  ]
+}
