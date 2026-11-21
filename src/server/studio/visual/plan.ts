@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { LANGUAGES, PLATFORMS, SLIDE_ICONS, SLIDE_MOTIFS, slotIssues, type Asset, type Brand, type Platform, type SlideSpec } from "../../../shared/studio";
+import { LANGUAGES, PLATFORMS, SLIDE_ICONS, SLIDE_MOTIFS, slotIssues, type Asset, type Brand, type BrandKit, type Platform, type SlideMotif, type SlideSpec } from "../../../shared/studio";
 import { AppError } from "../../errors";
 import { oneLine } from "../media/images";
 import { callModel, STUDIO_MODELS, type ModelMessage } from "../openai";
@@ -15,9 +15,9 @@ const ctaOut = z.object({ archetype: z.enum(["cta"]), eyebrow: text, headline: t
 const imageOut = z.object({ archetype: z.enum(["image"]), photo: text, picture: text, eyebrow: text, headline: text, caption: text }).strict();
 
 const textSlides = [coverOut, numberOut, quoteOut, listOut, ctaOut] as const;
-const planOutput = (withImages: boolean) => z.object({
+const planOutput = (withImages: boolean, motifs: readonly SlideMotif[] = SLIDE_MOTIFS) => z.object({
   format: z.enum(["single", "carousel"]),
-  motif: z.enum(SLIDE_MOTIFS),
+  motif: z.enum(motifs as [SlideMotif, ...SlideMotif[]]),
   slides: z.array(withImages ? z.union([...textSlides, imageOut]) : z.union(textSlides)),
 }).strict();
 
@@ -86,6 +86,9 @@ export function photosFrom(brandAssets: Asset[], brand: Pick<Brand, "name" | "we
   }));
 }
 
+/** The motifs the planner may pick: the family read from the brand's past posts, otherwise all of them. */
+export const motifsFor = (kit: Pick<BrandKit, "postStyle"> | null): readonly SlideMotif[] => kit?.postStyle?.decisions.motifs ?? SLIDE_MOTIFS;
+
 const handleOf = (context: PlanContext) => context.brand.kit?.handle || context.brand.website.replace(/^https?:\/\//u, "").replace(/\/$/u, "") || context.brand.name;
 
 export const SLIDE_PLAN_PROMPT = `You lay out one social media post as slides. Code renders the slides from fixed designer templates; you only choose a template (archetype) for each slide and write the text for its slots.
@@ -136,6 +139,7 @@ function userMessage(context: PlanContext) {
     `Platform: ${PLATFORMS[context.platform]}`,
     `Brand language: ${LANGUAGES[context.brand.language]}`,
     `Pictures: ${photos}`,
+    ...(motifsFor(context.brand.kit).length < SLIDE_MOTIFS.length ? [`Motifs that fit this brand's past posts (pick the motif from these only): ${motifsFor(context.brand.kit).join(", ")}`] : []),
     `Post text (data):\n<<<POST\n${context.finalText}\nPOST>>>`,
   ].join("\n\n");
 }
@@ -240,12 +244,17 @@ export type PlannedSlides = { slides: SlideSpec[]; canned: boolean; calls: numbe
  * shortening call with the list of problems; then the step fails with the remaining problems. Nothing is clipped.
  */
 export async function planSlides(ownerId: string | null, postId: string | null, context: PlanContext): Promise<PlannedSlides> {
-  const schema = planOutput(context.pictures);
+  const motifs = motifsFor(context.brand.kit);
+  const schema = planOutput(context.pictures, motifs);
+  const canned = () => {
+    const output = cannedPlanOutput(context.finalText, handleOf(context), context.pictures, context.photos.find(photo => photo.made)?.ref);
+    return motifs.includes(output.motif) ? output : { ...output, motif: motifs[0] };
+  };
   const config = STUDIO_MODELS.slides;
   const base: ModelMessage[] = [{ role: "developer", content: SLIDE_PLAN_PROMPT }, { role: "user", content: userMessage(context) }];
   const call = (step: string, messages: ModelMessage[]) => callModel({
     step, model: config.model, effort: config.effort, maxOutputTokens: config.maxOutputTokens, messages, schema,
-    ownerId, postId, cacheKey: `studio-slides-${postId ?? "adhoc"}`, canned: () => cannedPlanOutput(context.finalText, handleOf(context), context.pictures, context.photos.find(photo => photo.made)?.ref),
+    ownerId, postId, cacheKey: `studio-slides-${postId ?? "adhoc"}`, canned,
   });
 
   const first = await call("slides", base);

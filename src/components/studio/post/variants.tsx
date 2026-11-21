@@ -147,6 +147,7 @@ export function Variants({ post, brand, update, onRevise, onBack, openAt, onOpen
   return (
     <>
       <AnswersFold post={post} onChange={onRevise} />
+      {post.error?.step === "generate" && post.status === "variants_ready" && <div className="k-inline-error" role="alert"><span><b>Writing that version again didn&apos;t work.</b> {post.error.message} The three versions are as they were.</span></div>}
       <KelySays sub={setNote ?? undefined}>
         {variants.length === 3 ? "Three ways to tell it. Each rests on a different part of what you told me. The one you pick is open below." : `${variants.length === 1 ? "One way" : `${variants.length} ways`} to tell it. The one you pick is open below.`}
       </KelySays>

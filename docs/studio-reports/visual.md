@@ -2,6 +2,20 @@
 
 Area: `src/server/studio/visual/`, `src/components/studio/visual/`. Branch `revival/studio`, nothing committed.
 
+# Update 2026-11-21 (latest): slides and illustrations follow the style read from past posts
+
+When brand analysis has read the brand's published posts (`kit.postStyle`, from `brand/post-style.ts`), the visual side now uses two of its decisions. Without `postStyle`, prompts, schema and canned output are byte-for-byte what they were.
+
+- **Motif family.** `motifsFor(kit)` in `visual/plan.ts` returns `postStyle.decisions.motifs`, otherwise all five. The plan schema's `motif` enum is built from that list, so the model can only pick from the family. The user message gains one line naming the family, and only when it is narrowed. The fixed system prompt is unchanged, so it stays cacheable. Canned output always says `grid`; when `grid` is outside the family, the planner swaps in the family's first motif, so canned mode keeps working at $0.
+- **Illustration style.** `illustrationPrompt` now takes its `Style:` line from `illustrationStyleLine(kit, look)`. That function returns the posts' style (for example "hand-drawn illustration: loose ink…") when present, and otherwise the look's line. The local `LOOK_STYLE` table is gone, because the fallback lines in `ILLUSTRATION_STYLE_LINES` are the same text. The quote estimate is unaffected: the style lines are similar in length, and the 2,400-token output reserve dominates.
+- **Checked.**
+  - Ran a canned plan and printed the illustration prompt for Chocolatin Labs from `kely_revival`.
+    - As stored, with no `postStyle`: editorial line, motif `grid`.
+    - With a `postStyle` applied in memory from rounded, hand-drawn traits: the hand-drawn line and motif `orbit`.
+  - No local brand has `postStyle` yet, so that kit was not written to the database. No model calls were made, so $0 was spent.
+  - Two tests in `tests/studio-visual.test.ts` cover these paths. tsc is clean; the unit tests pass, 244/244.
+- **Not done.** No live check that the model honours the narrowed enum, because strict structured output and the zod parse both enforce it. The `lookApplied: false` case still uses the posts' illustration style, which is what `illustrationStyleLine` decides.
+
 # Update 2026-11-21 (later): live illustrations, switched on for local development
 
 ## The three live images

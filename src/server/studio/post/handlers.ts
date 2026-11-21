@@ -1,7 +1,7 @@
 import { brandStyle, unansweredRequired, type AnswersRequest, type ChooseRequest, type CreatePostRequest, type GenerateRequest, type PostResponse, type PostStatus, type QuestionsRequest, type TextRequest, type UpdatePostRequest } from "../../../shared/studio";
 import { AppError } from "../../errors";
-import { failPostStep, newRunId, runPostStepInBackground, startableFrom, startProgress, type StudioUser } from "../background";
-import { appendEvent, createPost, getVariant, lastPlatform, listVariants, postView, replaceOneVariant, replaceVariants, requireBrand, requirePost, updatePost } from "../store";
+import { failPostStep, logFailure, newRunId, runPostStepInBackground, startableFrom, startProgress, type StudioUser } from "../background";
+import { appendEvent, createPost, getVariant, lastPlatform, StaleRun, listVariants, postView, replaceOneVariant, replaceVariants, requireBrand, requirePost, updatePost } from "../store";
 import { renderSlides } from "../visual/handlers";
 import { knownQuestionIds } from "./canned";
 import { answered, materialItems } from "./material";
@@ -28,7 +28,8 @@ export async function startPost(user: StudioUser, input: CreatePostRequest): Pro
 /** PATCH /api/studio/posts/:id. The owner corrects the kind of post Kely inferred; it applies to the next questions and versions. */
 export async function updatePostDetails(user: StudioUser, postId: string, input: UpdatePostRequest): Promise<PostResponse> {
   const post = await requirePost(user.id, postId);
-  if (["generating", "rendering"].includes(post.status)) throw new AppError("invalid_state", "Wait until Kely finishes this step.", 409);
+  // The kind shapes the questions, so it changes only while they can be asked again.
+  startableFrom(post, ["draft", "questions_ready"], "questions");
   await updatePost(user.id, postId, { job: input.job, jobInferred: false }, [post.status]);
   await appendEvent(user.id, { postId, type: "post_job_changed", payload: { from: post.job, to: input.job, wasInferred: post.jobInferred } });
   return { post: await postView(user.id, postId) };
@@ -62,8 +63,11 @@ export async function swapRequiredQuestion(user: StudioUser, postId: string, que
   if (asked.swappedFrom) throw new AppError("swap_used", "Kely already asked this one another way. A short answer is enough, even a partial one.", 409);
   const brand = await requireBrand(user.id, post.brandId);
   const { question, canned } = await swapQuestion({ ownerId: user.id, post, brand }, asked);
-  const questions = post.questions.map(item => (item.id === questionId ? question : item));
-  const answers = post.answers.filter(answer => answer.questionId !== questionId);
+  // Re-read after the model call so a second, parallel swap of the same question cannot overwrite the first.
+  const latest = await requirePost(user.id, postId);
+  if (latest.questions.find(item => item.id === questionId)?.swappedFrom) throw new AppError("swap_used", "Kely already asked this one another way. A short answer is enough, even a partial one.", 409);
+  const questions = latest.questions.map(item => (item.id === questionId ? question : item));
+  const answers = latest.answers.filter(answer => answer.questionId !== questionId);
   await updatePost(user.id, postId, { questions, answers, canned: post.canned || canned }, from);
   await appendEvent(user.id, { postId, type: "question_swapped", payload: { questionId, fromPurpose: asked.purpose, toPurpose: question.purpose, canned } });
   return { post: await postView(user.id, postId) };
@@ -145,7 +149,15 @@ export async function rewriteOneVariant(user: StudioUser, postId: string, varian
     const current = await requirePost(user.id, postId);
     const brand = await requireBrand(user.id, current.brandId);
     const siblings = await listVariants(user.id, postId);
-    const written = await rewriteVariant({ ownerId: user.id, post: current, brand }, variant, siblings);
+    const written = await rewriteVariant({ ownerId: user.id, post: current, brand }, variant, siblings).catch(async (error: unknown) => {
+      // The three versions are intact, so a failed rewrite returns to them with the error instead of failing the post.
+      if (error instanceof StaleRun) throw error;
+      logFailure("rewriting a variant", { step: "generate", postId, runId }, error);
+      const message = error instanceof AppError ? error.message.slice(0, 500) : "Kely could not write this version again. The three versions are as they were.";
+      await updatePost(user.id, postId, { status: "variants_ready", progress: null, error: { step: "generate", code: error instanceof AppError && /^[a-z][a-z_]{0,59}$/u.test(error.code) ? error.code : "step_failed", message } }, ["generating"], runId);
+      return null;
+    });
+    if (!written) return;
     const stored = await replaceOneVariant(user.id, postId, variantId, written, runId);
     await updatePost(user.id, postId, { canned: current.canned || written.canned, status: "variants_ready", progress: null }, ["generating"], runId);
     await appendEvent(user.id, {
@@ -190,7 +202,7 @@ export async function updateFinalText(user: StudioUser, postId: string, input: T
   const from = startableFrom(post, ["text_final", "ready"], "render");
   const variant = await getVariant(user.id, postId, post.chosenVariantId);
   const redraw = input.redraw === true;
-  await updatePost(user.id, postId, { finalText: input.text, ...(redraw ? {} : { slides: null }), error: null, status: "text_final" }, from);
+  await updatePost(user.id, postId, { finalText: input.text, slides: redraw && post.slides ? { ...post.slides, stale: true } : null, error: null, status: "text_final" }, from);
   await appendEvent(user.id, {
     postId, type: "text_edited",
     payload: {

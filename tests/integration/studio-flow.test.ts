@@ -7,9 +7,6 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { Pool } from "pg";
 
-// The phase-2 flow features in canned mode: inferred kind and remembered platform, the one-time question swap,
-// rewriting a single version, recorded progress, and a text save that keeps the slides while they are redrawn.
-
 const adminUrl = process.env.KELY_STUDIO_TEST_ADMIN_URL ?? "postgresql://kely:kely_local_only@127.0.0.1:55432/postgres";
 const database = `kely_studio_test_${randomBytes(4).toString("hex")}`;
 const databaseUrl = Object.assign(new URL(adminUrl), { pathname: `/${database}` }).toString();
@@ -126,6 +123,8 @@ test("saving text with redraw keeps the slides on screen while they are planned 
   assert.equal(post.status, "rendering");
   assert.equal(post.finalText, "A new text for the post.");
   assert.deepEqual(post.slides?.assetIds, plan.assetIds);
+  // A failed redraw must not let the old plan be drawn again as if it matched the new text.
+  assert.equal(post.slides?.stale, true);
   assert.equal(post.progress?.step, "render");
   await settled(viewer.id, asked.id);
 });

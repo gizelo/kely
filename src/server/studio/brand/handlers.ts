@@ -14,8 +14,8 @@ export async function analyzeBrand(user: StudioUser, brandId: string, input: Ana
   const current = await requireBrand(user.id, brandId);
   const from = startableFrom(current, ["draft", "review", "ready"], "analyze");
   const runId = newRunId();
-  const progress = startProgress("analyze");
   const keepReady = current.status === "ready";
+  const progress = startProgress("analyze", keepReady ? { counts: { was_ready: 1 } } : {});
   await updateBrand(user.id, brandId, { status: "analyzing", runId, error: null, progress, ...(input.style ? { kit: withStyle(current, input.style) } : {}) }, from);
   void runBrandStepInBackground(user.id, brandId, runId, () => runAnalysis(user.id, brandId, { runId, keepOnShortfall: keepReady }), { progress, keepReady });
   return { brand: await brandView(user.id, brandId) };

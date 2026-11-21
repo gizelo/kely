@@ -9,6 +9,7 @@ import { useTabSignal } from "../tab-signal";
 import { Button, CannedStrip, InlineError, KelySays, Note, Toast, WaitPanel } from "../ui";
 import { startedAtOf, stagesFor } from "../progress";
 import { usePolling } from "../use-polling";
+import { LOOK_NAMES, PublishedPosts } from "./post-style";
 import { toBrandVM, type AssetVM, type BrandVM } from "../view";
 import { AddFact, brandImages, factCountFromSite, FactList, hostOf, ImageGrid, Logo, plain, styleOf, styleSummary, Swatches, UploadButton, VoiceControls } from "./parts";
 
@@ -329,9 +330,11 @@ function BrandPage({ brand, assets, onBrand, onAssets }: { brand: BrandVM; asset
           </div>
         )}
         {brand.kit && <ColourSave brand={brand} onSave={saveColors} saving={saving} />}
+        {brand.kit && <p className="ui-small muted">Slides use the {LOOK_NAMES[brand.kit.look]} look{brand.kit.postStyle?.decisions.lookApplied ? ", read from your published posts" : ""}.</p>}
         <ImageGrid assets={assets} busyId={busyImage} onToggle={asset => void toggleImage(asset)} />
         <div><UploadButton label="Add photos" kind="photo" multiple brandId={brand.id} onError={setError} onUploaded={({ asset }) => { onAssets([...assets, asset]); setToast("Photo added. Kely can put it on slides."); }} /></div>
       </section>
+      <PublishedPosts brandId={brand.id} look={brand.kit?.look ?? "editorial"} onBrandChanged={() => void api.getBrand(brand.id).then(next => onBrand(toBrandVM(next.brand))).catch(() => undefined)} />
       <Toast message={toast} onDone={clearToast} />
     </>
   );

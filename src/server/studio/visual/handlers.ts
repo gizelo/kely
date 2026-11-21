@@ -57,10 +57,10 @@ export async function renderSlides(user: StudioUser, postId: string, input: Rend
   const finalText = post.finalText;
   if (!finalText) throw new AppError("invalid_state", "Choose a variant before rendering slides.", 409);
   const current = post.slides;
-  if (input.slides && !current) throw new AppError("invalid_state", "Plan the slides before editing their text.", 409);
+  if (input.slides && (!current || current.stale)) throw new AppError("invalid_state", "Plan the slides before editing their text.", 409);
   if (input.slides && input.replan) throw new AppError("invalid_input", "Edit the text or plan again, not both at once.", 400);
   const edited = input.slides && current ? mergeEdits(current.slides, input.slides) : undefined;
-  const replan = input.replan === true || !current;
+  const replan = input.replan === true || !current || current.stale === true;
   const reason = replan ? "plan" : edited ? "edit" : input.look && input.look !== current?.look ? "look" : "again";
 
   const runId = newRunId();

@@ -425,6 +425,8 @@ export const slidePlanSchema = z.object({
   checks: z.array(z.array(slideCheckSchema).max(60)).max(6).optional(),
   /** One-line abstract subject the planner proposes for an optional generated illustration. */
   illustration: line(120).optional(),
+  /** The text changed after this plan was made; the next render plans again instead of drawing it. */
+  stale: z.literal(true).optional(),
 }).strict();
 export type SlidePlan = z.infer<typeof slidePlanSchema>;
 

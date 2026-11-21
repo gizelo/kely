@@ -134,7 +134,7 @@ function Slides({ post, brand, update, stale }: { post: PostVM; brand: BrandForP
             return (
               <figure key={index} className="k-slide-figure">
                 {asset
-                  ? <div className={`k-slide-frame${issue?.severity === "error" && !rendering ? " has-issue" : ""}${stale || rendering ? " is-stale" : ""}`}><img src={asset.url} alt={`Slide ${index + 1} of ${count}: ${ARCHETYPE[slide.archetype]}`} width={1080} height={1350} /></div>
+                  ? <div className={`k-slide-frame${issue?.severity === "error" && !rendering ? " has-issue" : ""}${stale || rendering || plan.stale ? " is-stale" : ""}`}><img src={asset.url} alt={`Slide ${index + 1} of ${count}: ${ARCHETYPE[slide.archetype]}`} width={1080} height={1350} /></div>
                   : <div className="k-slide-frame is-rendering" aria-hidden="true"><span className="k-skel" style={{ width: "50%" }} /><span className="k-skel" style={{ height: 30 }} /><span className="k-skel" style={{ width: "35%" }} /></div>}
                 <figcaption className="k-slide-cap">{index + 1} · {ARCHETYPE[slide.archetype]}{rendering ? (asset ? " · redrawing…" : " · drawing…") : issue?.severity === "error" ? ` · ${issue.message}` : ""}</figcaption>
               </figure>

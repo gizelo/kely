@@ -237,8 +237,9 @@ export async function setStepProgress(ownerId: string, target: { postId: string 
   else await pool.query("UPDATE studio_brand SET progress=$4, updated_at=now() WHERE id=$1 AND owner_id=$2 AND run_id=$3 AND status='analyzing'", [target.brandId, ownerId, runId, value]);
 }
 
-const POST_INTERRUPTED = `status='failed', error=jsonb_build_object('step', CASE status WHEN 'rendering' THEN 'render' ELSE 'generate' END, 'code', 'interrupted', 'message', 'This step stopped before it finished. Start it again.'), updated_at=now()`;
-const BRAND_INTERRUPTED = `status='failed', error=jsonb_build_object('step','analyze','code','interrupted','message','The analysis stopped before it finished. Start it again.'), updated_at=now()`;
+const POST_INTERRUPTED = `status='failed', error=jsonb_build_object('step', CASE status WHEN 'rendering' THEN 'render' ELSE 'generate' END, 'code', 'interrupted', 'message', 'This step stopped before it finished. Start it again.'), progress=NULL, updated_at=now()`;
+// A re-read of a confirmed brand carries counts.was_ready in its progress, so an interrupted one returns to ready.
+const BRAND_INTERRUPTED = `status=CASE WHEN progress->'counts'->>'was_ready' = '1' THEN 'ready' ELSE 'failed' END, progress=NULL, error=jsonb_build_object('step','analyze','code','interrupted','message','The analysis stopped before it finished. Start it again.'), updated_at=now()`;
 
 /** Posts of this owner (or this one post) left generating or rendering by a stopped server become failed, so the step can be started again. */
 export async function failInterruptedPosts(ownerId: string, postId?: string, olderThanSeconds = INTERRUPTED_AFTER_SECONDS) {

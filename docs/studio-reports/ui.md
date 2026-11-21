@@ -124,19 +124,30 @@ Open question for Robert: choosing a version with "With pictures" on starts the 
 
 Not verified: the questions screen with tappable options (this run's questions came without `options`), the writing-stopped and slides-failed screens (they need a failed model or render step), Instagram export, Russian and German brands, real screen readers.
 
-## Phase 2 (in progress, 21 November 2026)
+## Phase 2: server support for the new flow (21–22 November 2026)
 
-Built and green in `verify.sh --integration` (tsc clean, unit 242/242, studio integration 17/17 including the new `tests/integration/studio-flow.test.ts`), **not yet walked through live and not yet reviewed by `studio-reviewer`**:
+The contract in `docs/studio-architecture.md` describes all of this; here is what the interface gets from it.
 
-- Migration `025_studio_progress.sql` (applied to `kely_revival`): `progress` on post and brand, `title` and `job_inferred` on post.
-- Real progress: each long step records its stage, counts and run start under its run id (`setStepProgress`, `reportStage`, `reportCount` in `background.ts`); the wait panels show it and the elapsed time from the database, so a reload or another browser sees the same thing. The browser-side start time is gone.
-- Questions carry an owner-facing `why`; the model also returns the post's kind (when the owner did not pick one) and a short `title`.
-- `POST posts/:id/questions/:questionId/swap`: "I don't know" on a required question asks it another way once (`swap_used` on a second try).
-- `POST posts/:id/variants/:variantId/rewrite`: "Write this one again" for one version before a choice; the other two stay.
-- `PATCH posts/:id/text { text, redraw: true }`: the slides stay on screen and are planned again in the background, replaced when the new ones are drawn. Selective redraw of only the touched slides is not done.
-- `POST posts` without `platform` takes the last post's platform; without `job` Kely infers it; `PATCH posts/:id { job }` corrects it (the questions screen offers it and asks again).
-- A failed re-read of a confirmed brand keeps it ready and keeps its facts.
-- `unansweredRequired`, `isAnswered`, `gapsIn` and `linesToFacts` moved to `src/shared/studio.ts`; the client uses them.
-- Pages with the action bar get bottom room (120 px, 220 px at 390).
+| API need (rank) | Built | Interface |
+|---|---|---|
+| 1. Real progress | `progress` on post and brand (migration 025), written by each step under its run id (`reportStage`, `reportCount`), cleared at the end and by the interrupted sweeps | Wait panels for reading, writing, rewriting and slides mark the real stage with counts ("Found 9 angles", "1 of 3 done", "Opened 6 pages") and the elapsed time since the run started, the same after a reload or in another browser; the posts list shows "Writing · 1:12" |
+| 2. Slides follow the text | `PATCH posts/:id/text { redraw: true }` keeps the slides (marked `stale`) and plans new ones in the background; a failed redraw plans again on retry instead of drawing the old plan | One "Save and redraw the slides"; the old slides stay on screen, dimmed, until the new ones replace them. Redrawing only the touched slides is not built: every save is one plan call (about USD 0.01) |
+| 3. "I don't know" | `POST posts/:id/questions/:questionId/swap`, once per question (`swap_used`) | The required question shows "I don't know"; the owner's "I don't know" and the question asked another way appear as bubbles; the button is then disabled with the reason |
+| 4. Rewrite one version | `POST posts/:id/variants/:variantId/rewrite`, before a choice; a failed rewrite returns to the three with the error | "Write this one again" on the open version; the other two pitches stay on screen while it is written; the new one opens in the same place |
+| 5. Name and language from the site | not built | The brand check still offers both for correction |
+| 6. Kind of post and platform | `POST posts` without `job` (inferred with the questions) or `platform` (the last post's); `PATCH posts/:id { job }` while the questions can be asked again | The new-post form says Kely reads the kind from the idea; the questions screen says "Kely reads this as a launch for LinkedIn · change", which asks again for the chosen kind |
+| 7. Claims in the text | not built | Sources stay in the side column |
+| 8. Ready brand stays ready | a failed or interrupted re-read of a confirmed brand returns to `ready` and keeps its facts | The brand page shows "I couldn't read the site this time. Your facts, voice and pictures are as they were." |
+| 9. Partial results | partly (a failed rewrite keeps the three) | — |
+| 10. Title | `post.title` from the questions step | Headings and the posts list use it |
+| 11. Narrow view, shared rules | `unansweredRequired`, `isAnswered`, `gapsIn`, `linesToFacts` live in `src/shared/studio.ts`; the wire still sends the full view | The client maps to its view types on arrival as before |
+| 12. Slide fix choices | not built | Problems show as an outline and the check's message |
+| 13. "Why I ask" | `question.why` from the questions and the swap | Shown under each question |
 
-Left: the live walkthrough at 1400 and 390, `studio-reviewer` on the phase-2 diff, the contract update in `docs/studio-architecture.md`, and the brand-page control from the `brand-voice` session's report.
+Also: the brand page's "Your published posts" section (server by the `brand-voice` session) as specified in `docs/studio-reports/voice.md`: hint, "Add posts" for up to six images, thumbnails with "Don't use" / "Use again", one read per batch ("Reading your posts…"), the plain line of what was read, the stale, not-posts, failure and limit states; the look section says which look slides use. Pages with the floating action bar have room under the last content (120 px, 220 px at 390), checked by scrolling to the end at both widths.
+
+**Checks.** `verify.sh --integration`: tsc clean, unit 244/244, studio integration 17/17 (four in `tests/integration/studio-flow.test.ts`: inferred kind and remembered platform, the one-time swap, rewriting one version, a redraw that keeps the slides and marks them stale). Live walkthrough as a new user (`ui-p2-20261121-…@kely.test`, girex.io), screenshots `output/studio/ui/p2-*` at 1400 and 390, no horizontal scroll anywhere: reading with its live stage, brand check, three published posts read (Kely kept the Editorial look and chose soft 3D pictures), a question with its reason, "I don't know" and the question asked another way, writing with live stages, three pitches, "Write this one again" with the other two on screen, slides with pictures, a text save with the old slides dimmed while redrawn, export, posts list. This run's planner put the site's card photo on the picture slide, so no illustration was generated and the live-illustration path is not shown in these screenshots. Spend for phase 2: USD 0.089 (25 calls); whole database 1.4409 before, 1.5299 after.
+
+**Review.** `studio-reviewer` on the phase-2 diff found no scoping, spend-guard or run-id gaps. Fixed from its findings: a failed redraw could have been retried into a ready post with the old slides; the kind of post could be changed after the questions without asking them again; the interrupted sweep ignored "keep ready" and left `progress` set; the swap prompt carried model-written questions in its instructions (now data in the user message); two parallel swaps could both apply; a failed single rewrite sent the owner to the questions.
+
+**Not built, and why.** Selective slide redraw (needs a mapping from text lines to slide slots that the planner does not keep), claim positions in the text and slide fix choices (both need new planner and writer output), name and language from the site (the analysis would have to rename a brand the owner may already have named), the narrow view on the wire (pages already send only the narrow view; the JSON API still returns the full one).
