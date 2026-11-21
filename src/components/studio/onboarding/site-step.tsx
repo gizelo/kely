@@ -4,8 +4,7 @@ import { useState } from "react";
 import { USER_FACT_URL } from "../../../shared/studio";
 import { api, messageOf } from "../client";
 import { Button, FieldError } from "../ui";
-import { startedAt } from "../tab-signal";
-import { factLineCount, linesToFacts, MAX_FACTS, nameFromSite, normaliseSite, type BrandVM } from "../view";
+import { linesToFacts, MAX_FACTS, nameFromSite, normaliseSite, type BrandVM } from "../view";
 
 /**
  * Two ways in: a site address Kely reads, or a few lines about the product when there is no site or it won't open.
@@ -27,7 +26,6 @@ export function SiteStep({ brand, initialSite = "", tryAgainLabel = "Read my sit
       let id = brand?.id;
       if (id) await api.updateBrand(id, { website: url });
       else id = (await api.createBrand({ name: nameFromSite(url), website: url, language: "en", examples: [] })).brand.id;
-      startedAt.mark(`brand:${id}`);
       await api.analyzeBrand(id);
       window.location.assign(`/studio/brand/${id}`);
     } catch (failure) {
@@ -46,10 +44,9 @@ export function SiteStep({ brand, initialSite = "", tryAgainLabel = "Read my sit
     try {
       const url = normaliseSite(site) ?? "";
       const id = brand?.id ?? (await api.createBrand({ name: name.trim() || nameFromSite(url), website: url && brand ? url : "", language: "en", examples: [] })).brand.id;
-      const facts = linesToFacts(text, brand?.facts ?? [], "", USER_FACT_URL);
-      if (facts.length < factLineCount(text)) throw new Error(`Only ${facts.length} of those lines fit: a brand holds up to ${MAX_FACTS} facts. Shorten the text and try again.`);
+      const { facts, rejected } = linesToFacts(text, brand?.facts ?? []);
+      if (rejected > 0) throw new Error(`Only ${facts.length} of those lines fit: a brand holds up to ${MAX_FACTS} facts. Shorten the text and try again.`);
       await api.updateBrand(id, { facts: [...(brand?.facts ?? []), ...facts], ...(brand ? { website: "" } : {}) });
-      startedAt.mark(`brand:${id}`);
       await api.analyzeBrand(id);
       window.location.assign(`/studio/brand/${id}`);
     } catch (failure) {

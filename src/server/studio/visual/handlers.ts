@@ -2,7 +2,7 @@ import { zipSync } from "fflate";
 import { PDFDocument } from "pdf-lib";
 import type { Asset, Brand, ExportQuery, LookId, PostResponse, RenderRequest, SlideSpec } from "../../../shared/studio";
 import { AppError } from "../../errors";
-import { heartbeat, logFailure, newRunId, runPostStepInBackground, startableFrom, type StudioUser } from "../background";
+import { heartbeat, logFailure, newRunId, reportCount, reportStage, runPostStepInBackground, startableFrom, startProgress, type StudioUser } from "../background";
 import { appendEvent, createAsset, listAssets, postView, readAssetBytes, requireBrand, requirePost, updatePost } from "../store";
 import { createIllustration } from "./illustration";
 import { awaitsIllustration, MAX_NEW_PICTURES, photosFrom, placeableImages, planSlides } from "./plan";
@@ -64,7 +64,8 @@ export async function renderSlides(user: StudioUser, postId: string, input: Rend
   const reason = replan ? "plan" : edited ? "edit" : input.look && input.look !== current?.look ? "look" : "again";
 
   const runId = newRunId();
-  await updatePost(user.id, postId, { status: "rendering", runId, error: null }, from);
+  const progress = startProgress("render", replan ? {} : { stage: "render", counts: { reuse: 1 } });
+  await updatePost(user.id, postId, { status: "rendering", runId, error: null, progress }, from);
   void runPostStepInBackground(user.id, postId, runId, "render", async () => {
     const brand = await requireBrand(user.id, post.brandId);
     const look = input.look ?? current?.look ?? brand.kit?.look ?? "editorial";
@@ -76,6 +77,8 @@ export async function renderSlides(user: StudioUser, postId: string, input: Rend
     if (replan) {
       const photos = post.withPictures ? photosFrom(brandAssets, brand, postAssets, finalText) : [];
       const planned = await planSlides(user.id, postId, { finalText, platform: post.platform, brand, photos, pictures: post.withPictures });
+      const wanted = planned.slides.filter(awaitsIllustration).length;
+      if (wanted) reportStage("pictures", { slides: planned.slides.length, wanted, made: 0 });
       const filled = await fillIllustrations(user.id, postId, brand, look, planned.slides);
       slides = filled.slides;
       canned = planned.canned;
@@ -88,6 +91,7 @@ export async function renderSlides(user: StudioUser, postId: string, input: Rend
     } else {
       slides = edited ?? current!.slides;
     }
+    reportStage("render", { slides: slides.length });
     await heartbeat();
     const rendered = await renderForPost(user.id, postId, brand, brandAssets, renderAssets, slides, look, finalText);
     await heartbeat();
@@ -97,10 +101,10 @@ export async function renderSlides(user: StudioUser, postId: string, input: Rend
       const asset = await createAsset(user.id, { postId, kind: "slide", contentType: "image/png", bytes, meta: { index, width: SLIDE_WIDTH, height: SLIDE_HEIGHT, ...(post.canned || canned ? { canned: true } : {}) } });
       assetIds.push(asset.id);
     }
-    await updatePost(user.id, postId, { slides: { look, slides, assetIds, checks: rendered.checks }, canned: post.canned || canned, status: "ready" }, ["rendering"], runId);
+    await updatePost(user.id, postId, { slides: { look, slides, assetIds, checks: rendered.checks }, canned: post.canned || canned, status: "ready", progress: null }, ["rendering"], runId);
     const errors = rendered.checks.flat().filter(check => check.severity === "error").length;
     await appendEvent(user.id, { postId, type: edited ? "slide_text_edited" : "slides_rendered", payload: { reason, count: slides.length, look, milliseconds: rendered.milliseconds, errors, canned: post.canned || canned } });
-  });
+  }, progress);
   return { post: await postView(user.id, postId) };
 }
 
@@ -121,6 +125,7 @@ async function fillIllustrations(ownerId: string, postId: string, brand: Brand, 
       if (made >= cap) throw new AppError("illustration_cap", "Too many generated pictures for one post.", 422);
       const result = await createIllustration(ownerId, postId, brand, look, subject, "slide_illustration");
       made++;
+      reportCount("made");
       costUsd += result.costUsd;
       slides.push({ ...slide, image: { assetId: result.asset.id, alt: subject } });
     } catch (error) {

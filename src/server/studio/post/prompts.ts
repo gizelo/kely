@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { angleFormSchema, clicheCategorySchema, LANGUAGES, PLATFORMS, questionPurposeSchema, type Angle, type BrandStyle, type AngleForm, type Language, type Platform, type PostJob } from "../../../shared/studio";
+import { angleFormSchema, clicheCategorySchema, LANGUAGES, PLATFORMS, postJobSchema, questionPurposeSchema, type Angle, type BrandStyle, type AngleForm, type Language, type Platform, type PostJob } from "../../../shared/studio";
 import type { ModelMessage } from "../openai";
 import { speaker } from "./style";
 
@@ -10,10 +10,16 @@ import { speaker } from "./style";
 const sourcedOption = z.object({ label: z.string(), source: z.string(), source_text: z.string() }).strict();
 export type SourcedOption = z.infer<typeof sourcedOption>;
 
+const questionItem = z.object({ question: z.string(), purpose: questionPurposeSchema, use: z.string(), why: z.string(), owner_only: z.string(), options: z.array(sourcedOption) }).strict();
+
 export const questionsOutputSchema = z.object({
+  job: postJobSchema,
+  title: z.string(),
   subject_candidates: z.array(sourcedOption),
-  questions: z.array(z.object({ question: z.string(), purpose: questionPurposeSchema, use: z.string(), owner_only: z.string(), options: z.array(sourcedOption) }).strict()).min(3).max(3),
+  questions: z.array(questionItem).min(3).max(3),
 }).strict();
+
+export const swapOutputSchema = z.object({ question: questionItem }).strict();
 
 export const anglesOutputSchema = z.object({
   angles: z.array(z.object({ idea: z.string(), hook: z.string(), ref_id: z.string(), ref_quote: z.string(), takeaway: z.string(), missing: z.string(), form: angleFormSchema }).strict()).min(8).max(10),
@@ -82,7 +88,19 @@ const NATIVE_HINT: Record<Language, string> = {
 
 // ---------- Interview questions ----------
 
-export function questionsPrompt(language: Language, style: BrandStyle, job: PostJob): Prompt {
+const JOB_WORDS: Record<PostJob, string> = {
+  launch: "launch: something new people can use now",
+  case: "case: what happened for one customer",
+  hiring: "hiring: finding one specific person",
+  sales: "sales: one concrete offer",
+  expertise: "expertise: know-how from the work",
+  update: "update: news about the business that is none of the above",
+};
+
+const WHY_RULE = "- why: one short sentence to the owner, in the questions' language, on why you ask, in plain words (\"A real number is the line people remember.\"). Never mention the writer, the model, angles or material.";
+
+/** `job` null: Kely decides the kind of post from the idea in the same call. */
+export function questionsPrompt(language: Language, style: BrandStyle, job: PostJob | null): Prompt {
   const addressee = style.person === "founder"
     ? "addressed to the founder"
     : "addressed to the person answering for the company. They may be the owner or someone on the team: do not call them the founder and do not assume they founded the company; ask about \"you\", \"your team\" or the company by name";
@@ -91,7 +109,11 @@ export function questionsPrompt(language: Language, style: BrandStyle, job: Post
     developer: [
       `# Your task: ask ${speaker(style)} the three questions this post needs`,
       "",
-      `You are the brand's social media writer and designer. A writer will turn the facts above and three answers into a ${job} post. Find what is missing for the best possible post of this kind, and ask for exactly that: three things only the owner knows, without which the post would be weaker.`,
+      `You are the brand's social media writer and designer. A writer will turn the facts above and three answers into a ${job ?? "post"} post. Find what is missing for the best possible post of this kind, and ask for exactly that: three things only the owner knows, without which the post would be weaker.`,
+      "",
+      job
+        ? `## Step 0: kind and title\nThe owner chose the kind: give job "${job}". Give title: the post's subject in at most six words, in the language of the idea, no quotes, no full stop.`
+        : `## Step 0: kind and title\nDecide from the idea which kind of post this is and give it as job, one of: ${postJobSchema.options.map(option => JOB_WORDS[option]).join("; ")}. Then ask the questions for that kind. Give title: the post's subject in at most six words, in the language of the idea, no quotes, no full stop.`,
       "",
       "## Step 1: what could this post be about?",
       "List in subject_candidates the named products, features, offers, services, events or litters in the facts (or in the idea) that this post could plausibly be about. For an idea about a card feature, that is each card ability the facts name (for example top-up from a balance, phone payments, blocking the card). For each candidate give:",
@@ -108,12 +130,34 @@ export function questionsPrompt(language: Language, style: BrandStyle, job: Post
       "- Use the company's own names from the facts, so the owner sees you know the business.",
       "- purpose: subject (what exactly the post is about), detail (a concrete detail of it), who_for (who asked for it or who it is for, when the brief does not say), what_happened (one moment or event), result (what changed, for whom), number (one real figure), what_went_wrong (what was harder than expected), next_step (only for something new or time-bound the facts do not give, such as a price, a date, a reservation rule; never when the facts already name how to get in touch, book or buy).",
       "- owner_only: one English sentence on why only the owner can answer this and what the post loses without it. If you cannot say, a writer could answer it alone: replace the question.",
+      WHY_RULE,
       "- options: two to four tappable answers when the plausible answers are few and named in the facts or the idea, in the same form as subject_candidates (label, source, source_text). Never options that guess at numbers, dates, events, reasons or results; then an empty list. The owner can always type a free answer too.",
       "",
       `Write the questions and the labels in ${name}, the language the owner used for the idea, ${addressee}. Use the form of address natural for a business conversation in that language.`,
       "For each question also give, in one English sentence, what the writer will do with the answer.",
     ].join("\n"),
     user: "List the candidates, then write the three questions for this post.",
+  };
+}
+
+/** The owner said they do not know the answer: ask for the same kind of material another way, once. */
+export function swapPrompt(language: Language, style: BrandStyle, job: PostJob, asked: { question: string; purpose: string }, others: string[]): Prompt {
+  const name = LANGUAGES[language];
+  return {
+    developer: [
+      `# Your task: ask ${speaker(style)} one question in place of one they could not answer`,
+      "",
+      `You are preparing a ${job} post from the facts above. You asked: "${asked.question}" (purpose ${asked.purpose}). The owner said they do not know.`,
+      "Ask one different question that gets material of the same use for the post and that this owner can answer from memory: something they saw, heard, decided or counted themselves. A smaller, more concrete version of the same need usually works (instead of a figure nobody measured, the first reaction of a customer; instead of the reason, the moment it was decided).",
+      `It must not repeat or rephrase these questions, which stay: ${others.map(question => `"${question}"`).join("; ") || "none"}.`,
+      "Same rules as before: one thing, concrete, no essay prompts, nothing about visuals or wording, the company's own names from the facts.",
+      "- purpose: the purpose that fits the new question (subject, detail, who_for, what_happened, result, number, what_went_wrong, next_step).",
+      "- options: two to four tappable answers only when the plausible answers are few and named in the facts or the idea (label, source, source_text copied exactly); otherwise an empty list.",
+      "- owner_only: one English sentence on why only the owner can answer it.",
+      WHY_RULE,
+      `Write the question, why and the labels in ${name}. In use, one English sentence on what the writer will do with the answer.`,
+    ].join("\n"),
+    user: "Write the one replacement question.",
   };
 }
 

@@ -131,3 +131,10 @@ test("a variant keeps its form label only when it is built that way", async () =
   assert.equal(formHeld("story", "Text", "result_first"), undefined);
   assert.equal(formHeld("story", "Text", "story"), "story");
 });
+
+test("a replacement that already carries the next words does not repeat them", () => {
+  const post = "That litter marked the beginning of a new chapter in my life with Labradors. Vasilisa stayed.";
+  const { text } = applySpans(post, [span("S1", "marked the beginning of a new chapter", "brought Vasilisa, the puppy I kept, into my life with Labradors")]);
+  assert.equal(text, "That litter brought Vasilisa, the puppy I kept, into my life with Labradors. Vasilisa stayed.");
+  assert.equal(applySpans("We grew fast in 2024. Then we hired.", [span("S1", "grew fast", "grew by a third")]).text, "We grew by a third in 2024. Then we hired.");
+});

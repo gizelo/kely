@@ -81,6 +81,43 @@ export function brandStyle(brand: { language: Language; kit: { style?: BrandStyl
 export const lookIdSchema = z.enum(["editorial", "index", "block"]);
 export type LookId = z.infer<typeof lookIdSchema>;
 
+/** What the company's published posts look like, as closed traits read from its own post images. */
+export const postTraitsSchema = z.object({
+  made_of: z.enum(["photos", "illustration", "type_only", "mixed"]),
+  density: z.enum(["airy", "balanced", "dense"]),
+  shapes: z.enum(["rounded", "sharp", "mixed"]),
+  illustration: z.enum(["none", "flat_geometric", "line_art", "soft_3d", "hand_drawn", "collage", "gradient_abstract"]),
+  background: z.enum(["light", "dark", "colour_fields"]),
+  type_weight: z.enum(["light", "regular", "heavy"]),
+  /** Seen in the posts; the site's colours win, these fill in only when the site gave none. */
+  colors: z.object({ background: hexColor.nullable(), text: hexColor.nullable(), accent: hexColor.nullable() }).strict(),
+}).strict();
+export type PostTraits = z.infer<typeof postTraitsSchema>;
+
+export const ILLUSTRATION_STYLES = ["editorial_still", "swiss_geometric", "bold_shapes", "line_art", "soft_3d", "hand_drawn", "collage", "gradient_abstract"] as const;
+export const illustrationStyleSchema = z.enum(ILLUSTRATION_STYLES);
+export type IllustrationStyle = z.infer<typeof illustrationStyleSchema>;
+
+/** Decisions code derives from the traits; slides and illustrations read these, never the traits. */
+export const postStyleSchema = z.object({
+  traits: postTraitsSchema,
+  decisions: z.object({
+    look: lookIdSchema,
+    /** The motif family the slide planner may pick from. */
+    motifs: z.array(z.lazy(() => slideMotifSchema)).min(1).max(5),
+    illustration: illustrationStyleSchema,
+    /** Whether "With pictures" starts on for this brand's posts. */
+    picturesDefault: z.boolean(),
+    /** The look was applied to `kit.look`; false when the owner had chosen a look of their own. */
+    lookApplied: z.boolean(),
+    /** The palette came from the posts because the site gave no colours. */
+    colorsApplied: z.boolean(),
+  }).strict(),
+  /** The reference images the traits were read from, and when. */
+  from: z.object({ assetIds: z.array(id).max(6), analyzedAt: timestamp }).strict(),
+}).strict();
+export type PostStyle = z.infer<typeof postStyleSchema>;
+
 export const brandKitSchema = z.object({
   colors: z.object({ background: hexColor, surface: hexColor, text: hexColor, accent: hexColor }).strict(),
   fonts: z.object({ heading: required(80), body: required(80) }).strict(),
@@ -93,13 +130,16 @@ export const brandKitSchema = z.object({
   look: lookIdSchema,
   /** Where each part came from, for the review screen. `siteFonts` are the families the site declares, before mapping to shipped fonts. */
   origin: z.object({
-    colors: z.enum(["site", "default", "user"]),
+    /** "posts": the site gave no colours and the palette was read from the company's published posts. */
+    colors: z.enum(["site", "default", "user", "posts"]),
     fonts: z.enum(["site", "default", "user"]),
     logo: z.enum(["site", "upload", "none"]),
     siteFonts: z.object({ heading: line(120), body: line(120) }).strict(),
   }).strict().optional(),
   /** Stored with the kit so it needs no column and survives re-analysis; read it through `brandStyle`. */
   style: brandStyleSchema.optional(),
+  /** The visual style read from the company's published posts, when it uploaded some. */
+  postStyle: postStyleSchema.optional(),
 }).strict();
 export type BrandKit = z.infer<typeof brandKitSchema>;
 
@@ -109,6 +149,30 @@ export const stepErrorSchema = z.object({
   message: required(500),
 }).strict();
 export type StepError = z.infer<typeof stepErrorSchema>;
+
+/** The stages each long step reports, in order; the interface words them. */
+export const STEP_STAGES = {
+  analyze: ["pages", "pictures", "facts", "brief"],
+  generate: ["angles", "filter", "drafts"],
+  render: ["plan", "pictures", "render"],
+} as const;
+export type ProgressStep = keyof typeof STEP_STAGES;
+const stageIdSchema = z.string().regex(/^[a-z_]{1,30}$/u);
+
+/**
+ * Where a running step is, written by the step under its run id. `startedAt` is when the run started (not the
+ * heartbeat); `counts` carries the numbers a stage can say ("9 angles", "1 of 3 written").
+ */
+export const stepProgressSchema = z.object({
+  step: z.enum(["analyze", "generate", "render"]),
+  startedAt: timestamp,
+  stage: stageIdSchema,
+  done: z.array(stageIdSchema).max(10),
+  counts: z.record(stageIdSchema, z.number().int().min(0).max(1000)).default({}),
+  /** Set while a single variant is being written again. */
+  rewriting: id.optional(),
+}).strict();
+export type StepProgress = z.infer<typeof stepProgressSchema>;
 
 export const brandSchema = z.object({
   id,
@@ -122,6 +186,7 @@ export const brandSchema = z.object({
   status: brandStatusSchema,
   error: stepErrorSchema.nullable(),
   canned: z.boolean(),
+  progress: stepProgressSchema.nullable().default(null),
   createdAt: timestamp,
   updatedAt: timestamp,
 }).strict();
@@ -148,6 +213,10 @@ export const questionSchema = z.object({
   options: z.array(required(80)).max(4).optional(),
   /** Must be answered before variants can be written; optional because stored questions may lack it, and those can be skipped. */
   required: z.boolean().optional(),
+  /** One sentence to the owner on why Kely asks; optional: older rows lack it. */
+  why: line(240).optional(),
+  /** The question this one replaced after the owner said they did not know; a question is swapped at most once. */
+  swappedFrom: line(600).optional(),
 }).strict();
 export type Question = z.infer<typeof questionSchema>;
 
@@ -361,7 +430,8 @@ export type SlidePlan = z.infer<typeof slidePlanSchema>;
 
 // ---------- Assets, events, spend ----------
 
-export const assetKindSchema = z.enum(["slide", "export", "logo", "illustration", "image", "photo"]);
+/** "reference": an image of a post the company already published; read for its style, never placed on slides. */
+export const assetKindSchema = z.enum(["slide", "export", "logo", "illustration", "image", "photo", "reference"]);
 export type AssetKind = z.infer<typeof assetKindSchema>;
 export const assetContentTypeSchema = z.enum(["image/png", "image/jpeg", "image/webp", "image/svg+xml", "application/pdf", "application/zip", "text/plain; charset=utf-8"]);
 export type AssetContentType = z.infer<typeof assetContentTypeSchema>;
@@ -457,6 +527,11 @@ export const postSchema = z.object({
   canned: z.boolean(),
   /** "With pictures" at variant choice: brand and site images and generated illustrations may go on the slides. */
   withPictures: z.boolean().default(true),
+  /** A short title for lists and headings, written with the questions; null until then. */
+  title: line(80).nullable().default(null),
+  /** Kely chose `job` from the idea; the owner did not pick it. */
+  jobInferred: z.boolean().default(false),
+  progress: stepProgressSchema.nullable().default(null),
   createdAt: timestamp,
   updatedAt: timestamp,
 }).strict();
@@ -519,13 +594,24 @@ export const illustrationRequestSchema = z.object({
 export type IllustrationRequest = z.infer<typeof illustrationRequestSchema>;
 export type IllustrationQuote = { model: string; live: boolean; worstCaseUsd: number; subject: string };
 
+/** Without `platform` the post takes the owner's last post's platform; without `job` Kely infers it with the questions. */
 export const createPostRequestSchema = z.object({
   brandId: id,
-  platform: platformSchema,
-  job: postJobSchema,
+  platform: platformSchema.optional(),
+  job: postJobSchema.optional(),
   idea: required(2000),
 }).strict();
 export type CreatePostRequest = z.infer<typeof createPostRequestSchema>;
+
+/** PATCH posts/:id: the owner changes what Kely inferred. */
+export const updatePostRequestSchema = z.object({ job: postJobSchema }).strict();
+export type UpdatePostRequest = z.infer<typeof updatePostRequestSchema>;
+
+/** POST posts/:id/questions/:questionId/swap: the owner does not know; Kely asks the same thing another way, once. */
+export const swapQuestionRequestSchema = z.object({}).strict();
+
+/** POST posts/:id/variants/:variantId/rewrite: write this one version again on the same angle. */
+export const rewriteVariantRequestSchema = z.object({}).strict();
 
 export const questionsRequestSchema = z.object({}).strict();
 export type QuestionsRequest = z.infer<typeof questionsRequestSchema>;
@@ -542,7 +628,8 @@ export type GenerateRequest = z.infer<typeof generateRequestSchema>;
 export const chooseRequestSchema = z.object({ variantId: id, withPictures: z.boolean().optional() }).strict();
 export type ChooseRequest = z.infer<typeof chooseRequestSchema>;
 
-export const textRequestSchema = z.object({ text: required(10000) }).strict();
+/** With `redraw` the slides stay on screen and are planned again from the new text in the background. */
+export const textRequestSchema = z.object({ text: required(10000), redraw: z.literal(true).optional() }).strict();
 export type TextRequest = z.infer<typeof textRequestSchema>;
 
 export const renderRequestSchema = z.object({
@@ -573,3 +660,35 @@ export type PostListResponse = { posts: Post[] };
 export type SpendResponse = { spend: OwnerSpend };
 export type AssetResponse = { asset: Asset };
 export type ApiErrorBody = { error: { code: string; message: string } };
+
+// ---------- Rules the server enforces and the interface mirrors ----------
+
+const answerGiven = (answer: Answer | undefined) => Boolean(answer && !answer.skipped && answer.answer.trim());
+
+/** Required questions still without a non-empty answer; optional: older posts have no required questions. */
+export function unansweredRequired(post: Pick<Post, "questions" | "answers">): Question[] {
+  const byQuestion = new Map(post.answers.map(answer => [answer.questionId, answer]));
+  return post.questions.filter(question => question.required && !answerGiven(byQuestion.get(question.id)));
+}
+
+export const isAnswered = (post: Pick<Post, "answers">, question: Pick<Question, "id">) => answerGiven(post.answers.find(answer => answer.questionId === question.id));
+
+/** The [NEEDS: …] gaps a draft leaves for details only the owner knows. */
+export const NEEDS_PATTERN = /\[NEEDS:\s*([^\]]*)\]/gu;
+export const gapsIn = (text: string) => [...text.matchAll(NEEDS_PATTERN)].map(match => ({ token: match[0], ask: match[1].trim() }));
+
+export const MAX_FACTS = 60;
+const splitFactLines = (text: string) => text.split(/\n+/u).flatMap(line => (line.length <= 400 ? [line] : line.split(/(?<=[.!?])\s+/u))).map(line => line.trim().slice(0, 400)).filter(line => line.length >= 3);
+
+/**
+ * Owner-supplied lines become facts in the owner's own words; long paragraphs are split at sentence ends. Ids take the
+ * free numbers among F1–F99, so removing and adding facts never runs out of ids. `rejected` counts lines that did not fit.
+ */
+export function linesToFacts(text: string, existing: Pick<BrandFact, "id">[], website = ""): { facts: BrandFact[]; rejected: number } {
+  const lines = splitFactLines(text);
+  const used = new Set(existing.map(fact => fact.id));
+  const free = Array.from({ length: 99 }, (_, index) => `F${index + 1}`).filter(factId => !used.has(factId));
+  const room = Math.max(0, Math.min(free.length, MAX_FACTS - existing.length));
+  const facts = lines.slice(0, room).map((claim, index) => ({ id: free[index], claim, quote: claim, url: website || USER_FACT_URL, source: "user" as const }));
+  return { facts, rejected: lines.length - facts.length };
+}

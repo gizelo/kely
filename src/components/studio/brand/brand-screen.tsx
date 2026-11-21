@@ -5,8 +5,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { BrandBrief, BrandFact, BrandKit, BrandStyle, Language } from "../../../shared/studio";
 import { api, messageOf } from "../client";
 import { SiteStep } from "../onboarding/site-step";
-import { startedAt, useTabSignal } from "../tab-signal";
+import { useTabSignal } from "../tab-signal";
 import { Button, CannedStrip, InlineError, KelySays, Note, Toast, WaitPanel } from "../ui";
+import { startedAtOf, stagesFor } from "../progress";
 import { usePolling } from "../use-polling";
 import { toBrandVM, type AssetVM, type BrandVM } from "../view";
 import { AddFact, brandImages, factCountFromSite, FactList, hostOf, ImageGrid, Logo, plain, styleOf, styleSummary, Swatches, UploadButton, VoiceControls } from "./parts";
@@ -27,7 +28,6 @@ export function BrandScreen({ initial, initialAssets }: Props) {
     if (analyzing) wasAnalyzing.current = true;
     else if (wasAnalyzing.current) {
       wasAnalyzing.current = false;
-      startedAt.clear(`brand:${brand.id}`);
       router.refresh();
     }
   }, [analyzing, brand.id, router]);
@@ -51,15 +51,10 @@ function Reading({ brand }: { brand: BrandVM }) {
       <WaitPanel
         title={host ? `Kely is reading ${host}` : `Kely is reading what you wrote about ${brand.name}`}
         usually="usually 1–2 min"
-        startKey={`brand:${brand.id}`}
-        stages={host ? [
-          { label: "Open the home page and the pages it links to" },
-          { label: "Pick out facts I can quote, each with its page" },
-          { label: "Take the colours, logo and pictures" },
-          { label: `Write down how ${brand.name} sounds` },
-        ] : [
-          { label: "Split what you wrote into facts" },
-          { label: `Write down who ${brand.name} is for and how it sounds` },
+        since={startedAtOf(brand.progress)}
+        stages={host ? stagesFor("analyze", brand.progress, brand.name) : [
+          { label: "Split what you wrote into facts", state: brand.progress?.done.includes("facts") ? "done" : brand.progress?.stage === "facts" ? "now" : "todo" },
+          { label: `Write down who ${brand.name} is for and how it sounds`, state: brand.progress?.stage === "brief" ? "now" : "todo" },
         ]}
         leave="You can close the tab. The tab title changes when I'm done, and your browser can tell you too."
       />
@@ -77,7 +72,6 @@ function ReadFailed({ brand, onBrand }: { brand: BrandVM; onBrand: (brand: Brand
     setBusy(true);
     setError("");
     try {
-      startedAt.mark(`brand:${brand.id}`);
       onBrand(toBrandVM((await api.analyzeBrand(brand.id)).brand));
     } catch (failure) {
       setError(messageOf(failure));
@@ -255,7 +249,6 @@ function BrandPage({ brand, assets, onBrand, onAssets }: { brand: BrandVM; asset
     setReading(true);
     setError("");
     try {
-      startedAt.mark(`brand:${brand.id}`);
       onBrand(toBrandVM((await api.analyzeBrand(brand.id, { style })).brand));
     } catch (failure) {
       setError(messageOf(failure));
@@ -282,7 +275,7 @@ function BrandPage({ brand, assets, onBrand, onAssets }: { brand: BrandVM; asset
   };
   const saveColors = () => brand.kit && void patch({ kit: { ...brand.kit, origin: brand.kit.origin ? { ...brand.kit.origin, colors: "user" } : undefined } }, "Colours saved. New slides will use them.");
   const updated = new Date(brand.updatedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-  const failedRead = brand.status === "failed";
+  const failedRead = brand.status === "failed" || (brand.status === "ready" && brand.error?.step === "analyze");
 
   return (
     <>
@@ -293,7 +286,7 @@ function BrandPage({ brand, assets, onBrand, onAssets }: { brand: BrandVM; asset
           {host && <Button size="small" busy={reading} busyLabel="Starting…" onClick={() => void readAgain()}>Read the site again</Button>}
         </span>
       </div>
-      {failedRead && <InlineError title={`I couldn't read ${host || "the site"} this time.`}>{brand.error?.message} New posts wait until a reading finishes. <button type="button" className="k-link" onClick={() => void readAgain()}>Try again</button></InlineError>}
+      {failedRead && <InlineError title={`I couldn't read ${host || "the site"} this time.`}>{brand.error?.message} Your facts, voice and pictures are as they were. <button type="button" className="k-link" onClick={() => void readAgain()}>Try again</button></InlineError>}
       {error && <InlineError title="That didn't save.">{error}</InlineError>}
 
       <section className="s-sheet s-stack" style={{ gap: 18 }} aria-labelledby="voice-title">
