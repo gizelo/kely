@@ -10,16 +10,18 @@ import type { NewVariant } from "../store";
 import { cannedAngles, cannedChecks, cannedCritique, cannedDraft, cannedQuestions, cannedRewrite } from "./canned";
 import { materialItems, sharedContext, type MaterialItem } from "./material";
 import {
-  anglesOutputSchema, anglesPrompt, critiqueOutputSchema, critiquePrompt, draftOutputSchema, draftPrompt, filterOutputSchema, filterPrompt, messages,
+  anglesOutputSchema, anglesPrompt, critiqueOutputSchema, critiquePrompt, draftOutputSchema, draftPrompt, expandOutputSchema, expandPrompt, filterOutputSchema, filterPrompt, messages,
   questionsOutputSchema, questionsPrompt, rewriteOutputSchema, rewritePrompt, writerDeveloper, type Prompt, type Reserved,
 } from "./prompts";
 import { selectAngles } from "./select";
 import { applySpans, placeholdersIn } from "./spans";
-import { styleViolations } from "./style";
+import { lengthRange, styleViolations, wordCount } from "./style";
 
 type Context = { ownerId: string; post: Post; brand: Brand };
 
 const DRAFT_STAGGER_MS = 1200;
+// A post a few words under the setting reads the same; expanding it would only invite filler.
+const LENGTH_TOLERANCE = 0.9;
 const clip = (value: string, max: number) => value.trim().slice(0, max).trim();
 
 // The schema name is part of the cached prefix, so it names the step kind, never the angle.
@@ -135,7 +137,7 @@ async function writeVariant(context: Context, shared: string, writer: string, an
   const style = brandStyle(context.brand);
   const language = context.brand.language;
   const drafted = await step(context, "draft", angle.id, STUDIO_MODELS.draft, shared, draftPrompt(writer, angle, reserved), draftOutputSchema, () => cannedDraft(angle, items.find(item => item.id === angle.ref_id)));
-  const draft = toDraft(drafted.output);
+  let draft = toDraft(drafted.output);
   let canned = drafted.canned;
 
   const critique = await step(context, "critique", angle.id, STUDIO_MODELS.critique, shared, critiquePrompt(angle.id, draft.post), critiqueOutputSchema, () => cannedCritique(draft.post));
@@ -146,7 +148,21 @@ async function writeVariant(context: Context, shared: string, writer: string, an
   let text = applied.text || draft.post;
   let spans = applied.spans;
 
-  // A rewrite can bring the first person back in; one more pass on what is left, so a company post never says "I".
+  // Checked after the editor's cuts, which can take a long enough draft below the setting.
+  const range = lengthRange(style, context.post.platform);
+  const floor = Math.round(range[0] * LENGTH_TOLERANCE);
+  let shortReason = "";
+  const editedWords = wordCount(text);
+  if (editedWords < floor) {
+    const removed = spans.filter(span => span.applied).map(span => span.text);
+    const expanded = await step(context, "expand", angle.id, STUDIO_MODELS.draft, shared, expandPrompt(writer, angle, text, editedWords, range, reserved, removed), expandOutputSchema, () => ({ ...drafted.output, post: text, short_reason: "" }));
+    canned ||= expanded.canned;
+    shortReason = clip(expanded.output.short_reason, 300);
+    const longer = clip(expanded.output.post, 10000);
+    if (wordCount(longer) > editedWords) text = longer;
+  }
+
+  // A rewrite or the expansion can bring the first person back in; one more pass on what is left, so a company post never says "I".
   const left = withStyleSpans([], text, style, language).map((span, index) => ({ ...span, id: `S${spans.length + index + 1}` }));
   if (left.length && spans.length + left.length <= 40) {
     const second = await rewriteSpans(context, shared, writer, angle, reserved, text, left);
@@ -154,6 +170,10 @@ async function writeVariant(context: Context, shared: string, writer: string, an
     applied = applySpans(text, second.spans);
     text = applied.text || text;
     spans = [...spans, ...applied.spans];
+  }
+  const words = wordCount(text);
+  if (words < floor) {
+    draft = { ...draft, length_note: clip(`${words} words, below the ${range[0]} to ${range[1]} your brand asks for. ${shortReason || "The material for this angle does not carry more without filler."}`, 400) };
   }
   return { angle, draft, spans, text, canned };
 }

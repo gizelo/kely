@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { z } from "zod";
+import { AppError } from "../src/server/errors";
+import type { ModelCall } from "../src/server/studio/openai";
 import type { Angle, CritiqueSpan } from "../src/shared/studio";
 import { normalisedEditDistance } from "../src/server/studio/post/measure";
 import { selectAngles } from "../src/server/studio/post/select";
@@ -70,4 +73,25 @@ test("a company brand's text is checked for the first person, emoji and hashtags
   assert.equal(applySpans(text, spans).text.split("\n")[2], "We fixed it in two weeks, #1 in the region.");
   assert.deepEqual(withStyleSpans([], "Я заметил, что клиенты ждут. Мы это исправили.", company, "ru").map(span => span.text), ["Я заметил, что клиенты ждут."]);
   assert.equal(withStyleSpans([], text, { ...company, person: "founder", emoji: "some", hashtags: "few" }, "en").length, 0);
+  assert.deepEqual(withStyleSpans([], "We saw a friend sell USDT through P2P three times in one week. We help you pay a friend in seconds.", company, "en").map(span => span.text), ["We saw a friend sell USDT through P2P three times in one week."]);
+});
+
+test("an unavailable model is asked once more on the step's fallback; a request error is not", async () => {
+  const { ModelUnavailable, withFallback } = await import("../src/server/studio/openai");
+  const call: ModelCall<z.ZodType> = { step: "filter", model: "gpt-6-luna", fallback: "gpt-6.1-terra", effort: "low", maxOutputTokens: 10, messages: [], schema: z.object({}), ownerId: null, canned: () => ({}) };
+  const asked: string[] = [];
+  const answer = await withFallback(call, async attempt => {
+    asked.push(attempt.model);
+    if (attempt.model === "gpt-6-luna") throw new ModelUnavailable("The model provider returned HTTP 503.", 503);
+    return attempt.note;
+  });
+  assert.deepEqual(asked, ["gpt-6-luna", "gpt-6.1-terra"]);
+  assert.equal(answer, "fallback for gpt-6-luna (HTTP 503)");
+
+  asked.length = 0;
+  await assert.rejects(withFallback(call, async attempt => {
+    asked.push(attempt.model);
+    throw new AppError("model_http_error", "The model provider returned HTTP 400.", 502);
+  }), /HTTP 400/u);
+  assert.deepEqual(asked, ["gpt-6-luna"]);
 });

@@ -188,6 +188,8 @@ export const draftSchema = z.object({
   used_refs: z.array(materialRefSchema).max(40),
   placeholders: z.array(required(300)).max(20),
   voice_note: line(600),
+  /** Set when the post stayed below the brand's length setting because the material could not carry more; shown to the owner. */
+  length_note: line(400).optional(),
 }).strict();
 export type Draft = z.infer<typeof draftSchema>;
 

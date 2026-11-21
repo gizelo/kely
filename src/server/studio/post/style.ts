@@ -1,9 +1,12 @@
 import type { BrandStyle, CritiqueSpan, Language, Platform } from "../../../shared/studio";
 
-const WORDS: Record<Platform, Record<BrandStyle["length"], string>> = {
-  linkedin: { short: "60 to 120", medium: "120 to 220", long: "220 to 350" },
-  instagram: { short: "30 to 70", medium: "60 to 140", long: "140 to 250" },
+const WORDS: Record<Platform, Record<BrandStyle["length"], [number, number]>> = {
+  linkedin: { short: [60, 120], medium: [120, 220], long: [220, 350] },
+  instagram: { short: [30, 70], medium: [60, 140], long: [140, 250] },
 };
+
+export const lengthRange = (style: BrandStyle, platform: Platform) => WORDS[platform][style.length];
+export const wordCount = (text: string) => (text.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu) ?? []).length;
 const HASHTAGS: Record<Platform, string> = { linkedin: "two or three", instagram: "three to five" };
 const FIRST_PERSON_EXAMPLES: Record<Language, string> = { en: "\"I\", \"me\", \"my\"", de: "\"ich\", \"mich\", \"mein\"", ru: "«я», «меня», «мой»" };
 const ADDRESS: Record<"de" | "ru", Record<"formal" | "informal", string>> = {
@@ -23,7 +26,11 @@ export function styleLines(style: BrandStyle, platform: Platform, language: Lang
   if (style.person === "company") {
     lines.push(
       `- Person: the posts speak as the company, with "we", "our" or "${brandName}". Never use the first person singular (${FIRST_PERSON_EXAMPLES[language]}), except inside a quotation the material attributes to a named person.`,
-      `- Interview answers are often written in the first person by someone at the company. When a post uses them, re-voice them as the company ("I noticed" becomes "we noticed" or "${brandName} noticed"). Do not name or describe the person who answered, and do not call them the founder, unless the material does.`,
+      `- Interview answers are written by one person at the company, often in the first person. When a post uses them, re-voice them as the company, attributing each fact no more specifically than the answer does:`,
+      `  - What the company or its team did, decided, built, saw in its work or measured becomes "we" or "${brandName}" ("I rebuilt the onboarding" becomes "we rebuilt the onboarding").`,
+      "  - What the person lived privately (a friend, a family member, their own week, something that happened to them outside the company) is not the company's experience: a company has no friends or family. Keep the fact and tell it as something the team came across, or as a situation people face, never more specific than the answer. \"I watched a friend sell USDT through P2P three times in one week\" becomes \"Someone close to our team sold USDT through P2P three times in one week\" or \"Selling USDT through P2P three times in one week just to pay for groceries is a real week for some people\". It never becomes \"we saw a friend\" or \"our friend\".",
+      "  - Call people customers, users, clients or patients only where the answer says they are. Never invent a customer, a name or a number to make a story fit the company voice.",
+      "  - Do not name or describe the person who answered, and do not call them the founder, unless the material does.",
     );
   } else {
     lines.push(
@@ -37,7 +44,7 @@ export function styleLines(style: BrandStyle, platform: Platform, language: Lang
     style.hashtags === "none"
       ? "- Hashtags: none."
       : `- Hashtags: ${HASHTAGS[platform]} on the last line, specific to the post's topic or the brand; no generic tags such as #business or #success.`,
-    `- Length: about ${WORDS[platform][style.length]} words${style.length === "short" ? "" : "; shorter is fine when the material is thin"}.`,
+    `- Length: ${WORDS[platform][style.length][0]} to ${WORDS[platform][style.length][1]} words. Reach the lower bound with concrete detail from the material; if the material honestly cannot carry it, stay shorter rather than add filler.`,
   );
   return lines;
 }
@@ -63,6 +70,13 @@ export function firstPersonSentences(text: string, language: Language): string[]
   return [...new Set(sentences(text).filter(sentence => FIRST_PERSON[language].test(sentence.replace(NOT_OWN_VOICE, " "))))];
 }
 
+// "our friend", "we watched a friend": the company voice claiming someone's private life. A net under the prompt rule, not a parser.
+const COMPANY_PRIVATE_LIFE: Record<Language, RegExp> = {
+  en: /\b(?:our|we\s+\p{L}+\s+(?:a|our))\s+(?:(?:close|good|old|best)\s+)?(?:friend|wife|husband|girlfriend|boyfriend|mother|mom|mum|father|dad|sister|brother|son|daughter|cousin|neighbou?r)s?\b/iu,
+  de: /(?<!\p{L})(?:unser(?:e|en|em|er)?|wir\s+\p{L}+\s+(?:eine?n?|unsere?n?))\s+(?:gute[nr]?\s+)?(?:Freund(?:in)?|Frau|Mann|Mutter|Vater|Schwester|Bruder|Sohn|Tochter|Nachbar(?:in)?)(?!\p{L})/iu,
+  ru: /(?<!\p{L})(?:наш\p{L}*|мы\s+\p{L}+,?\s+(?:как\s+)?)\s*(?:друг(?!\s+друг)|друз|подруг|жен[аеуыо]|муж(?!ск)|мам|отц|отец|сестр|брат|сын|доч|сосед)\p{L}*/iu,
+};
+
 export type StyleSpan = Pick<CritiqueSpan, "text" | "reason" | "replacement">;
 
 /**
@@ -72,7 +86,12 @@ export type StyleSpan = Pick<CritiqueSpan, "text" | "reason" | "replacement">;
 export function styleViolations(text: string, style: BrandStyle, language: Language): StyleSpan[] {
   const found: StyleSpan[] = [];
   if (style.person === "company") {
-    for (const sentence of firstPersonSentences(text, language)) found.push({ text: sentence, reason: "First person singular, but the brand speaks as the company.", replacement: null });
+    const firstPerson = firstPersonSentences(text, language);
+    for (const sentence of firstPerson) found.push({ text: sentence, reason: "First person singular, but the brand speaks as the company.", replacement: null });
+    for (const sentence of sentences(text)) {
+      if (firstPerson.includes(sentence) || !COMPANY_PRIVATE_LIFE[language].test(sentence.replace(NOT_OWN_VOICE, " "))) continue;
+      found.push({ text: sentence, reason: "The company voice claims someone's private life (a friend or family member); tell it as something the team came across, no more specific than the answer.", replacement: null });
+    }
   }
   if (style.emoji === "none") for (const match of text.matchAll(EMOJI)) found.push({ text: match[0], reason: "Emoji, but the brand uses none.", replacement: "" });
   if (style.hashtags === "none") for (const match of text.matchAll(HASHTAG)) found.push({ text: match[0], reason: "Hashtag, but the brand uses none.", replacement: "" });
