@@ -10,11 +10,11 @@ function HeroExample() {
       <div className="l-figure-row">
         <div className="s-sheet s-stack" style={{ flex: "1 1 320px", minWidth: 0, padding: 26 }}>
           <span className="caption muted">{example.byline}</span>
-          {example.paragraphs.map((paragraph, index) => <p key={index} className="post-text" style={{ fontSize: 19, lineHeight: "29px" }}>{paragraph}</p>)}
-          {example.source && <p className="ui-small" style={{ paddingTop: 10, borderTop: "var(--border-hairline)" }}><b style={{ color: "var(--gap)" }}>Source</b> {example.source}</p>}
+          {example.paragraphs.map((paragraph, index) => <p key={index} className="post-text" style={{ fontSize: 17, lineHeight: "26px" }}>{paragraph}</p>)}
+          {example.source && <div className="k-source"><b>{example.source.title}</b><q>{example.source.quote}</q></div>}
         </div>
         {example.slide.kind === "image"
-          ? <div className="l-demo-slide"><img src={example.slide.src} alt={example.slide.alt} width={1080} height={1350} /></div>
+          ? <div className="l-demo-slide"><img src={example.slide.src} alt={example.slide.alt} width={1080} height={1350} fetchPriority="high" /></div>
           : (
             <div className="ky-slide" style={{ flex: "0 0 200px", width: 200, height: 250 }} role="img" aria-label={example.slide.alt}>
               <div style={{ display: "flex", justifyContent: "space-between", font: "800 10px/1 var(--font-sans)", letterSpacing: "0.04em" }}><span>— KELY</span><span>1/5</span></div>

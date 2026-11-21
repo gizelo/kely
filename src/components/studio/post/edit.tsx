@@ -127,7 +127,7 @@ function Slides({ post, brand, update, stale }: { post: PostVM; brand: BrandForP
         </div>
       )}
       {plan && (drawn || rendering) && (
-        <div className="k-slides-grid" aria-busy={rendering || undefined}>
+        <div className={`k-slides-grid${count === 1 ? " is-single" : ""}`} aria-busy={rendering || undefined}>
           {plan.slides.map((slide, index) => {
             const asset = assets[index];
             const issue = plan.checks?.[index]?.find(check => check.severity === "error") ?? plan.checks?.[index]?.find(check => check.severity === "warning");
