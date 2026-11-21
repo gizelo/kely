@@ -103,7 +103,7 @@ export function Questions({ post, update, revising, onDone }: { post: PostVM; up
   return (
     <div className="s-col is-narrow" style={{ paddingTop: 0, width: "100%" }}>
       <div className="s-fold"><span>The idea</span><small>{post.idea}</small></div>
-      <JobLine post={post} update={update} />
+      {post.status === "questions_ready" && !revising && <JobLine post={post} update={update} />}
       {failedWriting && <InlineError title="Writing stopped.">{post.error?.message} Your answers are saved. Check them and write the three versions again.</InlineError>}
       {revising && <KelySays>Change any answer, then I&apos;ll write three new versions. The current three stay stored.</KelySays>}
       {current >= 2 && !showEarlier ? (

@@ -1,7 +1,10 @@
 import type {
   AnalyzeBrandRequest, Answer, Asset, AssetResponse, BrandResponse, BrandListResponse, CreateBrandRequest, CreatePostRequest, ExportFormat,
-  PostJob, PostListResponse, PostResponse, RenderRequest, UpdateAssetRequest, UpdateBrandRequest,
+  PostJob, PostListResponse, PostStyle, PostResponse, RenderRequest, UpdateAssetRequest, UpdateBrandRequest,
 } from "../../shared/studio";
+
+/** GET/POST brands/:id/references and POST brands/:id/post-style. */
+export type ReferencesView = { references: Asset[]; postStyle: PostStyle | null; stale: boolean };
 
 export const UPLOAD_LIMIT_BYTES = 10 * 1024 * 1024;
 export const PHOTO_TYPES = "image/png,image/jpeg,image/webp";
@@ -56,6 +59,9 @@ export const api = {
   updateBrand: (brandId: string, input: UpdateBrandRequest) => send<BrandResponse>("PATCH", studio(`brands/${brandId}`), input),
   analyzeBrand: (brandId: string, input: AnalyzeBrandRequest = {}) => send<BrandResponse>("POST", studio(`brands/${brandId}/analyze`), input),
   uploadBrandImage: (brandId: string, kind: "logo" | "photo", file: File) => send<{ asset: Asset } & BrandResponse>("POST", studio(`brands/${brandId}/assets`), fileForm(file, { kind })),
+  listReferences: (brandId: string) => send<ReferencesView>("GET", studio(`brands/${brandId}/references`)),
+  uploadReference: (brandId: string, file: File) => send<ReferencesView>("POST", studio(`brands/${brandId}/references`), fileForm(file, {})),
+  readPostStyle: (brandId: string) => send<ReferencesView>("POST", studio(`brands/${brandId}/post-style`), {}),
   updateAsset: (assetId: string, input: UpdateAssetRequest) => send<AssetResponse>("PATCH", studio(`assets/${assetId}`), input),
 
   listPosts: () => send<PostListResponse>("GET", studio("posts")),

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import type { Asset, SlideSpec } from "../src/shared/studio";
+import type { Asset, BrandKit, PostStyle, SlideSpec } from "../src/shared/studio";
+import { illustrationPrompt } from "../src/server/studio/visual/illustration";
 import { chartFor } from "../src/server/studio/visual/graphics";
 import { buildPage, type RenderBrand } from "../src/server/studio/visual/markup";
 import { planSlides, pictureProblems, awaitsIllustration, photosFrom, planIssues, type PlanContext, type PlanOutput } from "../src/server/studio/visual/plan";
@@ -155,4 +156,22 @@ test("planning again with pictures on reuses an illustration made for the post i
     { archetype: "quote", eyebrow: "", quote: "Three.", attribution: "" },
   ] };
   assert.ok(planIssues(plan, { ...context, finalText: text, photos: [made], pictures: true }).some(issue => issue.includes("made for this post earlier is unused")));
+});
+
+const postStyle = (motifs: PostStyle["decisions"]["motifs"], illustration: PostStyle["decisions"]["illustration"]) => ({ postStyle: { decisions: { motifs, illustration } } }) as unknown as Pick<BrandKit, "postStyle">;
+const colors: BrandKit["colors"] = { background: "#FAF9F5", surface: "#EFECE4", text: "#19191D", accent: "#0758FF" };
+
+test("the motif comes from the family read from the brand's past posts, and from all motifs without it", async () => {
+  const rounded = { ...context.brand, kit: { colors, ...postStyle(["orbit", "flow", "spark"], "soft_3d") } as BrandKit };
+  const narrowed = await planSlides(null, null, { ...context, brand: rounded });
+  assert.ok(["orbit", "flow", "spark"].includes(narrowed.slides[0].art!.motif!));
+  const plain = await planSlides(null, null, context);
+  assert.equal(plain.slides[0].art?.motif, "grid");
+});
+
+test("the illustration prompt uses the style read from the brand's posts in place of the look's manner", () => {
+  const derived = illustrationPrompt({ colors, ...postStyle(["grid"], "hand_drawn") }, "editorial", "two prize rosettes");
+  assert.match(derived, /Style: hand-drawn illustration/u);
+  assert.doesNotMatch(derived, /quiet editorial/u);
+  assert.match(illustrationPrompt({ colors }, "editorial", "two prize rosettes"), /Style: quiet editorial still life: soft daylight/u);
 });

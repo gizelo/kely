@@ -4,15 +4,10 @@ import { AppError, requireCondition } from "../../errors";
 import type { StudioUser } from "../background";
 import { oneLine, prepareImage } from "../media/images";
 import { callImageModel, imageQuote } from "../openai";
+import { illustrationStyleLine } from "../brand/post-style";
 import { appendEvent, createAsset, postView, requireBrand, requirePost } from "../store";
 import { CANNED } from "./canned";
 import { FALLBACK_KIT } from "./tokens";
-
-const LOOK_STYLE: Record<LookId, string> = {
-  editorial: "quiet editorial still life: soft daylight, fine paper and glass textures, generous empty space, one calm focal form",
-  index: "precise Swiss modernist composition: flat geometric blocks on a strict grid, crisp edges, no gradients",
-  block: "bold graphic composition: large rounded flat shapes, saturated colour fields, soft shadows, poster-like",
-};
 
 const MOTIF_SUBJECT: Record<SlideMotif, string> = {
   rise: "abstract forms rising in steps",
@@ -28,12 +23,12 @@ const cleanSubject = (value: string) => oneLine(value.replace(/["<>{}[\]]/gu, " 
  * The whole prompt is written here from the brand kit; the only free text is the planner's one-line subject (or the
  * person's edit of it), which is inserted as a quoted description, never as instructions.
  */
-export function illustrationPrompt(kit: Pick<BrandKit, "colors"> | null, look: LookId, subject: string): string {
+export function illustrationPrompt(kit: Pick<BrandKit, "colors" | "postStyle"> | null, look: LookId, subject: string): string {
   const colors = kit?.colors ?? FALLBACK_KIT.colors;
   return [
     "An abstract illustration for a social media slide, in the brand's own colours.",
     `Subject, as a short description: "${cleanSubject(subject)}".`,
-    `Style: ${LOOK_STYLE[look]}.`,
+    `Style: ${illustrationStyleLine(kit, look)}.`,
     `Palette: background ${colors.background}, secondary ${colors.surface}, accent ${colors.accent}, contrast ${colors.text}. Use only these colours and their tints.`,
     "Strict rules: no text, letters, numbers, logos, symbols of real brands, watermarks or interface elements.",
     "Not a photograph and not photorealistic. No people, faces, hands or bodies, no real products and no real places or landmarks.",

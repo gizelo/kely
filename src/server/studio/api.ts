@@ -65,7 +65,6 @@ export async function handleStudioApi(request: Request, path: string[]): Promise
     if (config.cloud && request.method !== "GET") await enforceRateLimit(`studio-write:${user.id}`, 30);
     const method = request.method;
     const [resource, id, action, sub, subAction, ...rest] = path;
-    // Only posts/:id/questions/:questionId/swap and posts/:id/variants/:variantId/rewrite go deeper than three segments.
     const deep = resource === "posts" && ((action === "questions" && subAction === "swap") || (action === "variants" && subAction === "rewrite"));
     requireCondition(rest.length === 0 && (sub === undefined || deep), "not_found", "That endpoint is not available.", 404);
     const query = () => Object.fromEntries(url.searchParams);
