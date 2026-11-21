@@ -1,0 +1,124 @@
+# Studio: the revived creation path
+
+Contract for the November 2026 revival. It defines boundaries so that foundation, onboarding, post creation and visuals can be built by separate contributors without touching the same files. Product reasoning lives in `reports/Kely план возрождения.md`.
+
+## Principles
+
+- Studio is built beside the September code, never through it. It does not import credits, quotas, the budget ledgers, `providers/`, `creation*`, `publications`, `research-*` or any versioned paid-input schema. Nothing old is deleted.
+- Reused as-is: Better Auth (`src/server/auth.ts`), the Postgres pool and Drizzle setup (`src/server/db`), SSRF-safe fetching and page signal extraction (`source-acquisition.ts`, `source-discovery.ts`), private file storage, `pdf-lib` and `fflate` for export.
+- The model supplies content, code owns layout. A model never emits HTML, CSS, coordinates, URLs to fetch or tool choices; every model response is a strict JSON schema validated with zod before use.
+- Fetched pages, uploads and model output are data, not instructions.
+- A person chooses among variants. Models answer binary checks only; no model ranks drafts by quality.
+
+## Layout
+
+```
+src/shared/studio.ts              zod schemas and types shared by server and client
+src/server/studio/
+  openai.ts                       Responses client (raw fetch, strict schema, store:false, no retries)
+  pricing.ts                      the only price table
+  spend.ts                        spend guard; the only SQL for studio_spend
+  store.ts                        all other SQL for studio_* tables, plus asset bytes on disk
+  background.ts                   in-process step runner, failure recording, startable-status guard
+  env.ts                          KELY_STUDIO_* flags
+  api.ts                          router for /api/studio/*; calls brand/handlers.ts, post/handlers.ts, visual/handlers.ts
+  brand/                          onboarding: site facts, brand kit, brief
+  post/                           interview, angles, filter, drafts, critique, span rewrite
+  visual/                         slide planning, templates, renderer, checks, export
+  evals/                          binary judges and the regression runner
+src/app/api/studio/[...path]/route.ts
+src/app/studio/                   pages: brand setup, post list, post workspace
+src/components/studio/            client components, one folder per feature
+migrations/019_studio.sql
+scripts/studio-dev.mjs            local launcher
+```
+
+`scripts/spike/` is the reference implementation for `post/` and `visual/`; port it, do not import from it.
+
+## Data
+
+One migration, all tables prefixed `studio_`. Structured content is JSONB validated by the schemas in `src/shared/studio.ts`.
+
+| Table | Purpose | Key columns |
+|---|---|---|
+| `studio_brand` | A brand owned by a user; an account may own several | `owner_id`, `name`, `website`, `language`, `facts`, `examples`, `brief`, `kit`, `status` |
+| `studio_post` | One post through its lifecycle | `brand_id`, `owner_id`, `platform`, `job`, `idea`, `status`, `questions`, `answers`, `angles`, `chosen_variant_id`, `final_text`, `slides`, `error` |
+| `studio_variant` | One drafted variant of a post | `post_id`, `angle`, `draft`, `spans`, `text` |
+| `studio_asset` | Rendered slides, exports, logos, illustrations | `owner_id`, `post_id` or `brand_id`, `kind`, `storage_key`, `meta` |
+| `studio_event` | Append-only product signals for measurement | `owner_id`, `post_id`, `type`, `payload` |
+| `studio_spend` | Append-only record of every model call | `owner_id`, `step`, `model`, token counts, `cost_micros`, `status` |
+
+Every read and write is scoped by `owner_id`; a row belonging to another owner behaves as not found. Child tables carry `owner_id` and reference their parent by `(id, owner_id)`, so a post cannot point at another owner's brand.
+
+Additional columns beyond the key columns: `canned` on brand, post and variant (set when any step returned canned output); `error` on brand; `position` and `superseded_at` on variant (regeneration supersedes the old set, nothing is deleted); `size_bytes` and `sha256` on asset. `post.slides` holds `{ look, slides, assetIds }`, the rendered PNG per slide. Critique spans carry their `replacement` and whether it was `applied`. Asset bytes live under `.local/studio-assets/` (override with `KELY_STUDIO_ASSET_ROOT`); the September private object storage is tied to the cloud quota and is not used.
+
+Brand voice and style are set once per brand as closed choices (`person` company or founder, `emoji`, `hashtags`, `length`, `address` for German and Russian) and stored in `kit.style`; read them only through `brandStyle(brand)`. There is no per-post override, and the interface offers one brand per account while the server still supports several. Images collected from the brand's website are brand assets of kind `image` with `meta.source: "site"`; uploads are kind `photo`; `meta.hidden` keeps any image off the slides. Slides carry code-drawn graphics: the planner names a motif and list icons from enumerated lists and code draws them.
+
+Brand `status`: `draft` → `analyzing` → `review` → `ready` (confirmed by the user), plus `failed`. Posts can only be created for a `ready` brand.
+
+Post `status`: `draft` → `questions_ready` → `generating` → `variants_ready` → `text_final` → `rendering` → `ready`, plus `failed` with `error` and the step that failed. A failed step can be started again by the user; nothing retries on its own. A post or brand left `generating`, `rendering` or `analyzing` for more than 10 minutes (server stopped mid-step) is marked `failed` with code `interrupted` when it is next read.
+
+## Model calls
+
+| Step | Model | Notes |
+|---|---|---|
+| Brand brief | `gpt-6.1-terra` | From site facts and example posts |
+| Interview questions | `gpt-6-luna` | 3–4 questions for the post job |
+| Angles | `gpt-6.1-terra` | 8–10, each tied to an interview answer or fact |
+| Angle filter | `gpt-6-luna` | Binary: specific, grounded, duplicate |
+| Drafts | `gpt-6.1-terra` | Three in parallel, shared cacheable prefix |
+| Critique | `gpt-6.2-sol` | Returns spans only: cliché or unsupported claim |
+| Span rewrite | `gpt-6.1-terra` | Flagged spans only |
+| Slide plan | `gpt-6.1-terra` | Archetype per slide and slot text within limits |
+| Illustration (optional) | `gpt-image-2.6-flare` | One image per explicit request on a post, price shown first; no text in the image. Needs `KELY_STUDIO_IMAGES_LIVE=true` on top of `KELY_STUDIO_LIVE=true`, otherwise a labelled placeholder is drawn by code |
+
+Model IDs live in one config object so they can be swapped for A/B runs.
+
+### Spend guard
+
+Before each call the guard, under a Postgres advisory lock, sums `studio_spend` (settled cost plus the worst case of every pending call) and refuses if the total plus the call's worst case exceeds `KELY_STUDIO_SPEND_CAP_USD` (default 7). Worst case bills every input token at the cache-write rate and the full `max_output_tokens`. A call is recorded as `pending` before dispatch and settled from the response `usage`; a call with an unknown outcome (no response, unreadable body, no usage block) keeps its worst case; an HTTP error response is booked at $0. Canned calls write nothing to `studio_spend`. No automatic retries.
+
+Live calls require `KELY_STUDIO_LIVE=true`. Without it every step returns clearly labelled canned output so the whole flow can be exercised at zero cost. The key is read at call time from `OPENAI_API_KEY`; it is never logged, stored or sent to the client.
+
+## Findings from the first live run to carry into `post/`
+
+The spike ran live on 2026-11-19 for USD 0.04 per post. Three defects must be fixed in the port:
+
+1. The three variants shared most of their body. Each draft may use the material its angle rests on plus supporting detail, but must not retell material that another selected angle rests on.
+2. Angle selection took the first three that passed. Select for spread across interview answers and across purpose (what happened, result, number, what went wrong).
+3. Removing a flagged span left stray whitespace. Normalise spacing after applying rewrites.
+
+## HTTP
+
+All under `/api/studio`, JSON, session required, same origin and host checks as the existing API.
+
+- `GET/POST brands`, `GET/PATCH brands/:id`, `POST brands/:id/analyze`
+- `GET/POST posts`, `GET posts/:id`, `POST posts/:id/questions`, `POST posts/:id/answers`, `POST posts/:id/generate`, `POST posts/:id/choose`, `PATCH posts/:id/text`, `POST posts/:id/render`, `GET posts/:id/export`
+- `POST/PATCH posts/:id/assets` (photos and screenshots for one post), `GET/POST posts/:id/illustration` (quote, then one generated image)
+- `POST brands/:id/assets` (logo and brand photos)
+- `GET assets/:id`
+- `GET spend`
+
+Request bodies are limited to 128 kB (a brand carries up to 20 example posts). There are no DELETE endpoints. Request and response shapes are the `*RequestSchema` schemas and `*Response` types in `src/shared/studio.ts`. Long steps (analyze, generate, render) run in-process after the request returns; the client polls `GET posts/:id`. State lives in the database, so a reload resumes where it was.
+
+## Pages
+
+- `/studio` — entry: brand setup when the user has no brand, otherwise the post list.
+- `/studio/brand/:id` — brand setup and review.
+- `/studio/post/:id` — the post workspace: questions, variants, edit, slides, export.
+- `/studio/brand/new` — create a brand; `/studio/brand` redirects to the latest brand.
+- `/studio/sign-in`, `/studio/sign-up` — account access; signed-out visitors to any studio page land on sign-in.
+
+Sign-up for local use is enabled by `KELY_STUDIO_SIGNUP=true`; without the flag behaviour is unchanged.
+
+## Ownership of files during parallel work
+
+| Area | Owns |
+|---|---|
+| Foundation | `src/shared/studio.ts`, `openai.ts`, `pricing.ts`, `spend.ts`, `store.ts`, `api.ts`, the route file, the migration, `scripts/studio-dev.mjs`, the page shell and navigation, the auth flag |
+| Onboarding | `src/server/studio/brand/`, `src/components/studio/brand/`, `/studio/brand/` pages |
+| Post creation | `src/server/studio/post/`, `src/components/studio/post/` except the slide panel |
+| Visuals | `src/server/studio/visual/`, `src/components/studio/visual/` |
+| Measurement | `src/server/studio/evals/` |
+
+A change outside your area goes through the foundation owner. Foundation ships typed stubs for every handler so the other areas fill in bodies rather than edit the router.

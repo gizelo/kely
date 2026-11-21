@@ -1,0 +1,192 @@
+import { Agent, request as httpsRequest } from "node:https";
+import { isIP } from "node:net";
+import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
+import { AppError } from "../../errors";
+import { assertPublicResolution, isPublicAddress, pinnedLookup, resolvePublic, type ResolvedAddress } from "../../source-acquisition";
+
+export type Resolver = (hostname: string) => Promise<ResolvedAddress[]>;
+
+const BLOCKED_HOST = /(?:^|\.)(?:localhost|local|internal|intranet|lan|home|corp|invalid|test|example)$/iu;
+
+const unsafe = () => new AppError("site_blocked", "That address is not a public website, so Kely did not open it.", 422);
+
+/** Normalises what the owner typed into an https URL Kely may open; http is upgraded, anything else is refused. */
+export function siteUrl(value: string): URL {
+  let url: URL;
+  try { url = new URL(/^[a-z][a-z0-9+.-]*:\/\//iu.test(value.trim()) ? value.trim() : `https://${value.trim()}`); }
+  catch { throw new AppError("site_invalid", "Enter the website as a full address, for example https://example.com.", 422); }
+  if (url.protocol === "http:") url.protocol = "https:";
+  assertOpenable(url);
+  url.hash = "";
+  return url;
+}
+
+export function assertOpenable(url: URL) {
+  if (url.protocol !== "https:" || url.username || url.password || (url.port && url.port !== "443")) throw unsafe();
+  const host = url.hostname.replace(/^\[|\]$/gu, "");
+  if (isIP(host)) { if (!isPublicAddress(host)) throw unsafe(); return; }
+  if (!host.includes(".") || BLOCKED_HOST.test(host)) throw unsafe();
+}
+
+export async function publicAddresses(hostname: string, resolve: Resolver = resolvePublic): Promise<ResolvedAddress[]> {
+  const host = hostname.replace(/^\[|\]$/gu, "");
+  const family = isIP(host);
+  if (family) {
+    if (!isPublicAddress(host)) throw unsafe();
+    return [{ address: host, family }];
+  }
+  let addresses: ResolvedAddress[];
+  try { addresses = await resolve(host); }
+  catch (error) {
+    if (error instanceof AppError && error.code === "unsafe_source") throw unsafe();
+    throw new AppError("site_unreachable", "Kely could not find that website. Check the address, or add facts about the business yourself.", 422);
+  }
+  try { assertPublicResolution(addresses); } catch { throw unsafe(); }
+  return addresses;
+}
+
+const bareHost = (url: URL) => url.hostname.toLowerCase().replace(/^www\./u, "");
+
+/** Same registrable site, approximated without a public-suffix list: the host, its www twin and its subdomains. */
+export function sameSite(base: URL, candidate: URL) {
+  const root = bareHost(base);
+  const host = bareHost(candidate);
+  return host === root || host.endsWith(`.${root}`);
+}
+
+export type BrowserRequest = { url: string; method: string; resourceType: string; mainFrame: boolean };
+
+const SAME_SITE_TYPES = new Set(["document", "script", "stylesheet", "image", "xhr", "fetch"]);
+const CROSS_SITE_TYPES = new Set(["script", "stylesheet", "image"]);
+
+/**
+ * The synchronous half of the browser policy: scheme, port, method, and which resource types may leave the site.
+ * Cross-site documents, frames and data requests are refused so the page cannot pull other sites' text into the reading.
+ */
+export function browserRequestAllowed(base: URL, request: BrowserRequest): boolean {
+  let url: URL;
+  try { url = new URL(request.url); } catch { return false; }
+  try { assertOpenable(url); } catch { return false; }
+  if (request.method !== "GET") return false;
+  if (sameSite(base, url)) return SAME_SITE_TYPES.has(request.resourceType);
+  return !request.mainFrame && CROSS_SITE_TYPES.has(request.resourceType);
+}
+
+export type Fetched = { url: URL; status: number; contentType: string; charset: string | null; location: string | null; bytes: Buffer };
+
+type FetchOptions = { limit: number; accept: string; timeoutMs: number; maxRedirects?: number; allowRedirect?: (from: URL, to: URL) => boolean };
+
+const USER_AGENT = "Mozilla/5.0 (compatible; KelyStudio/1.0; reads a brand's own site once during onboarding)";
+
+function decode(bytes: Buffer, encoding: string, limit: number) {
+  const options = { maxOutputLength: limit };
+  if (!encoding || encoding === "identity") return bytes;
+  if (encoding === "gzip" || encoding === "x-gzip") return gunzipSync(bytes, options);
+  if (encoding === "br") return brotliDecompressSync(bytes, options);
+  if (encoding === "deflate") return inflateSync(bytes, options);
+  throw new AppError("site_unreadable", "The site sent content in an encoding Kely does not read.", 422);
+}
+
+/**
+ * Fetches public https resources with the address pinned to the one that was checked, so a DNS answer cannot change
+ * between the check and the connection. One instance per analysis; `close` releases its sockets.
+ */
+export class SafeFetcher {
+  private hosts = new Map<string, Promise<ResolvedAddress[]>>();
+  private agents = new Map<string, Agent>();
+
+  constructor(private resolve: Resolver = resolvePublic) {}
+
+  addresses(hostname: string) {
+    const key = hostname.toLowerCase();
+    let pending = this.hosts.get(key);
+    if (!pending) {
+      pending = publicAddresses(key, this.resolve);
+      this.hosts.set(key, pending);
+    }
+    return pending;
+  }
+
+  private async agent(hostname: string) {
+    const key = hostname.toLowerCase();
+    const addresses = await this.addresses(key);
+    let agent = this.agents.get(key);
+    if (!agent) {
+      const selected = addresses.find(item => item.family === 4) ?? addresses[0];
+      agent = new Agent({ keepAlive: true, maxSockets: 6, lookup: pinnedLookup(selected) });
+      this.agents.set(key, agent);
+    }
+    return agent;
+  }
+
+  async once(url: URL, options: FetchOptions): Promise<Fetched> {
+    assertOpenable(url);
+    const agent = await this.agent(url.hostname);
+    return new Promise((resolve, reject) => {
+      let done = false;
+      const finish = (error: Error | null, value?: Fetched) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (error) reject(error); else resolve(value!);
+      };
+      const request = httpsRequest(url, {
+        method: "GET",
+        agent,
+        headers: { Accept: options.accept, "Accept-Encoding": "gzip, deflate, br", "User-Agent": USER_AGENT, "Accept-Language": "en,de;q=0.8,ru;q=0.7" },
+      }, response => {
+        const status = response.statusCode ?? 0;
+        const type = String(response.headers["content-type"] ?? "");
+        const location = typeof response.headers.location === "string" ? response.headers.location : null;
+        const chunks: Buffer[] = [];
+        let total = 0;
+        response.on("data", (chunk: Buffer) => {
+          total += chunk.length;
+          if (total > options.limit) response.destroy(new AppError("site_too_large", "A page on the site is too large to read safely.", 422));
+          else chunks.push(chunk);
+        });
+        response.on("end", () => {
+          try {
+            finish(null, {
+              url, status, location,
+              contentType: type.split(";", 1)[0].trim().toLowerCase(),
+              charset: type.match(/charset=["']?([\w-]+)/iu)?.[1]?.toLowerCase() ?? null,
+              bytes: decode(Buffer.concat(chunks), String(response.headers["content-encoding"] ?? "").trim().toLowerCase(), options.limit),
+            });
+          } catch (error) {
+            finish(error instanceof AppError ? error : new AppError("site_unreadable", "A page on the site could not be decoded.", 422));
+          }
+        });
+        response.on("error", error => finish(error instanceof AppError ? error : new AppError("site_unreachable", "The site stopped answering while Kely was reading it.", 422)));
+      });
+      const timer = setTimeout(() => request.destroy(new AppError("site_timeout", "The site took too long to answer.", 422)), options.timeoutMs);
+      request.on("error", error => finish(error instanceof AppError ? error : new AppError("site_unreachable", "Kely could not connect to the site.", 422)));
+      request.end();
+    });
+  }
+
+  /** Follows up to `maxRedirects` redirects, each re-checked; a redirect the caller does not allow ends the fetch. */
+  async fetch(start: URL, options: FetchOptions): Promise<Fetched> {
+    let url = start;
+    for (let hop = 0; ; hop += 1) {
+      const result = await this.once(url, options);
+      if (result.status < 300 || result.status >= 400 || !result.location) return result;
+      let next: URL;
+      try { next = new URL(result.location, url); } catch { return result; }
+      if (next.protocol === "http:" && sameSite(url, next)) next.protocol = "https:";
+      if (hop >= (options.maxRedirects ?? 0) || !(options.allowRedirect?.(url, next) ?? false)) return result;
+      next.hash = "";
+      url = next;
+    }
+  }
+
+  close() {
+    for (const agent of this.agents.values()) agent.destroy();
+    this.agents.clear();
+  }
+}
+
+export function decodeText(fetched: Pick<Fetched, "bytes" | "charset">) {
+  const sniffed = fetched.charset ?? fetched.bytes.subarray(0, 2048).toString("latin1").match(/<meta[^>]+charset=["']?([\w-]+)/iu)?.[1]?.toLowerCase() ?? "utf-8";
+  try { return new TextDecoder(sniffed).decode(fetched.bytes); } catch { return new TextDecoder("utf-8").decode(fetched.bytes); }
+}

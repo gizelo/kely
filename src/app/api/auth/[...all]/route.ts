@@ -4,6 +4,7 @@ import { allowedLocalHost, allowedRequestOrigin, localHostDenied } from "@/serve
 import { config } from "@/server/config";
 import { accessRateKey, clientRateKey, enforceRateLimit } from "@/server/beta-access";
 import { AppError } from "@/server/errors";
+import { studioSignupEnabled } from "@/server/studio/env";
 
 const handlers = toNextJsHandler(auth);
 
@@ -19,7 +20,7 @@ export async function POST(request: Request) {
   if (!allowedLocalHost(request) || !allowedRequestOrigin(request)) return localHostDenied();
   const pathname = new URL(request.url).pathname;
   const isSignUp = pathname === "/api/auth/sign-up/email";
-  if (isSignUp) return Response.json({ message: "Account creation is currently closed." }, { status: 403 });
+  if (isSignUp && !studioSignupEnabled()) return Response.json({ message: "Account creation is currently closed." }, { status: 403 });
   if (!config.cloud) return handlers.POST(request);
   if (!["/api/auth/sign-in/email", "/api/auth/sign-up/email", "/api/auth/sign-out"].includes(pathname)) return localHostDenied();
   try {

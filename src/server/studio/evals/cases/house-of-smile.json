@@ -1,0 +1,96 @@
+{
+  "slug": "house-of-smile",
+  "source": "scripts/spike/cases/house-of-smile.json",
+  "complete": false,
+  "incomplete": "No interview answers. This is a real third-party business; answers must come from its owner, not be invented.",
+  "brand": {
+    "name": "House of Smile",
+    "website": "https://www.houseofsmile.de/de/",
+    "language": "de",
+    "facts": [
+      {
+        "id": "F1",
+        "claim": "House of Smile is a dental practice in Heidelberg, Römerstraße 115, 4th floor.",
+        "url": "https://www.houseofsmile.de/de/",
+        "quote": "Römerstraße 115, 69126 Heidelberg · 4. Stockwerk"
+      },
+      {
+        "id": "F2",
+        "claim": "With anxious patients the practice deliberately takes more time and agrees every step.",
+        "url": "https://www.houseofsmile.de/de/",
+        "quote": "Bei Angstpatienten nehmen wir uns bewusst mehr Zeit und sprechen jeden Schritt ab."
+      },
+      {
+        "id": "F3",
+        "claim": "Anxious patients can book a non-binding consultation where worries are discussed and the practice is shown.",
+        "url": "https://www.houseofsmile.de/de/",
+        "quote": "Vereinbaren Sie ein unverbindliches Beratungsgespräch – dabei besprechen wir Ihre Sorgen, zeigen die Praxis und finden gemeinsam den besten Weg."
+      },
+      {
+        "id": "F4",
+        "claim": "The practice says many patients arrive anxious and lose the fear after the first appointment.",
+        "url": "https://www.houseofsmile.de/de/",
+        "quote": "Viele unserer Patienten kommen anfangs mit Ängsten und verlieren sie nach dem ersten Termin."
+      },
+      {
+        "id": "F5",
+        "claim": "Personal consultation and thorough diagnostics are standard.",
+        "url": "https://www.houseofsmile.de/de/",
+        "quote": "Persönliche Beratung und ausführliche Diagnostik gehören für uns selbstverständlich dazu."
+      },
+      {
+        "id": "F6",
+        "claim": "The dentists explain all treatment options and always explain alternatives.",
+        "url": "https://www.houseofsmile.de/de/about/",
+        "quote": "Unsere Ärzte nehmen sich Zeit für Sie und erklären Ihnen alle Behandlungsmöglichkeiten einfühlsam und ausführlich. Auch mögliche Behandlungsalternativen werden immer erläutert."
+      },
+      {
+        "id": "F7",
+        "claim": "Gentle cleaning with the certified GBT protocol and gentle local anaesthesia.",
+        "url": "https://www.houseofsmile.de/de/",
+        "quote": "Wir setzen auf moderne, schonende Verfahren – von besonders schonender Prophylaxe nach dem GBT-Protokoll bis zu sanfter Lokalanästhesie bei Eingriffen."
+      },
+      {
+        "id": "F8",
+        "claim": "3D diagnostics with a Dürr VistaVox S and digital X-ray.",
+        "url": "https://www.houseofsmile.de/de/",
+        "quote": "Präzise 3D-Diagnostik mit Dürr VistaVox S und digitalem Röntgen."
+      },
+      {
+        "id": "F9",
+        "claim": "The team speaks six languages.",
+        "url": "https://www.houseofsmile.de/de/",
+        "quote": "Wir sprechen Deutsch, Russisch, Englisch, Spanisch, Polnisch und Ukrainisch."
+      },
+      {
+        "id": "F10",
+        "claim": "The practice moved in March 2020 to the fourth floor of a new building, reachable step-free by lift.",
+        "url": "https://www.houseofsmile.de/de/about/",
+        "quote": "Seit unserem Umzug im März 2020 befindet sich unsere Praxis im vierten Stockwerk eines Neubaus [...] Unsere Praxis ist stufenlos über einen Aufzug bis in die vierte Etage zugänglich."
+      },
+      {
+        "id": "F11",
+        "claim": "Appointments also by arrangement and at weekends if needed.",
+        "url": "https://www.houseofsmile.de/de/",
+        "quote": "Sowie nach Vereinbarung und bei Bedarf auch am Wochenende."
+      },
+      {
+        "id": "F12",
+        "claim": "Children's dentistry is a focus; things are explained to children playfully.",
+        "url": "https://www.houseofsmile.de/de/",
+        "quote": "Ja, Kinderzahnheilkunde gehört zu unseren Schwerpunkten. Wir nehmen uns Zeit, den kleinen Patienten alles spielerisch zu erklären"
+      }
+    ],
+    "examples": [],
+    "brief": null,
+    "constraints": [
+      "No healing promises, before/after results, invented prices or patient quotes.",
+      "No claims about treatment suitability for an individual or about insurance coverage beyond the quoted facts.",
+      "This is marketing copy for a dental practice, not medical advice; address readers formally (Sie)."
+    ]
+  },
+  "platform": "instagram",
+  "job": "expertise",
+  "idea": "Zeigen, wie wir mit Angstpatienten umgehen: Wir nehmen uns bewusst mehr Zeit und sprechen jeden Schritt ab.",
+  "interview": []
+}

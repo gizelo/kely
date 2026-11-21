@@ -1,0 +1,58 @@
+{
+  "runId": "regress-2026-11-19-758757",
+  "createdAt": "2026-11-19T09:53:35.509Z",
+  "mode": "canned",
+  "cases": [
+    "kely"
+  ],
+  "judges": {
+    "specific": {
+      "judged": 3,
+      "passed": 3,
+      "rate": 1,
+      "skipped": 0,
+      "errors": 0,
+      "version": "9a5b1f68b7"
+    },
+    "grounded": {
+      "judged": 3,
+      "passed": 3,
+      "rate": 1,
+      "skipped": 0,
+      "errors": 0,
+      "version": "94ac8b7934"
+    },
+    "stock": {
+      "judged": 3,
+      "passed": 3,
+      "rate": 1,
+      "skipped": 0,
+      "errors": 0,
+      "version": "8079b620f5"
+    },
+    "voice": {
+      "judged": 0,
+      "passed": 0,
+      "rate": null,
+      "skipped": 3,
+      "errors": 0,
+      "version": "d6d0a543ba"
+    },
+    "hook": {
+      "judged": 3,
+      "passed": 3,
+      "rate": 1,
+      "skipped": 0,
+      "errors": 0,
+      "version": "7c026aab4d"
+    },
+    "job": {
+      "judged": 3,
+      "passed": 3,
+      "rate": 1,
+      "skipped": 0,
+      "errors": 0,
+      "version": "1e41fffb96"
+    }
+  }
+}
