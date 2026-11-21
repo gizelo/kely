@@ -1,0 +1,112 @@
+import { brandStyle, type AnswersRequest, type ChooseRequest, type GenerateRequest, type PostResponse, type PostStatus, type QuestionsRequest, type TextRequest } from "../../../shared/studio";
+import { AppError } from "../../errors";
+import { failPostStep, runPostStepInBackground, startableFrom, type StudioUser } from "../background";
+import { appendEvent, getVariant, listVariants, postView, replaceVariants, requireBrand, requirePost, updatePost } from "../store";
+import { knownQuestionIds } from "./canned";
+import { answered, materialItems } from "./material";
+import { normalisedEditDistance, variantOverlap } from "./measure";
+import { writeQuestions, writeVariants } from "./pipeline";
+import { placeholdersIn } from "./spans";
+import { styleViolations } from "./style";
+
+const AFTER_QUESTIONS: PostStatus[] = ["questions_ready", "variants_ready", "text_final", "ready"];
+
+/**
+ * POST /api/studio/posts/:id/questions. Runs inside the request: draft (or questions_ready, to ask again) → questions_ready.
+ * Clears earlier answers.
+ */
+export async function prepareQuestions(user: StudioUser, postId: string, _input: QuestionsRequest): Promise<PostResponse> {
+  const post = await requirePost(user.id, postId);
+  const from = startableFrom(post, ["draft", "questions_ready"], "questions");
+  const brand = await requireBrand(user.id, post.brandId);
+  await failPostStep(user.id, postId, "questions", async () => {
+    const { questions, canned } = await writeQuestions({ ownerId: user.id, post, brand });
+    await updatePost(user.id, postId, { questions, answers: [], error: null, canned: post.canned || canned, status: "questions_ready" }, from);
+    await appendEvent(user.id, { postId, type: "questions_prepared", payload: { count: questions.length, purposes: questions.map(question => question.purpose), canned } });
+  });
+  return { post: await postView(user.id, postId) };
+}
+
+/** POST /api/studio/posts/:id/answers. Stores the founder's answers without changing the status; allowed once questions exist. */
+export async function saveAnswers(user: StudioUser, postId: string, input: AnswersRequest): Promise<PostResponse> {
+  const post = await requirePost(user.id, postId);
+  const from = startableFrom(post, AFTER_QUESTIONS, "generate");
+  if (!knownQuestionIds(post, input.answers)) throw new AppError("invalid_input", "Answer only the questions asked for this post.", 400);
+  const merged = new Map(post.answers.map(answer => [answer.questionId, answer]));
+  for (const answer of input.answers) merged.set(answer.questionId, answer.skipped ? { questionId: answer.questionId, answer: "", skipped: true } : { questionId: answer.questionId, answer: answer.answer });
+  const answers = post.questions.flatMap(question => merged.get(question.id) ?? []);
+  await updatePost(user.id, postId, { answers }, from);
+  await appendEvent(user.id, { postId, type: "answers_saved", payload: { answered: answers.filter(answered).length, skipped: answers.filter(answer => answer.skipped).length, asked: post.questions.length } });
+  return { post: await postView(user.id, postId) };
+}
+
+/**
+ * POST /api/studio/posts/:id/generate. Moves the post to generating and returns at once; the background work
+ * stores the angles and three variants and leaves the post in variants_ready (or failed). Asking again supersedes
+ * the current set, which stays stored.
+ */
+export async function generateVariants(user: StudioUser, postId: string, _input: GenerateRequest): Promise<PostResponse> {
+  const post = await requirePost(user.id, postId);
+  const from = startableFrom(post, AFTER_QUESTIONS, "generate");
+  const previous = await listVariants(user.id, postId);
+  await updatePost(user.id, postId, { status: "generating", error: null, chosenVariantId: null, finalText: null, slides: null }, from);
+  if (previous.length) {
+    await appendEvent(user.id, { postId, type: "variants_regenerated", payload: { superseded: previous.length, hadChosen: Boolean(post.chosenVariantId), fromStatus: post.status } });
+  }
+  runPostStepInBackground(user.id, postId, "generate", async () => {
+    const current = await requirePost(user.id, postId);
+    const brand = await requireBrand(user.id, current.brandId);
+    const { angles, variants, canned } = await writeVariants({ ownerId: user.id, post: current, brand });
+    await replaceVariants(user.id, postId, variants);
+    await updatePost(user.id, postId, { angles, canned: current.canned || canned, status: "variants_ready" }, ["generating"]);
+    const items = materialItems(current, brand);
+    const style = brandStyle(brand);
+    await appendEvent(user.id, {
+      postId, type: "variants_generated",
+      payload: {
+        count: variants.length, canned, regeneration: previous.length > 0,
+        angles: { proposed: angles.length, passed: angles.filter(angle => angle.passed).length },
+        kept: variants.map(variant => ({ angleId: variant.angle.id, refId: variant.angle.ref_id, purpose: items.find(item => item.id === variant.angle.ref_id)?.purpose ?? "fact" })),
+        overlap: variantOverlap(variants.map(variant => variant.text)),
+        placeholders: variants.map(variant => placeholdersIn(variant.text).length),
+        style,
+        offStyleLeft: variants.map(variant => styleViolations(variant.text, style, brand.language).length),
+      },
+    });
+  });
+  return { post: await postView(user.id, postId) };
+}
+
+/**
+ * POST /api/studio/posts/:id/choose. variants_ready | text_final | ready → text_final.
+ * The chosen variant's text becomes the final text; earlier slides are cleared because they no longer match.
+ */
+export async function chooseVariant(user: StudioUser, postId: string, input: ChooseRequest): Promise<PostResponse> {
+  const post = await requirePost(user.id, postId);
+  const variant = await getVariant(user.id, postId, input.variantId);
+  if (!variant) throw new AppError("not_found", "That item does not exist.", 404);
+  await updatePost(user.id, postId, { chosenVariantId: variant.id, finalText: variant.text, slides: null, status: "text_final" }, ["variants_ready", "text_final", "ready"]);
+  await appendEvent(user.id, {
+    postId, type: "variant_chosen",
+    payload: { variantId: variant.id, angleId: variant.angle.id, refId: variant.angle.ref_id, position: variant.position, previousVariantId: post.chosenVariantId },
+  });
+  return { post: await postView(user.id, postId) };
+}
+
+/** PATCH /api/studio/posts/:id/text. text_final | ready → text_final with the edited text; slides are cleared. */
+export async function updateFinalText(user: StudioUser, postId: string, input: TextRequest): Promise<PostResponse> {
+  const post = await requirePost(user.id, postId);
+  if (!post.chosenVariantId) throw new AppError("invalid_state", "Choose a variant before editing the text.", 409);
+  const variant = await getVariant(user.id, postId, post.chosenVariantId);
+  await updatePost(user.id, postId, { finalText: input.text, slides: null, status: "text_final" }, ["text_final", "ready"]);
+  await appendEvent(user.id, {
+    postId, type: "text_edited",
+    payload: {
+      variantId: post.chosenVariantId, position: variant?.position ?? null, length: input.text.length,
+      editDistance: variant ? normalisedEditDistance(variant.text, input.text) : null,
+      editDistanceFromDraft: variant ? normalisedEditDistance(variant.draft.post, input.text) : null,
+      placeholdersLeft: placeholdersIn(input.text).length,
+    },
+  });
+  return { post: await postView(user.id, postId) };
+}

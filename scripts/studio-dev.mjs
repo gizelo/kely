@@ -1,0 +1,32 @@
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const args = process.argv.slice(2);
+if (args.some((arg) => arg !== "--live")) throw new Error("Only --live is supported.");
+const live = args.includes("--live");
+
+// Next does not overwrite variables that are already set, so these win over .env.local.
+const environment = {
+  ...process.env,
+  KELY_RUNTIME: "local",
+  KELY_DATABASE_URL: "postgresql://kely:kely_local_only@127.0.0.1:55432/kely_revival",
+  KELY_PROVIDER_MODE: "fixture",
+  KELY_LIVE_ENABLED: "false",
+  KELY_STUDIO_SIGNUP: "true",
+  KELY_STUDIO_LIVE: live ? "true" : "false",
+  NEXT_TELEMETRY_DISABLED: "1",
+  WATCHPACK_POLLING: "1000",
+};
+
+const next = spawn(process.execPath, [fileURLToPath(new URL("../node_modules/next/dist/bin/next", import.meta.url)), "dev", "--webpack", "--hostname", "127.0.0.1", "--port", "3130"], { stdio: "inherit", env: environment });
+
+let stopping = false;
+function stop() {
+  if (stopping) return;
+  stopping = true;
+  next.kill("SIGTERM");
+}
+process.on("SIGINT", stop);
+process.on("SIGTERM", stop);
+next.on("exit", (code) => { process.exitCode = stopping ? 0 : code ?? 1; });
+console.log(`Kely Studio: http://localhost:3130/studio (database kely_revival, sign-up on, live model calls ${live ? "ON, spend capped by KELY_STUDIO_SPEND_CAP_USD (default $7)" : "OFF, canned output only"}).`);

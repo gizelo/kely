@@ -1,0 +1,384 @@
+import path from "node:path";
+import type { Browser, BrowserContext, Route } from "@playwright/test";
+import { AppError } from "../../errors";
+import { extractPublicSourceSignals } from "../../source-discovery";
+import type { StyleProbe } from "./kit";
+import { browserRequestAllowed, decodeText, sameSite, SafeFetcher, siteUrl, type Resolver } from "./net";
+
+export type SitePage = { url: string; title: string; text: string; via: "static" | "rendered" };
+export type LogoCandidate = { kind: "svg"; svg: string } | { kind: "img"; src: string };
+/** A picture on the home page worth offering for slides: the share image, or a large content image. `srcs` are tried in order. */
+export type ImageCandidate = { srcs: string[]; label: string; via: "og" | "img" | "background" };
+export type SiteReading = { home: string; pages: SitePage[]; probe: StyleProbe | null; logos: LogoCandidate[]; images: ImageCandidate[]; notes: string[] };
+
+const MAX_PAGES = 5;
+const PAGE_TEXT_LIMIT = 40_000;
+const HTML_LIMIT = 3 * 1024 * 1024;
+const SUBRESOURCE_LIMIT = 6 * 1024 * 1024;
+const THIN_TEXT = 600;
+const READ_BUDGET_MS = 110_000;
+
+const PAGE_HINTS: [RegExp, number][] = [
+  [/(?:^|\/)(?:about|about-us|company|story|our-story|mission|team|ueber-uns|uber-uns|über-uns|unternehmen|praxis|o-nas|o-kompanii|kompaniya)(?:\/|$)/iu, 0],
+  [/(?:^|\/)(?:product|products|platform|features|how-it-works|solutions|services?|leistungen|behandlungen|angebot|uslugi|produkty?|cards?|business)(?:\/|$)/iu, 1],
+  [/(?:^|\/)(?:pricing|prices|plans|preise|kosten|tseny|ceny|faq|faqs|questions|security|protection|courses?|menu|shop|catalog|katalog)(?:\/|$)/iu, 2],
+];
+const SKIP = /(?:^|\/)(?:privacy|terms|impressum|imprint|datenschutz|agb|cookie|cookies|legal|login|log-in|signin|sign-in|signup|sign-up|register|account|cart|checkout|wp-admin|feed|rss|tag|author|search)(?:\/|$)|\.(?:pdf|jpe?g|png|webp|gif|svg|zip|mp4|xml)$/iu;
+
+function languagePrefix(url: URL) {
+  return url.pathname.match(/^\/([a-z]{2}(?:-[a-z]{2})?)(?:\/|$)/iu)?.[1]?.toLowerCase() ?? null;
+}
+
+export function pickPages(home: URL, links: { href: string; nav: boolean }[], limit = MAX_PAGES - 1): URL[] {
+  const prefix = languagePrefix(home);
+  const seen = new Set([home.href.replace(/\/$/u, "")]);
+  const scored: { url: URL; score: number; order: number }[] = [];
+  links.forEach((link, order) => {
+    let url: URL;
+    try { url = new URL(link.href, home); } catch { return; }
+    url.hash = "";
+    url.search = "";
+    if (url.protocol !== "https:" || !sameSite(home, url) || SKIP.test(url.pathname)) return;
+    const key = url.href.replace(/\/$/u, "");
+    if (seen.has(key)) return;
+    seen.add(key);
+    const linkPrefix = languagePrefix(url);
+    if (prefix && linkPrefix !== prefix) return;
+    if (!prefix && linkPrefix && /^\/[a-z]{2}(?:-[a-z]{2})?\/?$/iu.test(url.pathname)) return;
+    const depth = url.pathname.split("/").filter(Boolean).length - (prefix ? 1 : 0);
+    if (depth < 1 || depth > 2) return;
+    const hint = PAGE_HINTS.find(([pattern]) => pattern.test(url.pathname));
+    const score = hint ? hint[1] : link.nav ? 3 : 9;
+    if (score < 9) scored.push({ url, score, order });
+  });
+  return scored.sort((a, b) => a.score - b.score || a.order - b.order).slice(0, limit).map(item => item.url);
+}
+
+function staticLinks(html: string) {
+  const links: { href: string; nav: boolean }[] = [];
+  const navRanges = [...html.matchAll(/<(header|nav)\b[\s\S]*?<\/\1>/giu)].map(match => [match.index ?? 0, (match.index ?? 0) + match[0].length]);
+  for (const match of html.slice(0, 1024 * 1024).matchAll(/<a\b[^>]*\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/giu)) {
+    const at = match.index ?? 0;
+    links.push({ href: (match[1] ?? match[2] ?? "").replace(/&amp;/gu, "&"), nav: navRanges.some(([start, end]) => at >= start && at < end) });
+  }
+  return links;
+}
+
+// Passed as a string so the bundler and tsx leave it alone; it runs inside the page.
+const PROBE = `((brandName) => {
+  const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const transparent = (c) => !c || c === "transparent" || /rgba\\([^)]*,\\s*0\\)$/.test(c);
+  const add = (map, key, value) => { map[key] = (map[key] || 0) + value; };
+  const bg = {}, fg = {}, actions = {}, bodyFonts = {}, backdrops = [];
+  const cookie = "[class*=cookie i],[id*=cookie i],[class*=consent i],[id*=consent i],[class*=gdpr i],[id*=usercentrics i]";
+  const nodes = Array.from(document.querySelectorAll("body, body *")).slice(0, 4000);
+  for (const el of nodes) {
+    const s = getComputedStyle(el);
+    if (s.display === "none" || s.visibility === "hidden" || Number(s.opacity) === 0) continue;
+    if (el.closest(cookie)) continue;
+    const r = el.getBoundingClientRect();
+    const area = Math.min(r.width, 2400) * Math.min(r.height, 6000);
+    if (area <= 0) continue;
+    if (!transparent(s.backgroundColor)) add(bg, s.backgroundColor, area);
+    let own = 0;
+    for (const n of el.childNodes) if (n.nodeType === 3) own += n.textContent.trim().length;
+    if (own > 1) {
+      add(fg, s.color, own);
+      if (/^(P|LI|SPAN|DIV|TD|DD)$/.test(el.tagName)) add(bodyFonts, s.fontFamily, own);
+    }
+    if (el.matches("a, button, [role=button], input[type=submit]") && !transparent(s.backgroundColor) && area < 120000) add(actions, s.backgroundColor, area);
+    if (s.backgroundImage && s.backgroundImage.indexOf("url(") !== -1 && r.width >= 480 && r.height >= 240) {
+      const m = s.backgroundImage.match(/url\\(["']?([^"')]+)["']?\\)/);
+      if (m && !/^data:/.test(m[1])) backdrops.push({ el, src: new URL(m[1], location.href).href, area });
+    }
+  }
+  const heading = Array.from(document.querySelectorAll("h1, h2")).find((el) => visible(el) && !el.closest(cookie));
+  const hs = heading ? getComputedStyle(heading) : null;
+  const bodyFont = Object.entries(bodyFonts).sort((a, b) => b[1] - a[1])[0];
+  const rootBg = [document.body, document.documentElement].map((el) => getComputedStyle(el).backgroundColor).find((c) => !transparent(c)) || "rgb(255, 255, 255)";
+  add(bg, rootBg, 1);
+
+  const hay = (el) => [el, el.parentElement, el.parentElement && el.parentElement.parentElement].filter(Boolean)
+    .map((n) => [n.id, n.getAttribute("class"), n.getAttribute("alt"), n.getAttribute("aria-label"), n.getAttribute("title"), n.tagName === "IMG" ? n.getAttribute("src") : ""].join(" ")).join(" ").toLowerCase();
+  const name = (brandName || "").toLowerCase();
+  const candidates = [];
+  for (const el of Array.from(document.querySelectorAll("img, svg")).slice(0, 400)) {
+    const tag = el.tagName.toLowerCase();
+    if (tag === "svg" && el.parentElement && el.parentElement.closest("svg")) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 24 || r.height < 10 || r.top > 600) continue;
+    const text = hay(el);
+    let score = 0;
+    if (/logo|brand|wordmark/.test(text)) score += 4;
+    if (el.closest("header, nav, [class*=header i], [class*=navbar i]")) score += 3;
+    const link = el.closest("a");
+    if (link) { try { const u = new URL(link.href, location.href); if (u.host === location.host && /^\\/([a-z]{2}(-[a-z]{2})?\\/?)?$/i.test(u.pathname)) score += 3; } catch (e) {} }
+    if (r.top < 160) score += 2;
+    if (r.left < 480) score += 1;
+    if (name && text.includes(name.split(" ")[0])) score += 2;
+    if (/instagram|facebook|tiktok|youtube|telegram|twitter|linkedin|whatsapp|icon|arrow|chevron|menu|burger|flag|close|search|cart|avatar|app-?store|google-?play/.test(text)) score -= 6;
+    if (r.width / r.height > 10 || r.width / r.height < 0.4) score -= 2;
+    if (score < 5) continue;
+    if (tag === "svg") {
+      const clone = el.cloneNode(true);
+      const originals = el.querySelectorAll("*");
+      clone.querySelectorAll("*").forEach((node, i) => {
+        const cs = getComputedStyle(originals[i]);
+        if (cs.fill && cs.fill !== "none" && !/url\\(/.test(cs.fill)) node.setAttribute("fill", cs.fill);
+        if (cs.stroke && cs.stroke !== "none" && !/url\\(/.test(cs.stroke)) node.setAttribute("stroke", cs.stroke);
+      });
+      const rootFill = getComputedStyle(el).fill;
+      if (!clone.getAttribute("fill") && rootFill && rootFill !== "none" && !/url\\(/.test(rootFill)) clone.setAttribute("fill", rootFill);
+      if (!clone.getAttribute("viewBox")) clone.setAttribute("viewBox", "0 0 " + Math.round(r.width) + " " + Math.round(r.height));
+      clone.setAttribute("width", String(Math.round(r.width)));
+      clone.setAttribute("height", String(Math.round(r.height)));
+      candidates.push({ score, kind: "svg", svg: clone.outerHTML.slice(0, 250000) });
+    } else {
+      const src = el.currentSrc || el.src;
+      if (src) candidates.push({ score, kind: "img", src });
+    }
+  }
+  candidates.sort((a, b) => b.score - a.score);
+
+  const skipImage = /logo|icon|sprite|avatar|badge|flag|emoji|pixel|track|spacer|placeholder|payment|app-?store|google-?play|qr-?code|gravatar|captcha|fade|gradient|overlay|pattern|texture|divider|blob|wave|decor/;
+  const contextOf = (el) => {
+    const figure = el.closest("figure");
+    const caption = figure && figure.querySelector("figcaption");
+    if (caption && caption.innerText.trim()) return caption.innerText;
+    const section = el.closest("section, article, header, [class*=hero i]");
+    const heading = section && section.querySelector("h1, h2, h3");
+    return heading ? heading.innerText : "";
+  };
+  const pictures = [];
+  const share = document.querySelector('meta[property="og:image"], meta[property="og:image:url"], meta[name="og:image"], meta[name="twitter:image"]');
+  if (share && share.content) {
+    try {
+      const alt = document.querySelector('meta[property="og:image:alt"], meta[name="twitter:image:alt"]');
+      pictures.push({ srcs: [new URL(share.content, location.href).href], label: (alt && alt.content) || "", via: "og", area: Infinity });
+    } catch (e) {}
+  }
+  for (const el of Array.from(document.querySelectorAll("img")).slice(0, 600)) {
+    if (el.closest(cookie) || el.closest("svg")) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 200 || r.height < 140 || r.width / r.height > 4 || r.width / r.height < 0.25) continue;
+    if ((el.naturalWidth || 0) < 320 || (el.naturalHeight || 0) < 200) continue;
+    if (skipImage.test(hay(el))) continue;
+    const srcs = [el.currentSrc, el.src].filter((src) => src && !/^data:/.test(src));
+    if (!srcs.length) continue;
+    pictures.push({ srcs: Array.from(new Set(srcs)), label: (el.getAttribute("alt") || "").trim() || contextOf(el), via: "img", area: r.width * r.height });
+  }
+  for (const item of backdrops) {
+    if (skipImage.test(hay(item.el)) || skipImage.test(item.src.toLowerCase())) continue;
+    pictures.push({ srcs: [item.src], label: contextOf(item.el), via: "background", area: item.area });
+  }
+  pictures.sort((a, b) => b.area - a.area);
+  const links = Array.from(document.querySelectorAll("a[href]")).slice(0, 600).map((a) => ({ href: a.href, nav: !!a.closest("header, nav") }));
+  return {
+    probe: {
+      heading: hs ? { font: hs.fontFamily, color: hs.color } : null,
+      body: bodyFont ? { font: bodyFont[0], color: getComputedStyle(document.body).color } : { font: getComputedStyle(document.body).fontFamily, color: getComputedStyle(document.body).color },
+      backgrounds: Object.entries(bg).sort((a, b) => b[1] - a[1]).slice(0, 24),
+      foregrounds: Object.entries(fg).sort((a, b) => b[1] - a[1]).slice(0, 24),
+      actions: Object.entries(actions).sort((a, b) => b[1] - a[1]).slice(0, 12),
+      rootBackground: rootBg,
+    },
+    logos: candidates.slice(0, 3).map(({ score, ...rest }) => rest),
+    images: pictures.slice(0, 16).map(({ area, ...rest }) => rest),
+    links,
+  };
+})`;
+
+const SCROLL = `(async () => {
+  for (let i = 0; i < 8; i += 1) { window.scrollBy(0, window.innerHeight); await new Promise((r) => setTimeout(r, 250)); }
+  window.scrollTo(0, 0);
+  await new Promise((r) => setTimeout(r, 300));
+})()`;
+
+type Rendered = { url: string; title: string; text: string; probe: StyleProbe; logos: LogoCandidate[]; images: ImageCandidate[]; links: { href: string; nav: boolean }[] };
+
+// Resolved at run time from the project root: the bundler would otherwise rewrite the require and break Playwright's own loading.
+const requireFromRoot = (specifier: string) => process.getBuiltinModule("node:module").createRequire(path.join(process.cwd(), "package.json"))(specifier);
+
+/** One headless Chromium per analysis, every request routed through the SafeFetcher; nothing reaches the network unchecked. */
+class SiteBrowser {
+  private browser: Browser | null = null;
+  private context: BrowserContext | null = null;
+  private redirect: URL | null = null;
+
+  constructor(private base: URL, private fetcher: SafeFetcher) {}
+
+  private async open() {
+    if (this.context) return this.context;
+    const { chromium } = requireFromRoot("@playwright/test") as typeof import("@playwright/test");
+    this.browser = await chromium.launch({ headless: true, args: ["--disable-features=WebRtcHideLocalIpsWithMdns", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--no-first-run"] });
+    this.context = await this.browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block", acceptDownloads: false, bypassCSP: false, javaScriptEnabled: true });
+    await this.context.routeWebSocket(/.*/u, socket => { void socket.close(); });
+    await this.context.route("**/*", route => this.handle(route));
+    return this.context;
+  }
+
+  private async handle(route: Route) {
+    const request = route.request();
+    let mainFrame = false;
+    try { mainFrame = request.isNavigationRequest() && request.frame().parentFrame() === null; } catch { /* service-worker requests have no frame */ }
+    const target = { url: request.url(), method: request.method(), resourceType: request.resourceType(), mainFrame };
+    if (!browserRequestAllowed(this.base, target)) return route.abort("blockedbyclient");
+    try {
+      const url = new URL(target.url);
+      const fetched = await this.fetcher.fetch(url, {
+        limit: target.resourceType === "document" ? HTML_LIMIT : SUBRESOURCE_LIMIT,
+        accept: request.headers().accept ?? "*/*",
+        timeoutMs: 12_000,
+        maxRedirects: mainFrame ? 0 : 3,
+        allowRedirect: (_from, to) => browserRequestAllowed(this.base, { ...target, url: to.href, mainFrame: false }),
+      });
+      if (fetched.status >= 300 && fetched.status < 400) {
+        // Chromium would follow a fulfilled redirect without routing it, so the hop is re-issued as a new navigation instead.
+        const next = mainFrame && fetched.location ? new URL(fetched.location, url) : null;
+        if (next && browserRequestAllowed(this.base, { ...target, url: next.href })) this.redirect = next;
+        return route.abort("blockedbyclient");
+      }
+      const headers: Record<string, string> = { "content-type": fetched.charset ? `${fetched.contentType}; charset=${fetched.charset}` : fetched.contentType || "application/octet-stream" };
+      return route.fulfill({ status: fetched.status, headers, body: fetched.bytes });
+    } catch {
+      return route.abort("failed");
+    }
+  }
+
+  async render(url: URL, brandName: string): Promise<Rendered> {
+    const context = await this.open();
+    const page = await context.newPage();
+    try {
+      let target = url;
+      for (let hop = 0; ; hop += 1) {
+        this.redirect = null;
+        try { await page.goto(target.href, { waitUntil: "domcontentloaded", timeout: 25_000 }); break; }
+        catch (error) {
+          if (!this.redirect || hop >= 3) throw error;
+          target = this.redirect;
+        }
+      }
+      await page.waitForLoadState("networkidle", { timeout: 6_000 }).catch(() => undefined);
+      await page.evaluate(SCROLL).catch(() => undefined);
+      await page.waitForLoadState("networkidle", { timeout: 3_000 }).catch(() => undefined);
+      const finalUrl = new URL(page.url());
+      if (!sameSite(this.base, finalUrl)) throw new AppError("site_blocked", "The site sent Kely to another website.", 422);
+      const result = await page.evaluate(`${PROBE}(${JSON.stringify(brandName)})`) as Omit<Rendered, "url" | "title" | "text">;
+      const text = await page.evaluate("document.body ? document.body.innerText : ''") as string;
+      return { url: finalUrl.href, title: (await page.title()).slice(0, 200), text: text.slice(0, PAGE_TEXT_LIMIT), ...result };
+    } finally {
+      await page.close().catch(() => undefined);
+    }
+  }
+
+  async close() {
+    await this.context?.close().catch(() => undefined);
+    await this.browser?.close().catch(() => undefined);
+  }
+}
+
+const tidy = (text: string) => text.replace(/[ \t\f\v ]+/gu, " ").replace(/\s*\n\s*/gu, "\n").replace(/\n{3,}/gu, "\n\n").trim();
+
+async function staticPage(fetcher: SafeFetcher, url: URL) {
+  const fetched = await fetcher.fetch(url, {
+    limit: HTML_LIMIT, accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5", timeoutMs: 10_000, maxRedirects: 4,
+    allowRedirect: (from, to) => to.protocol === "https:" && sameSite(from, to),
+  });
+  if (fetched.status !== 200) throw new AppError("site_unreachable", `The site answered with HTTP ${fetched.status}.`, 422);
+  if (!["text/html", "application/xhtml+xml"].includes(fetched.contentType)) throw new AppError("site_unreadable", "That address is not a web page.", 422);
+  const html = decodeText(fetched);
+  const signals = extractPublicSourceSignals(html, fetched.url);
+  return { url: fetched.url, title: signals.title, text: signals.visibleText.slice(0, PAGE_TEXT_LIMIT), html };
+}
+
+/**
+ * Reads the home page and up to four same-site pages. Static HTML is used where it carries enough text; the home page
+ * is always rendered (computed styles and the logo need a browser) and thin pages are rendered too.
+ */
+export async function readSite(website: string, brandName: string, options: { resolve?: Resolver; render?: boolean } = {}): Promise<SiteReading> {
+  const started = Date.now();
+  const start = siteUrl(website);
+  const fetcher = new SafeFetcher(options.resolve);
+  await fetcher.addresses(start.hostname);
+  const notes: string[] = [];
+  const pages: SitePage[] = [];
+  let home = start;
+  let probe: StyleProbe | null = null;
+  let logos: LogoCandidate[] = [];
+  let images: ImageCandidate[] = [];
+  let links: { href: string; nav: boolean }[] = [];
+  const browser = options.render === false ? null : new SiteBrowser(start, fetcher);
+
+  const render = async (url: URL) => {
+    if (!browser || Date.now() - started > READ_BUDGET_MS) return null;
+    try { return await browser.render(url, brandName); }
+    catch (error) {
+      notes.push(error instanceof AppError ? error.message : `Rendering ${url.pathname} failed.`);
+      return null;
+    }
+  };
+
+  try {
+    let first: Awaited<ReturnType<typeof staticPage>> | null = null;
+    try { first = await staticPage(fetcher, start); home = first.url; }
+    catch (error) { notes.push(error instanceof AppError ? error.message : "The home page could not be fetched directly."); }
+    const rendered = await render(home);
+    if (!first && !rendered) throw new AppError("site_unreachable", "Kely could not open your website. Check the address, or add a few facts about the business yourself and analyse again.", 422);
+    if (rendered) {
+      probe = rendered.probe;
+      logos = rendered.logos;
+      images = rendered.images ?? [];
+      home = new URL(rendered.url);
+    }
+    links = [...(first ? staticLinks(first.html) : []), ...(rendered?.links ?? [])];
+    const shared = first && !images.some(image => image.via === "og") ? shareImage(first.html, first.url) : null;
+    if (shared) images = [{ srcs: [shared], label: "", via: "og" }, ...images];
+    const homeText = rendered && (!first || rendered.text.length > first.text.length) ? tidy(rendered.text) : tidy(first!.text);
+    pages.push({ url: home.href, title: rendered?.title || first?.title || "", text: homeText, via: rendered && homeText === tidy(rendered.text) ? "rendered" : "static" });
+
+    for (const url of pickPages(home, links)) {
+      if (Date.now() - started > READ_BUDGET_MS) { notes.push("Stopped early to stay within the time limit."); break; }
+      let page: SitePage | null = null;
+      try {
+        const fetched = await staticPage(fetcher, url);
+        if (sameSite(start, fetched.url) && fetched.text.length >= THIN_TEXT) page = { url: fetched.url.href, title: fetched.title, text: tidy(fetched.text), via: "static" };
+      } catch { /* fall through to rendering */ }
+      if (!page) {
+        const shown = await render(url);
+        if (shown && shown.text.trim().length > 0) page = { url: shown.url, title: shown.title, text: tidy(shown.text), via: "rendered" };
+      }
+      if (page && !pages.some(existing => existing.url === page.url || existing.text === page.text)) pages.push(page);
+    }
+  } finally {
+    await browser?.close();
+    fetcher.close();
+  }
+  return { home: home.href, pages, probe, logos, images, notes };
+}
+
+/** The og:image of a static page, for when the home page could not be rendered. */
+export function shareImage(html: string, base: URL): string | null {
+  for (const tag of html.slice(0, 512 * 1024).match(/<meta\b[^>]*>/giu) ?? []) {
+    if (!/\b(?:property|name)\s*=\s*["'](?:og:image(?::url)?|twitter:image)["']/iu.test(tag)) continue;
+    const content = tag.match(/\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/iu);
+    const value = (content?.[1] ?? content?.[2] ?? "").replace(/&amp;/gu, "&").trim();
+    if (!value || value.startsWith("data:")) continue;
+    try { return new URL(value, base).href; } catch { continue; }
+  }
+  return null;
+}
+
+export async function fetchImage(fetcher: SafeFetcher, src: string, limit = 2 * 1024 * 1024): Promise<Buffer | null> {
+  if (src.startsWith("data:")) {
+    const match = src.match(/^data:image\/(?:png|jpeg|webp|svg\+xml)(;base64)?,(.*)$/su);
+    if (!match) return null;
+    const bytes = match[1] ? Buffer.from(match[2], "base64") : Buffer.from(decodeURIComponent(match[2]), "utf8");
+    return bytes.length <= 2 * 1024 * 1024 ? bytes : null;
+  }
+  try {
+    const fetched = await fetcher.fetch(new URL(src), { limit, accept: "image/png,image/jpeg,image/webp,image/svg+xml", timeoutMs: 10_000, maxRedirects: 2, allowRedirect: () => true });
+    return fetched.status === 200 ? fetched.bytes : null;
+  } catch {
+    return null;
+  }
+}

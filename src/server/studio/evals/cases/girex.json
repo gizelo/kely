@@ -1,0 +1,91 @@
+{
+  "slug": "girex",
+  "source": "scripts/spike/cases/girex.json",
+  "complete": false,
+  "incomplete": "No interview answers. This is a real third-party business; answers must come from its owner, not be invented.",
+  "brand": {
+    "name": "Girex",
+    "website": "https://girex.io/",
+    "language": "en",
+    "facts": [
+      {
+        "id": "F1",
+        "claim": "Girex positions itself as one app for stablecoins: receive, manage and spend.",
+        "url": "https://girex.io/",
+        "quote": "One app for your stablecoins. Receive, manage and spend — all in one place."
+      },
+      {
+        "id": "F2",
+        "claim": "The card is funded with crypto and used for everyday purchases.",
+        "url": "https://girex.io/",
+        "quote": "Pay by card. Fund your card with crypto and pay for everyday purchases."
+      },
+      {
+        "id": "F3",
+        "claim": "The card is topped up directly from the user's Girex USDT balance.",
+        "url": "https://girex.io/",
+        "quote": "Top up with crypto. Fund your card directly from your Girex USDT balance."
+      },
+      {
+        "id": "F4",
+        "claim": "Users can see card payments and history in the app and block the card there.",
+        "url": "https://girex.io/",
+        "quote": "Top up, follow your spending and block your card in the app."
+      },
+      {
+        "id": "F5",
+        "claim": "The card is used online and by phone; the card balance is separate and top-up fees apply.",
+        "url": "https://girex.io/",
+        "quote": "Pay online. Pay by phone. Manage it in the app. [...] Your card has a separate balance. Top-up fees and limits apply."
+      },
+      {
+        "id": "F6",
+        "claim": "Getting started takes three steps.",
+        "url": "https://girex.io/",
+        "quote": "Create your account / Add stablecoins / Fund your card and pay"
+      },
+      {
+        "id": "F7",
+        "claim": "Identity verification is required before financial access.",
+        "url": "https://girex.io/",
+        "quote": "Identity verification is required before financial access."
+      },
+      {
+        "id": "F8",
+        "claim": "Security features: two-factor authentication, code-confirmed withdrawals, Face ID or Touch ID.",
+        "url": "https://girex.io/",
+        "quote": "Two-factor authentication [...] Code-confirmed withdrawals. Review the details before money moves. [...] Face ID or Touch ID"
+      },
+      {
+        "id": "F9",
+        "claim": "Swapping supported assets shows rate and fee before confirmation.",
+        "url": "https://girex.io/",
+        "quote": "Swap supported assets in the app. * See the rate and fee before you confirm."
+      },
+      {
+        "id": "F10",
+        "claim": "Selling crypto to other people for local currency into a bank account is coming soon, not live.",
+        "url": "https://girex.io/",
+        "quote": "Coming soon. Crypto to bank · P2P. Sell crypto to other people for local currency, paid into your bank account."
+      },
+      {
+        "id": "F11",
+        "claim": "Girex states it is not a bank.",
+        "url": "https://girex.io/",
+        "quote": "Girex is not a bank. Service eligibility, fees, limits and provider restrictions apply."
+      }
+    ],
+    "examples": [],
+    "brief": null,
+    "constraints": [
+      "Girex is not a bank; never describe it as one.",
+      "P2P trading, send and request, and earning on stablecoins are marked Soon on the site: never present them as live.",
+      "No promises about returns, safety, speed, fees, savings or regulatory status beyond what the facts quote.",
+      "Card eligibility, fees and restrictions apply; do not imply the card is free or available to everyone everywhere."
+    ]
+  },
+  "platform": "linkedin",
+  "job": "launch",
+  "idea": "Introduce the Girex card: you receive stablecoins on Girex, top the card up from your USDT balance and pay for everyday things with your phone.",
+  "interview": []
+}

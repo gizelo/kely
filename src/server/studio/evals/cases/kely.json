@@ -1,0 +1,122 @@
+{
+  "slug": "kely",
+  "source": "scripts/spike/cases/kely.json",
+  "complete": true,
+  "incomplete": null,
+  "brand": {
+    "name": "Kely",
+    "website": "",
+    "language": "en",
+    "facts": [
+      {
+        "id": "F1",
+        "claim": "Kely writes and designs LinkedIn and Instagram posts for owner-led small businesses after asking a few focused questions.",
+        "url": "https://kely.test/README.md",
+        "quote": "AI-assisted social posts for owner-led small businesses: describe an idea or a business update, and Kely asks a few focused questions, drafts the copy and produces a designed LinkedIn or Instagram post (single image or carousel) in the business's brand."
+      },
+      {
+        "id": "F2",
+        "claim": "Status: personal product in local development, not deployed or sold.",
+        "url": "https://kely.test/README.md",
+        "quote": "Status: personal product in local development. Not deployed or sold; billing runs in test mode only."
+      },
+      {
+        "id": "F3",
+        "claim": "The founder's own verdict: Kely currently retells the website because it has nothing else to write about.",
+        "url": "https://kely.test/reports/Kely-план-возрождения.md",
+        "quote": "Сейчас Kely пересказывает сайт, потому что ей больше не о чем писать."
+      },
+      {
+        "id": "F4",
+        "claim": "A real caption from the old pipeline for a client brand, showing the website-paraphrase problem.",
+        "url": "https://kely.test/output/playwright/girex-live/post.txt",
+        "quote": "A cross-border exchange model is easier to assess when its moving parts are visible: P2P marketplace, local merchants, escrow protection, and any-currency-to-any-currency positioning. Source: Girex homepage, girex.io."
+      },
+      {
+        "id": "F5",
+        "claim": "The new pipeline: post job, interview, angles, three variants, narrow edit.",
+        "url": "https://kely.test/reports/Kely-план-возрождения.md",
+        "quote": "Конвейер «задача → интервью → углы → 3 варианта → узкая правка» даёт модели материал, которого нет у конкурента."
+      },
+      {
+        "id": "F6",
+        "claim": "Expected result is posts the founder publishes after a light edit, not posts that are good without a human.",
+        "url": "https://kely.test/reports/Kely-план-возрождения.md",
+        "quote": "Ожидаемый результат: посты, которые фаундер публикует после лёгкой правки. Чего ждать не стоит: постов, которые хороши без участия человека."
+      },
+      {
+        "id": "F7",
+        "claim": "In research, leading LLM judges picked the better of two texts at chance level or worse; only a model trained on writers' edits got to 74.3%.",
+        "url": "https://kely.test/reports/Kely-ресерч-качества-генерации.md",
+        "quote": "ведущие судьи без примеров оказались на уровне случайности или хуже: GPT-4o 40,9%, o1 51,7%, DeepSeek-R1 46,0% [...] Обученные на правках писателей модели качества письма (WQRM) дошли до 74,3%"
+      },
+      {
+        "id": "F8",
+        "claim": "The gate for the rebuild: Robert blind-rates 12 to 18 variants; more than half must be publishable after at most two minutes of editing.",
+        "url": "https://kely.test/reports/Kely-план-возрождения.md",
+        "quote": "Роберт вслепую оценивает 12–18 вариантов «опубликовал бы после правки до 2 минут». Цель — больше половины. Ниже — в приложение не идём."
+      },
+      {
+        "id": "F9",
+        "claim": "Expected cost of the text for one post is about 16 cents.",
+        "url": "https://kely.test/reports/Kely-план-возрождения.md",
+        "quote": "Ожидаемая стоимость поста: около $0,16 за текст"
+      },
+      {
+        "id": "F10",
+        "claim": "The first user is Robert himself, writing about Kely and his job search.",
+        "url": "https://kely.test/reports/Kely-план-возрождения.md",
+        "quote": "Первый пользователь — сам Роберт: посты про Kely и поиск работы, сделанные в Kely."
+      }
+    ],
+    "examples": [],
+    "brief": {
+      "audience": "People who follow Robert's work: founders, engineers and hiring managers.",
+      "positioning": [
+        "Kely writes posts from the founder's own material, not from the website."
+      ],
+      "voice": "Robert, the founder, in the first person: plain and direct.",
+      "phrases": [],
+      "avoid": [],
+      "constraints": [
+        "Kely is a personal product in local development: not deployed, not sold, no customers. Never imply users, revenue or launch dates.",
+        "The new pipeline is not yet proven; present it as what is being tested, not as a result.",
+        "Written by the founder, Robert, in the first person."
+      ]
+    },
+    "constraints": [
+      "Kely is a personal product in local development: not deployed, not sold, no customers. Never imply users, revenue or launch dates.",
+      "The new pipeline is not yet proven; present it as what is being tested, not as a result.",
+      "Written by the founder, Robert, in the first person."
+    ]
+  },
+  "platform": "linkedin",
+  "job": "update",
+  "idea": "Why I'm rebuilding Kely: the first version could only paraphrase a company's website, so the new one interviews the founder before it writes anything.",
+  "interview": [
+    {
+      "id": "Q1",
+      "purpose": "what_happened",
+      "question": "You described Kely’s old output as retelling a company’s website. Was there a particular draft—perhaps the Girex caption—that made you decide this had to change? What did you notice?",
+      "answer": "Yes, the Girex carousel. I opened the exported slides two months after I stopped working on Kely. First slide: 'Cross-border money movement has a model behind it.' A headline on an empty beige background. The caption was their homepage rewritten with hedges like 'the stated structure'. Nothing in it that a Girex competitor couldn't post. On the other brands the visual was a headline plus two grey ovals."
+    },
+    {
+      "id": "Q2",
+      "purpose": "result",
+      "question": "You’re testing a flow that interviews the founder before drafting. When you use it for a post about Kely or your job search, what does the interview bring out that the old website-based approach couldn’t?",
+      "answer": "Not proven yet, the new flow is a script, not in the app. What I expect it to bring out is what isn't on any website: what actually happened last week, a number, what broke. The old version was 24 thousand lines of code and most of it was credits, quotas and two spend ledgers. It guarded a 10 dollar API budget very carefully and had nothing to say."
+    },
+    {
+      "id": "Q3",
+      "purpose": "number",
+      "question": "How many old Kely drafts or posts did you look at before you felt you had enough evidence that paraphrasing the website was a pattern?",
+      "answer": "Three brands: Girex, a dental practice in Heidelberg and a labrador kennel. Three languages, same pattern in all three, the website retold with caveats. One more detail: the product spec was rewritten three times in ten days in September, and none of those rewrites touched what the post actually says."
+    },
+    {
+      "id": "Q4",
+      "purpose": "what_went_wrong",
+      "question": "What has been the hardest part of making the founder interview work so far, or what did you try first that didn’t work?",
+      "answer": "The hardest part is that I can't let the model choose the best draft. My plan was: generate ten angles, let the model pick the best three. Then I read the research. GPT-4o picks the better of two texts 40.9% of the time, worse than a coin flip. So now the model only answers yes/no checks and a person picks from three variants. Second thing: self-critique makes text blander, so the critic only flags cliches and unsupported claims, and it is a different model from the writer."
+    }
+  ]
+}
