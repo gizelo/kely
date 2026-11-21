@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useId, type ButtonHTMLAttributes, type ReactNode } from "react";
-import { clock, useElapsed, useNotificationOffer, useStartedAt } from "./tab-signal";
+import { clock, useElapsed, useNotificationOffer } from "./tab-signal";
 
 const ICON_PATHS = {
   alert: <><circle cx="12" cy="12" r="9" /><path d="M12 8v5M12 16h.01" /></>,
@@ -75,15 +75,15 @@ export function OwnerSays({ children, action }: { children: ReactNode; action?: 
 export type Stage = { label: string; state?: "done" | "now" | "todo" };
 
 /**
- * The honest wait: what Kely does, how long it usually takes, the real elapsed time when this browser started the
- * step, and that the owner may leave. Stages are marked done or current only when the server says so.
+ * The honest wait: what Kely does, how long it usually takes, the elapsed time since the run started (recorded on the
+ * server, so it survives a reload), and that the owner may leave. Stages are marked done or current only from the record.
  */
-export function WaitPanel({ title, usually, startKey, stages, leave, children }: { title: string; usually: string; startKey: string; stages: Stage[]; leave: string; children?: ReactNode }) {
-  const elapsed = useElapsed(useStartedAt(startKey));
+export function WaitPanel({ title, usually, since, stages, leave, children }: { title: string; usually: string; since: number | null; stages: Stage[]; leave: string; children?: ReactNode }) {
+  const elapsed = useElapsed(since);
   const notify = useNotificationOffer();
   return (
     <div className="k-wait" role="status">
-      <div className="k-wait-head"><span>— {title}</span><span className="k-wait-time">{elapsed === null ? usually : `${clock(elapsed)} · ${usually}`}</span></div>
+      <div className="k-wait-head"><span>— {title}</span><span className="k-wait-time" suppressHydrationWarning>{elapsed === null ? usually : `${clock(elapsed)} · ${usually}`}</span></div>
       <ol className="k-stages">
         {stages.map(stage => <li key={stage.label} className={stage.state ?? "todo"}>{stage.label}</li>)}
       </ol>

@@ -48,19 +48,3 @@ export function useElapsed(since: number | null) {
 }
 
 export const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-
-/** When this browser started a long step, so the wait panel can show real elapsed time after a reload. */
-export const startedAt = {
-  mark(key: string) { try { sessionStorage.setItem(`kely:started:${key}`, String(Date.now())); } catch { /* private mode */ } },
-  read(key: string): number | null {
-    try { const value = Number(sessionStorage.getItem(`kely:started:${key}`)); return Number.isFinite(value) && value > 0 ? value : null; } catch { return null; }
-  },
-  clear(key: string) { try { sessionStorage.removeItem(`kely:started:${key}`); } catch { /* private mode */ } },
-};
-
-/** The stored start time, read after mount so the server render and the first client render agree. */
-export function useStartedAt(key: string): number | null {
-  const [value, setValue] = useState<number | null>(null);
-  useEffect(() => setValue(startedAt.read(key)), [key]);
-  return value;
-}

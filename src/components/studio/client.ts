@@ -1,6 +1,6 @@
 import type {
   AnalyzeBrandRequest, Answer, Asset, AssetResponse, BrandResponse, BrandListResponse, CreateBrandRequest, CreatePostRequest, ExportFormat,
-  PostListResponse, PostResponse, RenderRequest, UpdateAssetRequest, UpdateBrandRequest,
+  PostJob, PostListResponse, PostResponse, RenderRequest, UpdateAssetRequest, UpdateBrandRequest,
 } from "../../shared/studio";
 
 export const UPLOAD_LIMIT_BYTES = 10 * 1024 * 1024;
@@ -61,11 +61,14 @@ export const api = {
   listPosts: () => send<PostListResponse>("GET", studio("posts")),
   createPost: (input: CreatePostRequest) => send<PostResponse>("POST", studio("posts"), input),
   getPost: (postId: string) => send<PostResponse>("GET", studio(`posts/${postId}`)),
+  updatePost: (postId: string, job: PostJob) => send<PostResponse>("PATCH", studio(`posts/${postId}`), { job }),
   prepareQuestions: (postId: string) => send<PostResponse>("POST", studio(`posts/${postId}/questions`), {}),
+  swapQuestion: (postId: string, questionId: string) => send<PostResponse>("POST", studio(`posts/${postId}/questions/${questionId}/swap`), {}),
+  rewriteVariant: (postId: string, variantId: string) => send<PostResponse>("POST", studio(`posts/${postId}/variants/${variantId}/rewrite`), {}),
   saveAnswers: (postId: string, answers: Answer[]) => send<PostResponse>("POST", studio(`posts/${postId}/answers`), { answers }),
   generate: (postId: string) => send<PostResponse>("POST", studio(`posts/${postId}/generate`), {}),
   choose: (postId: string, variantId: string, withPictures: boolean) => send<PostResponse>("POST", studio(`posts/${postId}/choose`), { variantId, withPictures }),
-  updateText: (postId: string, text: string) => send<PostResponse>("PATCH", studio(`posts/${postId}/text`), { text }),
+  updateText: (postId: string, text: string, redraw = false) => send<PostResponse>("PATCH", studio(`posts/${postId}/text`), redraw ? { text, redraw: true } : { text }),
   render: (postId: string, input: RenderRequest = {}) => send<PostResponse>("POST", studio(`posts/${postId}/render`), input),
   uploadPostImage: (postId: string, file: File) => send<PostResponse>("POST", studio(`posts/${postId}/assets`), fileForm(file, {})),
   hidePostImage: (postId: string, assetId: string) => send<PostResponse>("PATCH", studio(`posts/${postId}/assets`), { assetId, hidden: true }),

@@ -1,8 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { AppError } from "../errors";
-import type { PostStatus, StepError } from "../../shared/studio";
-import { StaleRun, touchBrandRun, touchPostRun, updateBrand, updatePost } from "./store";
+import { STEP_STAGES, type PostStatus, type ProgressStep, type StepError, type StepProgress } from "../../shared/studio";
+import { setStepProgress, StaleRun, touchBrandRun, touchPostRun, updateBrand, updatePost } from "./store";
 
 export type StudioUser = { id: string; name: string; email: string };
 
@@ -24,14 +24,52 @@ export function logFailure(label: string, ids: StepIds, error: unknown) {
   });
 }
 
-const activeRun = new AsyncLocalStorage<() => Promise<void>>();
+/** Keeps a running step's progress in memory and writes each change in order, so parallel drafts never write an older count over a newer one. */
+class ProgressWriter {
+  private queue: Promise<void> = Promise.resolve();
+  constructor(private readonly write: (progress: StepProgress) => Promise<void>, private state: StepProgress) {}
+
+  stage(stage: string, counts: Record<string, number> = {}) {
+    const done = this.state.stage === stage ? this.state.done : [...new Set([...this.state.done, this.state.stage])];
+    this.state = { ...this.state, stage, done, counts: { ...this.state.counts, ...counts } };
+    this.flush();
+  }
+
+  count(key: string, by = 1) {
+    this.state = { ...this.state, counts: { ...this.state.counts, [key]: (this.state.counts[key] ?? 0) + by } };
+    this.flush();
+  }
+
+  private flush() {
+    const snapshot = this.state;
+    this.queue = this.queue.then(() => this.write(snapshot)).catch(error => logFailure("recording step progress", { step: snapshot.step }, error));
+  }
+}
+
+type ActiveRun = { beat: () => Promise<void>; progress?: ProgressWriter };
+const activeRun = new AsyncLocalStorage<ActiveRun>();
 
 /**
  * Inside a background step: refreshes the item's `updated_at` so the interrupted sweep leaves it alone, or throws
  * StaleRun once a newer run owns the item. Outside a step it does nothing.
  */
 export async function heartbeat() {
-  await activeRun.getStore()?.();
+  await activeRun.getStore()?.beat();
+}
+
+/** The progress a step starts with; store it in the same update that moves the item to its running status. */
+export function startProgress(step: ProgressStep, extra: Partial<Pick<StepProgress, "stage" | "done" | "counts" | "rewriting">> = {}): StepProgress {
+  return { step, startedAt: new Date().toISOString(), stage: STEP_STAGES[step][0], done: [], counts: {}, ...extra };
+}
+
+/** Inside a background step: the step has moved to `stage`. Outside a step, or without progress, it does nothing. */
+export function reportStage(stage: string, counts?: Record<string, number>) {
+  activeRun.getStore()?.progress?.stage(stage, counts);
+}
+
+/** Inside a background step: one more of `key` is done (a draft written, a picture made). */
+export function reportCount(key: string, by = 1) {
+  activeRun.getStore()?.progress?.count(key, by);
 }
 
 export const newRunId = () => randomUUID();
@@ -44,30 +82,36 @@ const RUNNING = { generate: "generating", render: "rendering" } as const satisfi
  * If `work` fails, the post moves to failed with the step recorded so the user can start it again. The returned promise
  * never rejects; handlers do not await it.
  */
-export function runPostStepInBackground(ownerId: string, postId: string, runId: string, step: keyof typeof RUNNING, work: () => Promise<void>): Promise<void> {
+export function runPostStepInBackground(ownerId: string, postId: string, runId: string, step: keyof typeof RUNNING, work: () => Promise<void>, progress?: StepProgress): Promise<void> {
   const status = RUNNING[step];
   const ids = { step, postId, runId };
-  return activeRun.run(() => touchPostRun(ownerId, postId, runId, status), async () => {
+  const writer = progress ? new ProgressWriter(next => setStepProgress(ownerId, { postId }, runId, next), progress) : undefined;
+  return activeRun.run({ beat: () => touchPostRun(ownerId, postId, runId, status), progress: writer }, async () => {
     try {
       await work();
     } catch (error) {
       if (error instanceof StaleRun) { console.info("Studio step stopped: a newer run took over.", ids); return; }
       logFailure(`post ${step}`, ids, error);
-      await updatePost(ownerId, postId, { status: "failed", error: stepError(step, error) }, [status], runId)
+      await updatePost(ownerId, postId, { status: "failed", error: stepError(step, error), progress: null }, [status], runId)
         .catch(failure => { if (!(failure instanceof StaleRun)) logFailure("recording a post failure", ids, failure); });
     }
   });
 }
 
-export function runBrandStepInBackground(ownerId: string, brandId: string, runId: string, work: () => Promise<void>): Promise<void> {
+/**
+ * Like runPostStepInBackground for the brand analysis. With `keepReady`, a brand that was already confirmed returns to
+ * ready with the failure recorded instead of becoming failed, so new posts are not blocked by a failed re-read.
+ */
+export function runBrandStepInBackground(ownerId: string, brandId: string, runId: string, work: () => Promise<void>, options: { progress?: StepProgress; keepReady?: boolean } = {}): Promise<void> {
   const ids = { step: "analyze", brandId, runId };
-  return activeRun.run(() => touchBrandRun(ownerId, brandId, runId), async () => {
+  const writer = options.progress ? new ProgressWriter(next => setStepProgress(ownerId, { brandId }, runId, next), options.progress) : undefined;
+  return activeRun.run({ beat: () => touchBrandRun(ownerId, brandId, runId), progress: writer }, async () => {
     try {
       await work();
     } catch (error) {
       if (error instanceof StaleRun) { console.info("Studio step stopped: a newer run took over.", ids); return; }
       logFailure("brand analysis", ids, error);
-      await updateBrand(ownerId, brandId, { status: "failed", error: stepError("analyze", error) }, ["analyzing"], runId)
+      await updateBrand(ownerId, brandId, { status: options.keepReady ? "ready" : "failed", error: stepError("analyze", error), progress: null }, ["analyzing"], runId)
         .catch(failure => { if (!(failure instanceof StaleRun)) logFailure("recording a brand failure", ids, failure); });
     }
   });

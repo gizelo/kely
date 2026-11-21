@@ -123,3 +123,20 @@ Review by the `studio-reviewer` agent: no security or owner-scoping problems (no
 Open question for Robert: choosing a version with "With pictures" on starts the slides, and the planner may ask for up to two generated illustrations with no price shown. The contract allows that in the `with_pictures` paragraph but says "price shown first" in the model-calls table. Today images are not live, so the placeholder is drawn at $0; once `KELY_STUDIO_IMAGES_LIVE=true`, decide which rule wins.
 
 Not verified: the questions screen with tappable options (this run's questions came without `options`), the writing-stopped and slides-failed screens (they need a failed model or render step), Instagram export, Russian and German brands, real screen readers.
+
+## Phase 2 (in progress, 21 November 2026)
+
+Built and green in `verify.sh --integration` (tsc clean, unit 242/242, studio integration 17/17 including the new `tests/integration/studio-flow.test.ts`), **not yet walked through live and not yet reviewed by `studio-reviewer`**:
+
+- Migration `025_studio_progress.sql` (applied to `kely_revival`): `progress` on post and brand, `title` and `job_inferred` on post.
+- Real progress: each long step records its stage, counts and run start under its run id (`setStepProgress`, `reportStage`, `reportCount` in `background.ts`); the wait panels show it and the elapsed time from the database, so a reload or another browser sees the same thing. The browser-side start time is gone.
+- Questions carry an owner-facing `why`; the model also returns the post's kind (when the owner did not pick one) and a short `title`.
+- `POST posts/:id/questions/:questionId/swap`: "I don't know" on a required question asks it another way once (`swap_used` on a second try).
+- `POST posts/:id/variants/:variantId/rewrite`: "Write this one again" for one version before a choice; the other two stay.
+- `PATCH posts/:id/text { text, redraw: true }`: the slides stay on screen and are planned again in the background, replaced when the new ones are drawn. Selective redraw of only the touched slides is not done.
+- `POST posts` without `platform` takes the last post's platform; without `job` Kely infers it; `PATCH posts/:id { job }` corrects it (the questions screen offers it and asks again).
+- A failed re-read of a confirmed brand keeps it ready and keeps its facts.
+- `unansweredRequired`, `isAnswered`, `gapsIn` and `linesToFacts` moved to `src/shared/studio.ts`; the client uses them.
+- Pages with the action bar get bottom room (120 px, 220 px at 390).
+
+Left: the live walkthrough at 1400 and 390, `studio-reviewer` on the phase-2 diff, the contract update in `docs/studio-architecture.md`, and the brand-page control from the `brand-voice` session's report.

@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { brandStyle, LANGUAGES, languageHasAddress, USER_FACT_URL, type BrandFact, type BrandKit, type BrandStyle, type Language } from "../../../shared/studio";
 import { api, LOGO_TYPES, messageOf, PHOTO_TYPES } from "../client";
 import { Button, FieldError, Segmented } from "../ui";
-import { factHost, factLineCount, linesToFacts, MAX_FACTS, type AssetVM, type BrandVM } from "../view";
+import { factHost, linesToFacts, MAX_FACTS, type AssetVM, type BrandVM } from "../view";
 
 export const hostOf = (url: string) => { try { return new URL(url).hostname.replace(/^www\./u, ""); } catch { return url; } };
 
@@ -38,9 +38,9 @@ export function AddFact({ brand, onAdded, disabled }: { brand: BrandVM; onAdded:
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   async function add() {
-    const facts = linesToFacts(text, brand.facts, "", USER_FACT_URL);
+    const { facts, rejected } = linesToFacts(text, brand.facts);
     if (!text.trim() || text.trim().length < 8) return setError(`Write one fact in a sentence or two, for example "Founded in 2024 by two former researchers."`);
-    if (facts.length < factLineCount(text)) return setError(`A brand holds up to ${MAX_FACTS} facts and ${brand.facts.length} are taken. Remove some you no longer need, or add fewer lines.`);
+    if (rejected > 0) return setError(`A brand holds up to ${MAX_FACTS} facts and ${brand.facts.length} are taken. Remove some you no longer need, or add fewer lines.`);
     setBusy(true);
     try {
       await onAdded([...brand.facts, ...facts]);

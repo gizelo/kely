@@ -476,3 +476,6 @@ a.s-src { text-decoration: underline; text-underline-offset: 3px; }
   .k-variant-side { flex: 1 1 100%; }
 }
 .k-pitch.is-selected .k-gap-tag { color: var(--ink); text-decoration: underline dashed 1.5px; text-underline-offset: 3px; }
+/* Room under the last content so nothing sits under the floating action bar at the end of the page. */
+.s-page:has(.k-actionbar-dock) { padding-bottom: 120px; }
+@media (max-width: 760px) { .s-page:has(.k-actionbar-dock) { padding-bottom: 220px; } }

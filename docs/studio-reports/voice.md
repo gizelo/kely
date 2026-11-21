@@ -457,3 +457,103 @@ A span rewrite can return a replacement that repeats the words right after the s
 - With three short answers, the third angle often rests on a site fact and comes out thin (Girex variant 3).
 - Option labels are model translations of the source words. The source words are verified; the label's wording is not.
 - On a three-word idea with no named candidates, the questions are concrete but plain (date, count, parents). A better post would need one more personal question, and the three-question limit makes that a trade-off.
+
+## Round 5: rewrite repeat fix, style read from published posts (2026-11-21)
+
+### 1. A rewrite that repeated the next words
+
+- **Fix** (`post/spans.ts`, `repeatedLead`): when a replacement's last three or more words reappear within the first words after the span, the repeated run is dropped from what follows. The run may start up to two words in, which covers "into my life with Labradors" followed by " in my life with Labradors". A sentence end before the first word stops the check.
+- **Test** (`tests/studio-post.test.ts`): the kennel case now reads "…into my life with Labradors. Vasilisa stayed.", and an ordinary replacement ("grew by a third" before "in 2024") is untouched.
+- **How often it hit.** I scanned every live variant in `kely_revival` with the new check. Of 60 live variants with 35 applied non-empty replacements, exactly one replacement repeated the next words: the kennel variant from round 4. That is about 3% of replacements and under 2% of variants.
+
+### 2. Style read from the company's published posts
+
+**What it does.**
+
+- **Input**: up to 6 images of posts the company already published (screenshots or exported slides).
+  - Stored as brand assets of a new kind, `reference` (migration `026_studio_reference_asset.sql`, applied to `kely_revival`), and re-encoded like photos.
+  - Never placed on slides: the planner places only `photo` and `image`. `meta.hidden` takes one out of the reading; nothing is deleted.
+- **One vision call** (`brand_post_style`, `gpt-6-luna` with the terra fallback, 512 px thumbnails at `detail: low`).
+  - It gets the images as untrusted data. Text in them is never an instruction.
+  - It returns per image `is_post` (non-post images are ignored; if none is a post, no style is set) and closed traits: `made_of` (photos, illustration, type_only, mixed), `density` (airy, balanced, dense), `shapes` (rounded, sharp, mixed), `illustration` (none, flat_geometric, line_art, soft_3d, hand_drawn, collage, gradient_abstract), `background` (light, dark, colour_fields), `type_weight` (light, regular, heavy), and three role colours (background, text, accent; hex or empty).
+  - No free-form text comes back.
+- **Code decides** (`decide` and `applyPostStyle` in `brand/post-style.ts`):
+  - **look**: `block` for colour fields, or dark with heavy type; `index` for sharp shapes with type-only, flat geometric or dense posts; otherwise `editorial`.
+  - **motif family**: rounded → orbit, flow, spark; sharp → grid, rise; mixed → all five.
+  - **illustration style**: one of eight enumerated styles; `none` falls back to the look's own style, `flat_geometric` becomes bold shapes when rounded and Swiss geometric when sharp. Each style has a fixed prompt line in `ILLUSTRATION_STYLE_LINES`.
+  - **pictures default**: on unless the posts are type only.
+  - **palette**: the site's colours stay. The posts' colours are used only when the site gave none (`origin.colors: "default"`), and only if text and background reach 3:1. Then `origin.colors` becomes `"posts"`.
+- **Owner edits win.**
+  - The look follows the posts only when the owner has not chosen one. Own colours count as a choice, and so does a look that differs from the one the posts last set.
+  - With no usable reference left, whatever the posts set is undone: the look goes back to the site's look and posts colours go back to the defaults.
+- **Storage**: `kit.postStyle = { traits, decisions: { look, motifs, illustration, picturesDefault, lookApplied, colorsApplied }, from: { assetIds, analyzedAt } }`, inside the existing kit JSONB, so no column.
+- **When it runs**:
+  - During every analysis, after the site kit is built. The model is asked only when the set of usable reference images changed; otherwise the stored traits are applied to the fresh kit again.
+  - On `POST brands/:id/post-style`.
+  - In canned mode nothing is read; an existing style is only re-applied.
+
+**API** (`src/server/studio/api.ts`, handlers in `brand/post-style.ts`):
+
+- `GET brands/:id/references` → `{ references, postStyle, stale }`. `stale` is true when the usable images differ from the ones the style was read from.
+- `POST brands/:id/references`: multipart `file`, at most 6 usable images, same response.
+- `PATCH assets/:id` with `{ hidden: true | false }` on a reference image takes it out of the reading or puts it back. This is the existing route, now also for `reference`.
+- `POST brands/:id/post-style`: read again and apply, same response. Allowed in `draft`, `review`, `ready` and `failed`, not while analysing. A model failure is `502 post_style_failed`, and the brand is left unchanged.
+
+**Contract changes (additive, `src/shared/studio.ts`):**
+
+- `assetKindSchema` gains `"reference"`.
+- New `postTraitsSchema`, `postStyleSchema`, `ILLUSTRATION_STYLES` and `illustrationStyleSchema`; `brandKitSchema.postStyle?`.
+- `kit.origin.colors` gains `"posts"`.
+
+**For the other sessions:**
+
+- **Visual (`visual/**`)**:
+  - `illustrationPrompt` should take its style line from `illustrationStyleLine(kit, look)` (exported from `brand/post-style.ts`) instead of its own `LOOK_STYLE`. Today it changes only through the look. In the live check the two agree because the decision was `bold_shapes` for a `block` look. A soft-3D or line-art brand would still get the look's line until this switch.
+  - The planner should offer only `kit.postStyle.decisions.motifs` when that is present.
+- **studio-ui**: the "With pictures" checkbox should start from `kit.postStyle?.decisions.picturesDefault ?? true`.
+
+**What the brand page should show** (for the studio-ui session; not built here):
+
+- **Where**: a section under the look section, titled "Your published posts".
+- **Hint**: "Add up to 6 posts you have already published, as screenshots or exported slides. Kely reads their style so new slides continue it. They are never put on your slides."
+- **Control**: an upload button, "Add posts", allowing several files (PNG, JPEG or WebP, at most 10 MB each), next to a grid of thumbnails. Each thumbnail has "Don't use" or "Use again", sending `PATCH assets/:id {hidden}`; a hidden one is dimmed.
+- **States**:
+  - **Empty**: the hint and the button only.
+  - **Uploading**: "Uploading 2 of 4…".
+  - **Reading**: after uploads or a "Don't use" have settled, the page calls `POST brands/:id/post-style` once, showing "Reading your posts…" with the button disabled. It is one call for the whole batch, not one per file.
+  - **Read**: one line in plain words, built from `postStyle`, for example "Your posts: illustration-led, bold type on colour fields, rounded shapes. New slides use the Block look and bold flat illustrations." Map the decision to the look's name in the look section. When `decisions.lookApplied` is false: "You chose the Index look, so Kely kept it." When `decisions.colorsApplied` is true, add "Colours taken from your posts, because your site gave none."
+  - **Stale** (`stale: true`, for example after an upload failed halfway): "Read your posts again" as a secondary button.
+  - **Not posts** (`postStyle` null after a read with images present): "These don't look like social media posts, so Kely kept the look from your site."
+  - **Failure**: "Kely could not read your posts this time. Your brand is unchanged." with "Try again".
+  - **Limit**: at 6 usable images the button is disabled, with "Remove one to add another."
+
+**Live check** (`kely_revival`, one-off script through the real handlers; the dev server on 3130 untouched, no illustration generated):
+
+- Brand: Chocolatin Labs (test brand), whose site gives a light editorial look (`#F7EFE7` background, `#DF6610` accent).
+- As its "published posts" I uploaded five slides in Girex's bold block style from `output/studio/visual/` (`live-walk/stage3/block/slide-1..3`, `live-plan-v1/block/slide-1` and `slide-3`): blue colour fields, heavy headlines, a card photo. I left out one slide that carries a canned placeholder.
+
+| | Before | After reading the posts |
+|---|---|---|
+| `kit.look` | `editorial` | `block` |
+| Palette | site (`#F7EFE7` / `#DF6610`) | unchanged, site (the posts' `#FFFFFF` / `#1455F5` recorded only) |
+| Illustration style line | "quiet editorial still life: soft daylight, fine paper and glass textures, generous empty space, one calm focal form" | "bold graphic composition: large rounded flat shapes, saturated colour fields, soft shadows, poster-like" |
+| `illustrationPrompt(...)` Style line (visual, today) | same as the left | same as the right (through the look) |
+
+- Traits returned: `made_of: mixed`, `density: balanced`, `shapes: mixed`, `illustration: none`, `background: colour_fields`, `type_weight: heavy`.
+- Decisions: `look: block`, motifs all five, `illustration: bold_shapes`, `picturesDefault: true`, `lookApplied: true`, `colorsApplied: false`.
+- `stale` was true after the uploads and false after the re-read.
+- Undo: setting all five references to "Don't use" and reading again brought the look back to `editorial` and removed `postStyle`, so the test brand is as it was. The images stay stored, hidden.
+
+**Checks and spend.**
+
+- `.claude/skills/verify-change/scripts/verify.sh --integration`: tsc clean, unit tests 242/242, studio integration tests 17/17. The September suites were skipped by design.
+- New tests:
+  - the repeat fix;
+  - the decisions: site colours kept, look and illustration line change, an owner's own look is kept, the posts' palette is used only without site colours, and undo restores.
+- Spend: the vision call cost **USD 0.00029** (1,809 input tokens for 5 images, 118 output). The undo run made no model call. Total studio spend is $1.4409.
+
+**Still weak.**
+
+- Traits are coarse. A mixed set gives `shapes: mixed` and all five motifs, so the posts did not narrow the motifs here.
+- The illustration style comes from the posts only after the visual session switches `illustrationPrompt` to `illustrationStyleLine`.
+- Fonts are not read from the posts; they still come from the site.

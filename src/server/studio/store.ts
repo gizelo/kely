@@ -7,10 +7,10 @@ import { studioAssetRoot } from "./env";
 import { AppError } from "../errors";
 import {
   angleSchema, answerSchema, assetMetaSchema, assetSchema, brandBriefSchema, brandExampleSchema, brandFactSchema, brandKitSchema, brandSchema,
-  critiqueSpanSchema, draftSchema, eventSchema, postSchema, questionSchema, slidePlanSchema, stepErrorSchema, variantSchema,
+  critiqueSpanSchema, draftSchema, eventSchema, postSchema, questionSchema, slidePlanSchema, stepErrorSchema, stepProgressSchema, variantSchema,
   type Angle, type Answer, type Asset, type AssetContentType, type AssetKind, type AssetMeta, type Brand, type BrandBrief,
   type BrandExample, type BrandFact, type BrandKit, type BrandStatus, type CritiqueSpan, type Draft, type Language, type Platform,
-  type Post, type PostJob, type PostStatus, type PostView, type Question, type SlidePlan, type StepError, type StudioEvent, type Variant,
+  type Post, type PostJob, type PostStatus, type PostView, type Question, type SlidePlan, type StepError, type StepProgress, type StudioEvent, type Variant,
 } from "../../shared/studio";
 
 type Row = Record<string, unknown>;
@@ -34,7 +34,7 @@ const INTERRUPTED_AFTER_SECONDS = 600;
 function brandFromRow(row: Row): Brand {
   return brandSchema.parse({
     id: row.id, name: row.name, website: row.website, language: row.language, facts: row.facts, examples: row.examples,
-    brief: row.brief, kit: row.kit, status: row.status, error: row.error, canned: row.canned,
+    brief: row.brief, kit: row.kit, status: row.status, error: row.error, canned: row.canned, progress: row.progress ?? null,
     createdAt: iso(row.created_at), updatedAt: iso(row.updated_at),
   });
 }
@@ -69,7 +69,7 @@ export async function requireBrand(ownerId: string, brandId: string): Promise<Br
 
 export type BrandPatch = Partial<{
   name: string; website: string; language: Language; facts: BrandFact[]; examples: BrandExample[];
-  brief: BrandBrief | null; kit: BrandKit | null; status: BrandStatus; error: StepError | null; canned: boolean; runId: string;
+  brief: BrandBrief | null; kit: BrandKit | null; status: BrandStatus; error: StepError | null; canned: boolean; runId: string; progress: StepProgress | null;
 }>;
 
 const brandColumns = {
@@ -84,6 +84,7 @@ const brandColumns = {
   error: (value: unknown) => (value === null ? null : JSON.stringify(stepErrorSchema.parse(value))),
   canned: (value: unknown) => value,
   runId: (value: unknown) => value,
+  progress: (value: unknown) => (value === null ? null : JSON.stringify(stepProgressSchema.parse(value))),
 } as const;
 const runColumn = { runId: "run_id" };
 
@@ -132,19 +133,26 @@ function postFromRow(row: Row): Post {
     id: row.id, brandId: row.brand_id, platform: row.platform, job: row.job, idea: row.idea, status: row.status,
     questions: row.questions, answers: row.answers, angles: row.angles, chosenVariantId: row.chosen_variant_id,
     finalText: row.final_text, slides: row.slides, error: row.error, canned: row.canned, withPictures: row.with_pictures ?? true,
+    title: row.title ?? null, jobInferred: row.job_inferred ?? false, progress: row.progress ?? null,
     createdAt: iso(row.created_at), updatedAt: iso(row.updated_at),
   });
 }
 
-export type NewPost = { brandId: string; platform: Platform; job: PostJob; idea: string };
+export type NewPost = { brandId: string; platform: Platform; job: PostJob; jobInferred?: boolean; idea: string };
 
 export async function createPost(ownerId: string, input: NewPost): Promise<Post> {
   await requireBrand(ownerId, input.brandId);
   const { rows: [row] } = await pool.query(
-    "INSERT INTO studio_post(id,owner_id,brand_id,platform,job,idea) VALUES($1,$2,$3,$4,$5,$6) RETURNING *",
-    [randomUUID(), ownerId, input.brandId, input.platform, input.job, input.idea],
+    "INSERT INTO studio_post(id,owner_id,brand_id,platform,job,job_inferred,idea) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *",
+    [randomUUID(), ownerId, input.brandId, input.platform, input.job, input.jobInferred ?? false, input.idea],
   );
   return postFromRow(row);
+}
+
+/** The platform of the owner's most recent post for this brand, so a new post starts where the last one went. */
+export async function lastPlatform(ownerId: string, brandId: string): Promise<Platform | null> {
+  const { rows: [row] } = await pool.query("SELECT platform FROM studio_post WHERE owner_id=$1 AND brand_id=$2 ORDER BY created_at DESC LIMIT 1", [ownerId, brandId]);
+  return row ? (row.platform as Platform) : null;
 }
 
 export async function listPosts(ownerId: string, brandId?: string): Promise<Post[]> {
@@ -169,6 +177,7 @@ export async function requirePost(ownerId: string, postId: string): Promise<Post
 export type PostPatch = Partial<{
   status: PostStatus; questions: Question[]; answers: Answer[]; angles: Angle[]; chosenVariantId: string | null;
   finalText: string | null; slides: SlidePlan | null; error: StepError | null; canned: boolean; withPictures: boolean; runId: string;
+  job: PostJob; jobInferred: boolean; title: string | null; progress: StepProgress | null;
 }>;
 
 const postColumns = {
@@ -183,8 +192,12 @@ const postColumns = {
   canned: (value: unknown) => value,
   withPictures: (value: unknown) => Boolean(value),
   runId: (value: unknown) => value,
+  job: (value: unknown) => value,
+  jobInferred: (value: unknown) => Boolean(value),
+  title: (value: unknown) => value,
+  progress: (value: unknown) => (value === null ? null : JSON.stringify(stepProgressSchema.parse(value))),
 } as const;
-const postColumnNames = { chosenVariantId: "chosen_variant_id", finalText: "final_text", withPictures: "with_pictures", ...runColumn };
+const postColumnNames = { chosenVariantId: "chosen_variant_id", finalText: "final_text", withPictures: "with_pictures", jobInferred: "job_inferred", ...runColumn };
 
 /**
  * Applies the patch only while the post is in one of `from` and, for a background step, still belongs to `runId`.
@@ -212,6 +225,16 @@ export async function touchPostRun(ownerId: string, postId: string, runId: strin
 export async function touchBrandRun(ownerId: string, brandId: string, runId: string) {
   const { rowCount } = await pool.query("UPDATE studio_brand SET updated_at=now() WHERE id=$1 AND owner_id=$2 AND run_id=$3 AND status='analyzing'", [brandId, ownerId, runId]);
   if (!rowCount) throw new StaleRun();
+}
+
+/**
+ * Records where a running step is. Written only while `runId` still owns the item in its running status, and never
+ * fails the step: a progress line is a courtesy to the owner, not part of the result.
+ */
+export async function setStepProgress(ownerId: string, target: { postId: string } | { brandId: string }, runId: string, progress: StepProgress): Promise<void> {
+  const value = JSON.stringify(stepProgressSchema.parse(progress));
+  if ("postId" in target) await pool.query("UPDATE studio_post SET progress=$4, updated_at=now() WHERE id=$1 AND owner_id=$2 AND run_id=$3 AND status IN ('generating','rendering')", [target.postId, ownerId, runId, value]);
+  else await pool.query("UPDATE studio_brand SET progress=$4, updated_at=now() WHERE id=$1 AND owner_id=$2 AND run_id=$3 AND status='analyzing'", [target.brandId, ownerId, runId, value]);
 }
 
 const POST_INTERRUPTED = `status='failed', error=jsonb_build_object('step', CASE status WHEN 'rendering' THEN 'render' ELSE 'generate' END, 'code', 'interrupted', 'message', 'This step stopped before it finished. Start it again.'), updated_at=now()`;
@@ -273,6 +296,27 @@ export async function replaceVariants(ownerId: string, postId: string, variants:
       stored.push(variantFromRow(row));
     }
     return stored;
+  });
+}
+
+/**
+ * Supersedes one variant and stores its replacement at the same position, while the rewrite run owns the post. The
+ * other variants of the set stay as they are.
+ */
+export async function replaceOneVariant(ownerId: string, postId: string, variantId: string, variant: NewVariant, runId: string): Promise<Variant> {
+  return transaction(async client => {
+    const { rowCount } = await client.query("SELECT 1 FROM studio_post WHERE id=$1 AND owner_id=$2 AND run_id=$3 AND status='generating' FOR UPDATE", [postId, ownerId, runId]);
+    if (!rowCount) {
+      if (await getPost(ownerId, postId)) throw new StaleRun();
+      throw notFound();
+    }
+    const { rows: [old] } = await client.query("UPDATE studio_variant SET superseded_at=now() WHERE id=$1 AND post_id=$2 AND owner_id=$3 AND superseded_at IS NULL RETURNING position", [variantId, postId, ownerId]);
+    if (!old) throw notFound();
+    const { rows: [row] } = await client.query(
+      "INSERT INTO studio_variant(id,owner_id,post_id,position,angle,draft,spans,text,canned) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *",
+      [randomUUID(), ownerId, postId, old.position, JSON.stringify(angleSchema.parse(variant.angle)), JSON.stringify(draftSchema.parse(variant.draft)), JSON.stringify(critiqueSpanSchema.array().parse(variant.spans)), variant.text, variant.canned],
+    );
+    return variantFromRow(row);
   });
 }
 

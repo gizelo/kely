@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { api } from "../client";
-import { startedAt } from "../tab-signal";
+import { startedAtOf, stagesFor } from "../progress";
 import { Button, Checkbox, KelySays, Note, WaitPanel } from "../ui";
 import { angleLabel, answerText, type BrandForPost, firstSentences, gapsIn, paragraphs, sourcesOf, useLabel, wordCount, type PostVM, type VariantVM } from "../view";
 
@@ -61,13 +61,16 @@ export function PostText({ text }: { text: string }) {
   );
 }
 
-function OpenVariant({ variant, label, post, brand }: { variant: VariantVM; label: string; post: PostVM; brand: BrandForPost }) {
+function OpenVariant({ variant, label, post, brand, onRewrite, busy }: { variant: VariantVM; label: string; post: PostVM; brand: BrandForPost; onRewrite?: () => void; busy?: boolean }) {
   const sources = sourcesOf(variant, post, brand.facts);
   const cut = variant.spans.filter(span => span.applied);
   return (
     <article className="k-variant" aria-labelledby={`open-${variant.id}`}>
       <div className="k-variant-text">
-        <div className="s-label-row"><span className="caption muted" id={`open-${variant.id}`}>Version {variant.position + 1} · {label}</span></div>
+        <div className="s-label-row">
+          <span className="caption muted" id={`open-${variant.id}`}>Version {variant.position + 1} · {label}</span>
+          {onRewrite && <Button variant="quiet" size="small" icon="refresh" disabled={busy} onClick={onRewrite}>Write this one again</Button>}
+        </div>
         <PostText text={variant.text} />
       </div>
       <aside className="k-variant-side" aria-label="Where this comes from">
@@ -89,37 +92,38 @@ function OpenVariant({ variant, label, post, brand }: { variant: VariantVM; labe
   );
 }
 
-const STAGES = (brand: string) => [
-  { label: "Find angles in your three answers" },
-  { label: "Keep three that rest on different answers" },
-  { label: `Draft them in ${brand}'s voice` },
-  { label: "Cut stock phrases and check every claim against your answers and site" },
-];
-
 export function WritingWait({ post, brand }: { post: PostVM; brand: BrandForPost }) {
+  const variants = [...post.variants].sort((a, b) => a.position - b.position);
+  const rewriting = post.progress?.rewriting ? variants.find(variant => variant.id === post.progress?.rewriting) ?? null : null;
+  const labels = setLabels(variants);
   return (
     <>
       <AnswersFold post={post} />
-      <WaitPanel title="Kely is writing three versions" usually="usually 2–3 min" startKey={`post:${post.id}:generate`} stages={STAGES(brand.name)}
-        leave="You can close the tab. The tab title changes when the three posts are ready, and your browser can tell you too." />
+      <WaitPanel title={rewriting ? `Kely is writing version ${rewriting.position + 1} again` : "Kely is writing three versions"} usually={rewriting ? "usually under a minute" : "usually 2–3 min"}
+        since={startedAtOf(post.progress)} stages={stagesFor("generate", post.progress, brand.name)}
+        leave={rewriting ? "The other two versions stay as they are. You can close the tab meanwhile." : "You can close the tab. The tab title changes when the three posts are ready, and your browser can tell you too."} />
       <div className="k-pitches" aria-hidden="true">
-        {[0, 1, 2].map(index => (
-          <div key={index} className="k-pitch is-static">
-            <span className="k-skel" style={{ width: "45%" }} /><span className="k-skel" style={{ height: 22 }} /><span className="k-skel" style={{ width: `${80 - index * 8}%` }} /><span className="k-skel" style={{ width: `${60 - index * 5}%` }} />
-          </div>
-        ))}
+        {(rewriting ? variants : [null, null, null]).map((variant, index) => (variant && variant.id !== rewriting?.id
+          ? <div key={variant.id} className="k-pitch is-static"><span className="k-pitch-top"><span>{index + 1} · {labels.get(variant.id)}</span></span><span className="k-pitch-title">{variant.angle.idea}</span></div>
+          : (
+            <div key={variant?.id ?? index} className="k-pitch is-static">
+              <span className="k-skel" style={{ width: "45%" }} /><span className="k-skel" style={{ height: 22 }} /><span className="k-skel" style={{ width: `${80 - index * 8}%` }} /><span className="k-skel" style={{ width: `${60 - index * 5}%` }} />
+            </div>
+          )))}
       </div>
-      <p className="ui-small muted">The three versions appear here when they&apos;re ready.</p>
+      <p className="ui-small muted">{rewriting ? "The new version takes the same place when it's ready." : "The three versions appear here when they're ready."}</p>
     </>
   );
 }
 
 /** Three short pitches, the selected one open in full, and one action: use it. */
-export function Variants({ post, brand, update, onRevise, onBack }: { post: PostVM; brand: BrandForPost; update: PostUpdate; onRevise: () => void; onBack?: () => void }) {
+export function Variants({ post, brand, update, onRevise, onBack, openAt, onOpen }: { post: PostVM; brand: BrandForPost; update: PostUpdate; onRevise: () => void; onBack?: () => void; openAt?: number | null; onOpen?: (position: number) => void }) {
   const variants = [...post.variants].sort((a, b) => a.position - b.position);
-  const [selectedId, setSelectedId] = useState(post.chosenVariantId ?? variants[0]?.id ?? "");
+  // Kept by position, so a version written again stays open in its place.
+  const [selectedAt, setSelectedAtState] = useState(openAt ?? variants.find(variant => variant.id === post.chosenVariantId)?.position ?? variants[0]?.position ?? 0);
+  const setSelectedAt = (position: number) => { setSelectedAtState(position); onOpen?.(position); };
   const [withPictures, setWithPictures] = useState(post.withPictures);
-  const selected = variants.find(variant => variant.id === selectedId) ?? variants[0];
+  const selected = variants.find(variant => variant.position === selectedAt) ?? variants[0];
   if (!selected) return null;
   const labels = setLabels(variants);
   const chosenBefore = post.chosenVariantId;
@@ -131,14 +135,13 @@ export function Variants({ post, brand, update, onRevise, onBack }: { post: Post
     if (chosenBefore && chosenBefore !== selected.id && !window.confirm("Use this version instead? Your edits to the current text and its slides are replaced by this version.")) return;
     void update.run(async () => {
       await api.choose(post.id, selected.id, withPictures);
-      startedAt.mark(`post:${post.id}:render`);
       return api.render(post.id, {});
     }).then(ok => { if (ok) onBack?.(); });
   }
 
   function more() {
     if (chosenBefore && !window.confirm("Write three new versions? The version you chose and your edits to its text are replaced. The current three stay stored.")) return;
-    void update.run(() => { startedAt.mark(`post:${post.id}:generate`); return api.generate(post.id); }).then(ok => { if (ok) onBack?.(); });
+    void update.run(() => api.generate(post.id)).then(ok => { if (ok) onBack?.(); });
   }
 
   return (
@@ -148,9 +151,10 @@ export function Variants({ post, brand, update, onRevise, onBack }: { post: Post
         {variants.length === 3 ? "Three ways to tell it. Each rests on a different part of what you told me. The one you pick is open below." : `${variants.length === 1 ? "One way" : `${variants.length} ways`} to tell it. The one you pick is open below.`}
       </KelySays>
       <div className="k-pitches" role="radiogroup" aria-label="Versions">
-        {variants.map((variant, index) => <Pitch key={variant.id} variant={variant} index={index} label={labels.get(variant.id) ?? angleLabel(variant)} post={post} brand={brand} selected={variant.id === selected.id} onSelect={() => setSelectedId(variant.id)} />)}
+        {variants.map((variant, index) => <Pitch key={variant.id} variant={variant} index={index} label={labels.get(variant.id) ?? angleLabel(variant)} post={post} brand={brand} selected={variant.id === selected.id} onSelect={() => setSelectedAt(variant.position)} />)}
       </div>
-      <OpenVariant variant={selected} label={labels.get(selected.id) ?? angleLabel(selected)} post={post} brand={brand} />
+      <OpenVariant variant={selected} label={labels.get(selected.id) ?? angleLabel(selected)} post={post} brand={brand} busy={update.busy}
+        onRewrite={chosenBefore ? undefined : () => void update.run(() => api.rewriteVariant(post.id, selected.id))} />
       <div className="only-phone"><Button variant="quiet" disabled={update.busy} onClick={more}>Show me three more</Button></div>
       <div className="k-actionbar-dock">
         <div className="k-actionbar k-on-dark">

@@ -6,7 +6,8 @@ import { PLATFORMS, postJobSchema, type Platform, type PostJob } from "../../../
 import { api, messageOf, PHOTO_TYPES, UPLOAD_LIMIT_BYTES } from "../client";
 import { Button, FieldError, Icon, KelySays, Segmented } from "../ui";
 import { usePolling } from "../use-polling";
-import { postStatus, postTitle, toPostRowVM, when, type PostRowVM } from "../view";
+import { clock } from "../tab-signal";
+import { postStatus, titleOf, toPostRowVM, when, type PostRowVM } from "../view";
 
 const JOBS: Record<PostJob, string> = {
   launch: "a launch",
@@ -30,7 +31,8 @@ function ideaProblem(idea: string): string {
 export function NewPostForm({ brand, lastPlatform, empty }: { brand: { id: string; name: string }; lastPlatform: Platform; empty: boolean }) {
   const [idea, setIdea] = useState("");
   const [platform, setPlatform] = useState<Platform>(lastPlatform);
-  const [job, setJob] = useState<PostJob>("update");
+  // null: Kely decides the kind from the idea with the questions; the owner may pick one instead.
+  const [job, setJob] = useState<PostJob | null>(null);
   const [changing, setChanging] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState("");
@@ -55,7 +57,7 @@ export function NewPostForm({ brand, lastPlatform, empty }: { brand: { id: strin
     setBusy("Saving…");
     let postId: string;
     try {
-      postId = (await api.createPost({ brandId: brand.id, platform, job, idea: idea.trim() })).post.id;
+      postId = (await api.createPost({ brandId: brand.id, idea: idea.trim(), ...(platform !== lastPlatform || changing ? { platform } : {}), ...(job ? { job } : {}) })).post.id;
     } catch (failure) {
       setBusy("");
       setError(messageOf(failure));
@@ -93,7 +95,8 @@ export function NewPostForm({ brand, lastPlatform, empty }: { brand: { id: strin
           <Segmented label="For" value={platform} onChange={setPlatform} options={(Object.keys(PLATFORMS) as Platform[]).map(value => ({ value, label: PLATFORMS[value] }))} />
           <div className="k-field" style={{ maxWidth: 360 }}>
             <label className="k-label" htmlFor="job">What kind of post</label>
-            <select className="k-select" id="job" value={job} onChange={event => setJob(event.target.value as PostJob)}>
+            <select className="k-select" id="job" value={job ?? ""} onChange={event => setJob(event.target.value ? event.target.value as PostJob : null)}>
+              <option value="">Let Kely decide from the idea</option>
               {postJobSchema.options.map(value => <option key={value} value={value}>{JOBS[value].replace(/^(a|an) /u, "").replace(/^./u, letter => letter.toUpperCase())}</option>)}
             </select>
           </div>
@@ -103,7 +106,7 @@ export function NewPostForm({ brand, lastPlatform, empty }: { brand: { id: strin
         <div className="s-row" style={{ gap: 14 }}>
           <Button variant="quiet" icon="source" onClick={() => picker.current?.click()}>{file ? "Change the picture" : "Add a screenshot or photo"}</Button>
           <input ref={picker} type="file" hidden accept={PHOTO_TYPES} onChange={event => pick(event.target.files?.[0])} />
-          {!changing && <span className="ui-small muted">For {PLATFORMS[platform]} · {JOBS[job]} <button type="button" className="k-link" onClick={() => setChanging(true)}>change</button></span>}
+          {!changing && <span className="ui-small muted">For {PLATFORMS[platform]} · Kely reads the kind of post from your idea <button type="button" className="k-link" onClick={() => setChanging(true)}>change</button></span>}
         </div>
         <Button type="submit" variant="primary" busy={Boolean(busy) && !stranded} busyLabel={busy} disabled={Boolean(stranded)}>Ask me the questions</Button>
       </div>
@@ -150,10 +153,10 @@ export function PostsHome({ brand, initialPosts }: { brand: { id: string; name: 
             <li key={post.id}>
               <Link className="k-postrow" href={`/studio/post/${post.id}`}>
                 <span className="k-postrow-main">
-                  <span className="k-postrow-title">{postTitle(post.idea)}</span>
+                  <span className="k-postrow-title">{titleOf(post)}</span>
                   <span className="ui-small faint" suppressHydrationWarning>{PLATFORMS[post.platform]} · {when(post.createdAt)}</span>
                 </span>
-                <span className={`k-status k-status-${status.tone}`}>{status.label}</span>
+                <span className={`k-status k-status-${status.tone}`} suppressHydrationWarning>{status.label}{post.progress && IN_PROGRESS.has(post.status) ? ` · ${clock(Math.max(0, Math.floor((Date.now() - Date.parse(post.progress.startedAt)) / 1000)))}` : ""}</span>
               </Link>
             </li>
           );

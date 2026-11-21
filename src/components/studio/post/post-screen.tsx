@@ -3,10 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PLATFORMS, type PostResponse } from "../../../shared/studio";
 import { api, messageOf } from "../client";
-import { startedAt, useTabSignal } from "../tab-signal";
+import { useTabSignal } from "../tab-signal";
 import { CannedStrip, InlineError } from "../ui";
 import { usePolling } from "../use-polling";
-import { postTitle, toPostVM, type PostVM } from "../view";
+import { titleOf, toPostVM, type PostVM } from "../view";
 import { Edit } from "./edit";
 import { Export } from "./export";
 import { Questions, QuestionsStart } from "./questions";
@@ -29,6 +29,7 @@ function stepOf(post: PostVM, view: View): number {
 export function PostScreen({ initial, brand }: { initial: PostVM; brand: BrandForPost }) {
   const [post, setPost] = useState(initial);
   const [view, setView] = useState<View>(null);
+  const [openAt, setOpenAt] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const running = RUNNING.has(post.status);
@@ -37,10 +38,6 @@ export function PostScreen({ initial, brand }: { initial: PostVM; brand: BrandFo
   usePolling(running, () => api.getPost(post.id), value => setPost(toPostVM(value.post)));
   useTabSignal(post.status === "generating", "Writing 3 versions…", "3 posts ready", "Three versions of your post are ready to read.");
   useTabSignal(post.status === "rendering", "Drawing the slides…", "Slides ready", "Your slides are drawn.");
-  useEffect(() => {
-    if (post.status !== "generating") startedAt.clear(`post:${post.id}:generate`);
-    if (post.status !== "rendering") startedAt.clear(`post:${post.id}:render`);
-  }, [post.id, post.status]);
 
   const run = useCallback(async (work: () => Promise<PostResponse>) => {
     setBusy(true);
@@ -66,12 +63,12 @@ export function PostScreen({ initial, brand }: { initial: PostVM; brand: BrandFo
   const failedStep = status === "failed" ? post.error?.step : undefined;
   let body;
   if (view === "questions" && post.questions.length) body = <Questions post={post} update={update} revising onDone={() => show(null)} />;
-  else if (view === "variants" && post.variants.length && status !== "generating") body = <Variants post={post} brand={brand} update={update} onRevise={() => show("questions")} onBack={() => show(null)} />;
+  else if (view === "variants" && post.variants.length && status !== "generating") body = <Variants post={post} brand={brand} update={update} onRevise={() => show("questions")} onBack={() => show(null)} openAt={openAt} onOpen={setOpenAt} />;
   else if (view === "export" && status === "ready") body = <Export post={post} onBack={() => show(null)} />;
   else if (post.questions.length === 0) body = <QuestionsStart post={post} update={update} />;
   else if (status === "questions_ready" || failedStep === "generate" || failedStep === "questions") body = <Questions post={post} update={update} />;
   else if (status === "generating") body = <WritingWait post={post} brand={brand} />;
-  else if (status === "variants_ready") body = <Variants post={post} brand={brand} update={update} onRevise={() => show("questions")} />;
+  else if (status === "variants_ready") body = <Variants post={post} brand={brand} update={update} onRevise={() => show("questions")} openAt={openAt} onOpen={setOpenAt} />;
   else body = <Edit post={post} brand={brand} update={update} onBack={() => show("variants")} onExport={() => show("export")} />;
 
   const narrowStep = post.questions.length > 0 && (status === "questions_ready" || failedStep === "generate" || view === "questions");
@@ -80,7 +77,7 @@ export function PostScreen({ initial, brand }: { initial: PostVM; brand: BrandFo
     <div ref={top} className={`s-stack${wide ? " s-breakout" : ""}`} style={{ gap: 18, scrollMarginTop: 16 }}>
       <div className={narrowStep ? "s-col is-narrow" : undefined} style={narrowStep ? { paddingTop: 0, width: "100%" } : undefined}>
         <div className="s-head">
-          <h1 className="s-title">{postTitle(post.idea)}</h1>
+          <h1 className="s-title">{titleOf(post)}</h1>
           <span className="s-meta">{PLATFORMS[post.platform]} · step {stepOf(post, view)} of 5</span>
         </div>
       </div>

@@ -1,8 +1,8 @@
 import { z } from "zod";
 import {
   analyzeBrandRequestSchema, answersRequestSchema, chooseRequestSchema, createBrandRequestSchema, createPostRequestSchema, exportQuerySchema,
-  generateRequestSchema, illustrationRequestSchema, listPostsQuerySchema, postImageUpdateSchema, questionsRequestSchema, renderRequestSchema, textRequestSchema,
-  updateAssetRequestSchema, updateBrandRequestSchema,
+  generateRequestSchema, illustrationRequestSchema, listPostsQuerySchema, postImageUpdateSchema, questionIdSchema, questionsRequestSchema, renderRequestSchema,
+  rewriteVariantRequestSchema, swapQuestionRequestSchema, textRequestSchema, updateAssetRequestSchema, updateBrandRequestSchema, updatePostRequestSchema,
 } from "../../shared/studio";
 import { auth } from "../auth";
 import { enforceRateLimit } from "../beta-access";
@@ -11,7 +11,8 @@ import { AppError, requireCondition } from "../errors";
 import { allowedLocalHost, allowedRequestOrigin } from "../request-boundary";
 import { logFailure, type StudioUser } from "./background";
 import { analyzeBrand, updateBrandAsset, updateBrandDetails, uploadBrandAsset } from "./brand/handlers";
-import { chooseVariant, generateVariants, prepareQuestions, saveAnswers, startPost, updateFinalText } from "./post/handlers";
+import { listReferences, rerunPostStyle, uploadReference } from "./brand/post-style";
+import { chooseVariant, generateVariants, prepareQuestions, rewriteOneVariant, saveAnswers, startPost, swapRequiredQuestion, updateFinalText, updatePostDetails } from "./post/handlers";
 import { ownerSpend } from "./spend";
 import { parseRequest, readJson } from "./request";
 import { brandView, createBrand, failStepsInterruptedBefore, listBrands, listPosts, postView, readAssetBytes } from "./store";
@@ -63,8 +64,10 @@ export async function handleStudioApi(request: Request, path: string[]): Promise
     await sweepInterruptedOnce();
     if (config.cloud && request.method !== "GET") await enforceRateLimit(`studio-write:${user.id}`, 30);
     const method = request.method;
-    const [resource, id, action, ...rest] = path;
-    requireCondition(rest.length === 0, "not_found", "That endpoint is not available.", 404);
+    const [resource, id, action, sub, subAction, ...rest] = path;
+    // Only posts/:id/questions/:questionId/swap and posts/:id/variants/:variantId/rewrite go deeper than three segments.
+    const deep = resource === "posts" && ((action === "questions" && subAction === "swap") || (action === "variants" && subAction === "rewrite"));
+    requireCondition(rest.length === 0 && (sub === undefined || deep), "not_found", "That endpoint is not available.", 404);
     const query = () => Object.fromEntries(url.searchParams);
     const bodyOf = async <S extends z.ZodType>(schema: S) => parseRequest(schema, await readJson(request, BODY_LIMIT));
     let result: unknown;
@@ -78,6 +81,9 @@ export async function handleStudioApi(request: Request, path: string[]): Promise
         else if (!action && method === "PATCH") result = await updateBrandDetails(user, id, await bodyOf(updateBrandRequestSchema));
         else if (action === "analyze" && method === "POST") result = await analyzeBrand(user, id, await bodyOf(analyzeBrandRequestSchema));
         else if (action === "assets" && method === "POST") result = await uploadBrandAsset(user, id, request);
+        else if (action === "references" && method === "GET") result = await listReferences(user, id);
+        else if (action === "references" && method === "POST") result = await uploadReference(user, id, request);
+        else if (action === "post-style" && method === "POST") result = await rerunPostStyle(user, id);
       }
     } else if (resource === "posts") {
       if (!id && method === "GET") result = { posts: await listPosts(user.id, parseRequest(listPostsQuerySchema, query()).brandId) };
@@ -86,7 +92,14 @@ export async function handleStudioApi(request: Request, path: string[]): Promise
       } else if (id) {
         parseRequest(uuid, id);
         if (!action && method === "GET") result = { post: await postView(user.id, id) };
-        else if (action === "questions" && method === "POST") result = await prepareQuestions(user, id, await bodyOf(questionsRequestSchema));
+        else if (!action && method === "PATCH") result = await updatePostDetails(user, id, await bodyOf(updatePostRequestSchema));
+        else if (deep && action === "questions" && method === "POST") {
+          await bodyOf(swapQuestionRequestSchema);
+          result = await swapRequiredQuestion(user, id, parseRequest(questionIdSchema, sub));
+        } else if (deep && action === "variants" && method === "POST") {
+          await bodyOf(rewriteVariantRequestSchema);
+          result = await rewriteOneVariant(user, id, parseRequest(uuid, sub));
+        } else if (action === "questions" && method === "POST") result = await prepareQuestions(user, id, await bodyOf(questionsRequestSchema));
         else if (action === "answers" && method === "POST") result = await saveAnswers(user, id, await bodyOf(answersRequestSchema));
         else if (action === "generate" && method === "POST") result = await generateVariants(user, id, await bodyOf(generateRequestSchema));
         else if (action === "choose" && method === "POST") result = await chooseVariant(user, id, await bodyOf(chooseRequestSchema));

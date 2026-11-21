@@ -2,10 +2,11 @@ import { createHash } from "node:crypto";
 import { AppError } from "../../errors";
 import { USER_FACT_URL, type Asset, type Brand, type BrandBrief, type BrandFact, type BrandKit, type BrandStyle } from "../../../shared/studio";
 import { callModel, STUDIO_MODELS } from "../openai";
-import { heartbeat, logFailure } from "../background";
+import { heartbeat, logFailure, reportStage } from "../background";
 import { appendEvent, createAsset, listAssets, readAssetBytes, requireBrand, StaleRun, updateBrand } from "../store";
 import { cannedBrief, cannedFacts } from "./canned";
 import { cleanLabel, prepareImage } from "../media/images";
+import { refreshPostStyle } from "./post-style";
 import { describeSiteImages } from "./vision";
 import { buildKit } from "./kit";
 import { SafeFetcher } from "./net";
@@ -173,7 +174,7 @@ function shortfall(brand: Brand, reading: SiteReading | null, siteError: AppErro
  * The analysis step. Facts come only from quotes found in the fetched pages or from the owner; a short or unreadable
  * site ends in a failed state that asks for material, with whatever was found (kit, a few facts) kept for review.
  */
-export async function runAnalysis(ownerId: string, brandId: string, options: { readSite?: typeof readSite; runId?: string } = {}): Promise<void> {
+export async function runAnalysis(ownerId: string, brandId: string, options: { readSite?: typeof readSite; runId?: string; keepOnShortfall?: boolean } = {}): Promise<void> {
   const brand = await requireBrand(ownerId, brandId);
   const userFacts = brand.facts.filter(fact => fact.source === "user");
   let reading: SiteReading | null = null;
@@ -187,8 +188,15 @@ export async function runAnalysis(ownerId: string, brandId: string, options: { r
     await heartbeat();
   }
 
+  reportStage("pictures", { pages: reading?.pages.length ?? 0 });
   const logo = await chooseLogo(ownerId, brandId, reading?.logos ?? []);
-  const kit = keepOwnerEdits(buildKit({ name: brand.name, website: reading?.home ?? brand.website, language: brand.language, probe: reading?.probe ?? null, logo }), brand.kit);
+  const siteKit = keepOwnerEdits(buildKit({ name: brand.name, website: reading?.home ?? brand.website, language: brand.language, probe: reading?.probe ?? null, logo }), brand.kit);
+  const kit = await refreshPostStyle(ownerId, brandId, siteKit, brand.kit).catch(error => {
+    if (error instanceof StaleRun) throw error;
+    logFailure("reading the published posts", { step: "analyze", brandId }, error);
+    reading?.notes.push("Kely could not read your published posts this time; the look comes from the site.");
+    return siteKit;
+  });
   const siteImages = reading?.images.length
     ? await collectSiteImages(ownerId, brand, reading.home, reading.images, logo?.assetId ?? null).catch(error => {
       if (error instanceof StaleRun) throw error;
@@ -204,6 +212,7 @@ export async function runAnalysis(ownerId: string, brandId: string, options: { r
     return 0;
   });
 
+  reportStage("facts");
   const pages = reading?.pages ?? [];
   const prompted = promptPages(pages);
   let canned = false;
@@ -228,11 +237,13 @@ export async function runAnalysis(ownerId: string, brandId: string, options: { r
   const facts = numberFacts(siteFacts, userFacts);
   const summary = { canned, siteImages: siteImages.length, imagesDescribed: described, imageCandidates: reading?.images.length ?? 0, pages: pages.length, rendered: pages.filter(page => page.via === "rendered").length, proposed, verified: siteFacts.length, userFacts: userFacts.length, notes: reading?.notes ?? [] };
   if (facts.length < MIN_FACTS) {
-    await updateBrand(ownerId, brandId, { facts, kit, canned }, ["analyzing"], options.runId);
+    // A confirmed brand keeps what it had when a re-read finds too little.
+    if (!options.keepOnShortfall) await updateBrand(ownerId, brandId, { facts, kit, canned }, ["analyzing"], options.runId);
     await appendEvent(ownerId, { brandId, type: "brand_analysis_short", payload: { ...summary, code: siteError?.code ?? "site_too_thin" } });
     throw shortfall(brand, reading, siteError, siteFacts.length);
   }
 
+  reportStage("brief", { facts: facts.length });
   const briefResult = await callModel({
     step: "brand_brief",
     ...STUDIO_MODELS.brief,
@@ -243,6 +254,6 @@ export async function runAnalysis(ownerId: string, brandId: string, options: { r
   });
   canned ||= briefResult.canned;
   const brief = finishBrief(briefResult.output, { examples: brand.examples, facts, pages });
-  await updateBrand(ownerId, brandId, { facts, brief, kit, canned, status: "review" }, ["analyzing"], options.runId);
+  await updateBrand(ownerId, brandId, { facts, brief, kit, canned, status: "review", progress: null }, ["analyzing"], options.runId);
   await appendEvent(ownerId, { brandId, type: "brand_analyzed", payload: { ...summary, canned, logo: kit.origin?.logo ?? "none" } });
 }

@@ -1,17 +1,17 @@
 import type { z } from "zod";
 import {
   angleCheckSchema, brandStyle, materialRefSchema, questionIdSchema, type Angle, type AngleCheck, type Brand, type BrandStyle, type CritiqueSpan, type Draft,
-  type Language, type Post, type Question,
+  type Language, type Post, type PostJob, type Question, type Variant,
 } from "../../../shared/studio";
 import { AppError } from "../../errors";
-import { logFailure, pause } from "../background";
+import { logFailure, pause, reportCount, reportStage } from "../background";
 import { callModel, STUDIO_MODELS, type StepConfig } from "../openai";
 import { StaleRun, type NewVariant } from "../store";
-import { cannedAngles, cannedChecks, cannedCritique, cannedDraft, cannedQuestions, cannedRewrite } from "./canned";
+import { cannedAngles, cannedChecks, cannedCritique, cannedDraft, cannedQuestions, cannedRewrite, cannedSwap } from "./canned";
 import { groundedOptions, ideaLanguage, materialItems, sharedContext, type MaterialItem } from "./material";
 import {
   anglesOutputSchema, anglesPrompt, critiqueOutputSchema, critiquePrompt, draftOutputSchema, draftPrompt, expandOutputSchema, expandPrompt, filterOutputSchema, filterPrompt, messages,
-  questionsOutputSchema, questionsPrompt, rewriteOutputSchema, rewritePrompt, writerDeveloper, type Prompt, type Reserved,
+  questionsOutputSchema, questionsPrompt, rewriteOutputSchema, rewritePrompt, swapOutputSchema, swapPrompt, writerDeveloper, type Prompt, type Reserved,
 } from "./prompts";
 import { formHeld, selectAngles, VARIANT_COUNT } from "./select";
 import { applySpans, placeholdersIn } from "./spans";
@@ -35,14 +35,15 @@ function step<S extends z.ZodType>(context: Context, kind: string, angleId: stri
 
 // ---------- Interview ----------
 
-export async function writeQuestions(context: Context): Promise<{ questions: Question[]; canned: boolean }> {
+/** With `jobInferred` the model also decides the kind of post; the returned `job` is then the one to store. */
+export async function writeQuestions(context: Context): Promise<{ questions: Question[]; job: PostJob; title: string | null; canned: boolean }> {
   const { brand, post } = context;
   const shared = sharedContext({ brand, post, withInterview: false });
   const language = ideaLanguage(post.idea, brand.language);
-  const result = await step(context, "questions", null, STUDIO_MODELS.questions, shared, questionsPrompt(language, brandStyle(brand), post.job), questionsOutputSchema, () => cannedQuestions(post));
+  const result = await step(context, "questions", null, STUDIO_MODELS.questions, shared, questionsPrompt(language, brandStyle(brand), post.jobInferred ? null : post.job), questionsOutputSchema, () => cannedQuestions(post));
   const candidates = groundedOptions(result.output.subject_candidates, brand.facts, post.idea);
   const drafted = result.output.questions
-    .map(item => ({ question: clip(item.question, 600), purpose: item.purpose, use: clip(item.use, 400) || "Material for the post.", options: groundedOptions(item.options, brand.facts, post.idea) }))
+    .map(item => ({ question: clip(item.question, 600), purpose: item.purpose, use: clip(item.use, 400) || "Material for the post.", why: clip(item.why, 240), options: groundedOptions(item.options, brand.facts, post.idea) }))
     .filter(item => item.question)
     .slice(0, QUESTION_COUNT);
   if (drafted.length < QUESTION_COUNT) throw new AppError("model_invalid_output", "The model returned fewer than three usable questions.", 502);
@@ -51,9 +52,31 @@ export async function writeQuestions(context: Context): Promise<{ questions: Que
   if (subject && subject.options.length < 2 && candidates.length >= 2) subject.options = candidates;
   const questions = drafted.map((item, index) => ({
     id: questionIdSchema.parse(`Q${index + 1}`), question: item.question, purpose: item.purpose, use: item.use,
-    ...(item.options.length >= 2 ? { options: item.options } : {}), required: true,
+    ...(item.why ? { why: item.why } : {}), ...(item.options.length >= 2 ? { options: item.options } : {}), required: true,
   }));
-  return { questions, canned: result.canned };
+  const title = clip(result.output.title.replace(/^["«“]|["»”.]$/gu, ""), 80) || null;
+  return { questions, job: post.jobInferred ? result.output.job : post.job, title, canned: result.canned };
+}
+
+/** One replacement for a question the owner could not answer; keeps its id so answers stay keyed the same. */
+export async function swapQuestion(context: Context, asked: Question): Promise<{ question: Question; canned: boolean }> {
+  const { brand, post } = context;
+  const shared = sharedContext({ brand, post, withInterview: false });
+  const language = ideaLanguage(post.idea, brand.language);
+  const others = post.questions.filter(question => question.id !== asked.id).map(question => question.question);
+  const result = await step(context, "swap", null, STUDIO_MODELS.questions, shared, swapPrompt(language, brandStyle(brand), post.job, asked, others), swapOutputSchema, () => cannedSwap(asked));
+  const item = result.output.question;
+  const text = clip(item.question, 600);
+  if (!text) throw new AppError("model_invalid_output", "The model returned no usable question.", 502);
+  const options = groundedOptions(item.options, brand.facts, post.idea);
+  const why = clip(item.why, 240);
+  return {
+    question: {
+      id: asked.id, question: text, purpose: item.purpose, use: clip(item.use, 400) || asked.use,
+      ...(why ? { why } : {}), ...(options.length >= 2 ? { options } : {}), required: true, swappedFrom: clip(asked.question, 600),
+    },
+    canned: result.canned,
+  };
 }
 
 // ---------- Variants ----------
@@ -201,17 +224,21 @@ export async function writeVariants(context: Context): Promise<{ angles: Angle[]
   const proposed = await step(context, "angles", null, STUDIO_MODELS.angles, shared, anglesPrompt(brand.language, hasInterview), anglesOutputSchema, () => cannedAngles(items, post.idea));
   const angles = toAngles(proposed.output, items);
   if (angles.length === 0) throw new AppError("model_invalid_output", "The model proposed no angles that rest on this post's material.", 502);
+  reportStage("filter", { angles: angles.length });
 
   const filtered = await step(context, "filter", null, STUDIO_MODELS.filter, shared, filterPrompt(angles), filterOutputSchema, () => cannedChecks(angles));
   const purposeOf = (refId: string) => items.find(item => item.id === refId)?.purpose ?? "fact";
   const selection = selectAngles(withChecks(angles, filtered.output), purposeOf);
   if (selection.kept.length === 0) throw new AppError("no_usable_angles", "No angle passed the checks. Add more detail to the answers and write again.", 422);
+  reportStage("drafts", { kept: selection.kept.length, written: 0 });
 
   const writer = writerDeveloper(post.platform, brand.language, brand.examples.length > 0, brandStyle(brand));
   // Staggered so the first draft has written the shared prefix to the cache before the others read it.
   const settled = await Promise.allSettled(selection.kept.map(async (angle, index) => {
     if (index > 0 && !proposed.canned) await pause(DRAFT_STAGGER_MS * index);
-    return writeVariant(context, shared, writer, angle, selection.kept, items);
+    const variant = await writeVariant(context, shared, writer, angle, selection.kept, items);
+    reportCount("written");
+    return variant;
   }));
   const written = settled.flatMap(item => (item.status === "fulfilled" ? [item.value] : []));
   const failures = settled.flatMap(item => (item.status === "rejected" ? [item.reason as unknown] : []));
@@ -226,4 +253,20 @@ export async function writeVariants(context: Context): Promise<{ angles: Angle[]
     : "";
   const variants = setNote ? written.map(variant => ({ ...variant, draft: { ...variant.draft, set_note: setNote } })) : written;
   return { angles: selection.angles, variants, canned: proposed.canned || filtered.canned || variants.some(variant => variant.canned) };
+}
+
+/**
+ * Writes one variant again on its own angle. The other current variants stay; their angles are reserved exactly as in
+ * the first set, so the new text does not retell what they rest on.
+ */
+export async function rewriteVariant(context: Context, variant: Variant, siblings: Variant[]): Promise<NewVariant> {
+  const { brand, post } = context;
+  const items = materialItems(post, brand);
+  const shared = sharedContext({ brand, post, withInterview: true });
+  const writer = writerDeveloper(post.platform, brand.language, brand.examples.length > 0, brandStyle(brand));
+  const kept = [variant.angle, ...siblings.filter(other => other.id !== variant.id).map(other => other.angle)];
+  reportStage("drafts", { kept: 1, written: 0 });
+  const written = await writeVariant(context, shared, writer, variant.angle, kept, items);
+  reportCount("written");
+  return written;
 }

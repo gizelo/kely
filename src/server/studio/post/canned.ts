@@ -1,6 +1,6 @@
-import { angleFormSchema, type Angle, type Answer, type Post } from "../../../shared/studio";
+import { angleFormSchema, type Angle, type Answer, type Post, type Question } from "../../../shared/studio";
 import type { MaterialItem } from "./material";
-import type { anglesOutputSchema, critiqueOutputSchema, draftOutputSchema, filterOutputSchema, questionsOutputSchema, rewriteOutputSchema } from "./prompts";
+import type { anglesOutputSchema, critiqueOutputSchema, draftOutputSchema, filterOutputSchema, questionsOutputSchema, rewriteOutputSchema, swapOutputSchema } from "./prompts";
 import type { z } from "zod";
 
 // Canned model outputs, returned by callModel when live calls are off. Each is labelled so nobody
@@ -10,16 +10,32 @@ import type { z } from "zod";
 export const CANNED = "[Canned]";
 const CLICHE = "In today's fast-paced world";
 
-export function cannedQuestions(post: Pick<Post, "idea">): z.input<typeof questionsOutputSchema> {
+export function cannedQuestions(post: Pick<Post, "idea" | "job">): z.input<typeof questionsOutputSchema> {
   return {
+    job: post.job,
+    title: `${CANNED} ${post.idea.split(/\s+/u).slice(0, 5).join(" ")}`,
     subject_candidates: [],
     questions: (["subject", "detail", "result"] as const).map(purpose => ({
       question: `${CANNED} Question drawing out "${purpose.replaceAll("_", " ")}" for: ${post.idea.slice(0, 200)}`,
       purpose,
       use: `${CANNED} The writer would use this answer as ${purpose.replaceAll("_", " ")} material.`,
+      why: `${CANNED} No model wrote this reason.`,
       owner_only: `${CANNED} Only the owner knows this.`,
       options: [],
     })),
+  };
+}
+
+export function cannedSwap(asked: Pick<Question, "question" | "purpose">): z.input<typeof swapOutputSchema> {
+  return {
+    question: {
+      question: `${CANNED} Asked another way: ${asked.question.replace(`${CANNED} `, "").slice(0, 300)}`,
+      purpose: asked.purpose,
+      use: `${CANNED} The writer would use this answer instead of the one the owner did not know.`,
+      why: `${CANNED} No model wrote this reason.`,
+      owner_only: `${CANNED} Only the owner knows this.`,
+      options: [],
+    },
   };
 }
 

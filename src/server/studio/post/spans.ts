@@ -3,11 +3,33 @@ import type { CritiqueSpan } from "../../../shared/studio";
 export const placeholdersIn = (text: string) => text.match(/\[NEEDS:[^\]]*\]/gu) ?? [];
 
 const SENTENCE_START = /(^|[.!?…]\s+|\n\s*)$/u;
+const WORD = /[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu;
+const MIN_REPEAT_WORDS = 3;
+const MAX_REPEAT_OFFSET = 2;
+
+/**
+ * A rewrite sometimes returns a replacement that already carries the words right after the span, slightly changed
+ * ("into my life with Labradors" before " in my life with Labradors"). Returns how much of `after` to drop: up to the
+ * end of the repeated run, when the replacement's last three or more words reappear within the first words of `after`.
+ */
+export function repeatedLead(replacement: string, after: string): number {
+  const tail = (replacement.match(WORD) ?? []).map(word => word.toLowerCase());
+  const lead = [...after.slice(0, 400).matchAll(WORD)].map(match => ({ word: match[0].toLowerCase(), end: (match.index ?? 0) + match[0].length }));
+  if (tail.length < MIN_REPEAT_WORDS || /[.!?…\n]/u.test(after.slice(0, lead[0]?.end ?? 0))) return 0;
+  for (let offset = 0; offset <= MAX_REPEAT_OFFSET; offset += 1) {
+    for (let size = Math.min(tail.length, lead.length - offset, 12); size >= MIN_REPEAT_WORDS; size -= 1) {
+      const run = lead.slice(offset, offset + size);
+      if (run.length === size && run.every((item, index) => item.word === tail[tail.length - size + index])) return run[size - 1].end;
+    }
+  }
+  return 0;
+}
 
 function splice(text: string, span: string, replacement: string): string {
   const at = text.indexOf(span);
   const before = text.slice(0, at);
   let after = text.slice(at + span.length);
+  if (replacement) after = after.slice(repeatedLead(replacement, after));
   if (replacement === "" && SENTENCE_START.test(before)) {
     // Removing a sentence opener leaves "..., rest" or a lowercase start; tidy the seam.
     after = after.replace(/^[ \t]*[,;:—–-][ \t]*/u, "");

@@ -1,4 +1,4 @@
-import { brandStyle, type Angle, type Asset, type Brand, type BrandFact, type BrandStyle, type CritiqueSpan, type Draft, type Post, type PostView, type Question, type Variant } from "../../shared/studio";
+import { brandStyle, gapsIn as sharedGaps, isAnswered, type Angle, type Asset, type Brand, type BrandFact, type BrandStyle, type CritiqueSpan, type Draft, type Post, type PostView, type Question, type Variant } from "../../shared/studio";
 
 /**
  * What the screens use from a post. Pages map the server view into this shape before it reaches the browser, so the
@@ -10,16 +10,17 @@ export type VariantVM = Pick<Variant, "id" | "position" | "text" | "canned"> & {
   spans: Pick<CritiqueSpan, "id" | "text" | "replacement" | "applied">[];
 };
 export type AssetVM = Pick<Asset, "id" | "kind" | "url" | "meta">;
-export type PostVM = Pick<Post, "id" | "brandId" | "platform" | "job" | "idea" | "status" | "questions" | "answers" | "chosenVariantId" | "finalText" | "slides" | "error" | "canned" | "withPictures" | "createdAt" | "updatedAt"> & {
+export type PostVM = Pick<Post, "id" | "brandId" | "platform" | "job" | "jobInferred" | "title" | "progress" | "idea" | "status" | "questions" | "answers" | "chosenVariantId" | "finalText" | "slides" | "error" | "canned" | "withPictures" | "createdAt" | "updatedAt"> & {
   variants: VariantVM[];
   assets: AssetVM[];
 };
-export type PostRowVM = Pick<Post, "id" | "idea" | "platform" | "status" | "questions" | "answers" | "error" | "createdAt" | "updatedAt">;
+export type PostRowVM = Pick<Post, "id" | "idea" | "title" | "platform" | "status" | "questions" | "answers" | "error" | "progress" | "createdAt" | "updatedAt">;
 export type BrandVM = Omit<Brand, "examples"> & { exampleCount: number; voiceSample: string | null };
 
 export function toPostVM(post: PostView): PostVM {
   return {
-    id: post.id, brandId: post.brandId, platform: post.platform, job: post.job, idea: post.idea, status: post.status, questions: post.questions, answers: post.answers,
+    id: post.id, brandId: post.brandId, platform: post.platform, job: post.job, jobInferred: post.jobInferred, title: post.title, progress: post.progress,
+    idea: post.idea, status: post.status, questions: post.questions, answers: post.answers,
     chosenVariantId: post.chosenVariantId, finalText: post.finalText, slides: post.slides, error: post.error, canned: post.canned, withPictures: post.withPictures,
     createdAt: post.createdAt, updatedAt: post.updatedAt,
     variants: post.variants.map(variant => ({
@@ -33,7 +34,8 @@ export function toPostVM(post: PostView): PostVM {
 }
 
 export const toPostRowVM = (post: Post): PostRowVM => ({
-  id: post.id, idea: post.idea, platform: post.platform, status: post.status, questions: post.questions, answers: post.answers, error: post.error, createdAt: post.createdAt, updatedAt: post.updatedAt,
+  id: post.id, idea: post.idea, title: post.title, platform: post.platform, status: post.status, questions: post.questions, answers: post.answers, error: post.error,
+  progress: post.progress, createdAt: post.createdAt, updatedAt: post.updatedAt,
 });
 
 /** What a post screen needs from its brand. */
@@ -56,7 +58,9 @@ export function firstSentences(text: string, max: number): string {
   return end > max * 0.4 ? cut.slice(0, end + 1) : `${cut.slice(0, cut.lastIndexOf(" ") > 0 ? cut.lastIndexOf(" ") : max).trim()}…`;
 }
 
-/** A short title for lists and headings: the idea's first clause. */
+/** The title Kely wrote with the questions, or the idea's first clause before that. */
+export const titleOf = (post: Pick<Post, "title" | "idea">) => post.title || postTitle(post.idea);
+
 export function postTitle(idea: string): string {
   const first = idea.replace(/\s+/gu, " ").trim().split(/(?<=[.!?])\s|:\s|\s[—–]\s/u)[0] ?? idea;
   return first.length <= 64 ? first.replace(/[.:]$/u, "") : `${first.slice(0, first.lastIndexOf(" ", 62) > 20 ? first.lastIndexOf(" ", 62) : 62)}…`;
@@ -64,9 +68,8 @@ export function postTitle(idea: string): string {
 
 export const wordCount = (text: string) => (text.trim().match(/\S+/gu) ?? []).length;
 
-export const NEEDS = /\[NEEDS:\s*([^\]]*)\]/gu;
 export type Gap = { token: string; ask: string };
-export const gapsIn = (text: string): Gap[] => [...text.matchAll(NEEDS)].map(match => ({ token: match[0], ask: match[1].trim() || "a detail only you know" }));
+export const gapsIn = (text: string): Gap[] => sharedGaps(text).map(gap => ({ token: gap.token, ask: gap.ask || "a detail only you know" }));
 
 /** Replaces one gap with the owner's words, or drops it, and tidies the spacing it leaves behind. */
 export function fillGap(text: string, token: string, value: string): string {
@@ -80,12 +83,8 @@ export const paragraphs = (text: string) => text.split(/\n{2,}|\n(?=\S)/u).map(p
 
 // ---------- Questions ----------
 
-const answerOf = (post: Pick<Post, "answers">, questionId: string) => post.answers.find(answer => answer.questionId === questionId);
-export const isAnswered = (post: Pick<Post, "answers">, question: Question) => {
-  const answer = answerOf(post, question.id);
-  return Boolean(answer && !answer.skipped && answer.answer.trim());
-};
-export const answerText = (post: Pick<Post, "answers">, questionId: string) => answerOf(post, questionId)?.answer ?? "";
+export { isAnswered };
+export const answerText = (post: Pick<Post, "answers">, questionId: string) => post.answers.find(answer => answer.questionId === questionId)?.answer ?? "";
 export const answeredCount = (post: Pick<Post, "questions" | "answers">) => post.questions.filter(question => isAnswered(post, question)).length;
 
 // ---------- Variants ----------
@@ -193,18 +192,4 @@ export const initials = (name: string, email: string) => {
   return letters.toUpperCase();
 };
 
-export const MAX_FACTS = 60;
-
-/**
- * Owner-supplied lines become facts in the owner's own words; long paragraphs are split at sentence ends. Ids take the
- * free numbers among F1–F99, so removing and adding facts never runs out of ids.
- */
-export function linesToFacts(text: string, existing: BrandFact[], website: string, userFactUrl: string): BrandFact[] {
-  const lines = text.split(/\n+/u).flatMap(line => (line.length <= 400 ? [line] : line.split(/(?<=[.!?])\s+/u))).map(line => line.trim().slice(0, 400)).filter(line => line.length >= 3);
-  const used = new Set(existing.map(fact => fact.id));
-  const free = Array.from({ length: 99 }, (_, index) => `F${index + 1}`).filter(id => !used.has(id));
-  return lines.slice(0, Math.min(free.length, MAX_FACTS - existing.length)).map((claim, index) => ({ id: free[index], claim, quote: claim, url: website || userFactUrl, source: "user" as const }));
-}
-
-/** Lines that would become facts, to tell the owner when some do not fit. */
-export const factLineCount = (text: string) => text.split(/\n+/u).flatMap(line => (line.length <= 400 ? [line] : line.split(/(?<=[.!?])\s+/u))).filter(line => line.trim().length >= 3).length;
+export { linesToFacts, MAX_FACTS } from "../../shared/studio";

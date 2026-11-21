@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { api, messageOf, StudioRequestError } from "../client";
-import { startedAt } from "../tab-signal";
 import { Button, FieldError, KelySays, OwnerSays, Wordmark } from "../ui";
 import { nameFromSite, normaliseSite, siteHost } from "../view";
 
@@ -16,7 +15,6 @@ export async function startFromSite(site: string | null) {
   const { brands } = await api.listBrands();
   if (brands.length > 0) return window.location.assign("/studio");
   const { brand } = await api.createBrand({ name: nameFromSite(site), website: site, language: "en", examples: [] });
-  startedAt.mark(`brand:${brand.id}`);
   await api.analyzeBrand(brand.id).catch(() => undefined);
   window.location.assign(`/studio/brand/${brand.id}`);
 }

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { BrandKit, PostTraits } from "../src/shared/studio";
 import sharp from "sharp";
 import { cleanLabel, prepareImage } from "../src/server/studio/media/images";
 import { shareImage } from "../src/server/studio/brand/site";
@@ -56,4 +57,33 @@ test("a picture's description replaces the page-text label, hides decorative pic
   assert.equal(describedMeta({ label: "x", labelBy: "site" }, answer(true))?.hiddenBy, "model");
   assert.equal(describedMeta({ label: "x", labelBy: "site", hidden: false, hiddenBy: "owner" }, answer(true))?.hidden, undefined);
   assert.equal(describedMeta({ label: "x" }, undefined), null);
+});
+
+test("published-post traits set the look and illustration style; site colours and the owner's own look win", async () => {
+  const { applyPostStyle, illustrationStyleLine } = await import("../src/server/studio/brand/post-style");
+  const traits: PostTraits = { made_of: "illustration", density: "airy", shapes: "rounded", illustration: "soft_3d", background: "colour_fields", type_weight: "heavy", colors: { background: "#FF5A1F", text: "#FFFFFF", accent: "#1B1B3A" } };
+  const siteKit: BrandKit = {
+    colors: { background: "#FAF9F5", surface: "#EFECE4", text: "#19191D", accent: "#0758FF" }, fonts: { heading: "Inter", body: "Inter" },
+    logo: { assetId: null, wordmark: "Kely", lightOnly: false }, handle: "", look: "editorial",
+    origin: { colors: "site", fonts: "site", logo: "none", siteFonts: { heading: "", body: "" } },
+  };
+  const read = applyPostStyle(siteKit, traits, ["a"], siteKit, "2026-11-21T00:00:00.000Z");
+  assert.equal(read.look, "block");
+  assert.deepEqual(read.colors, siteKit.colors);
+  assert.equal(read.postStyle?.decisions.motifs.join(","), "orbit,flow,spark");
+  assert.match(illustrationStyleLine(read, read.look), /soft 3D render/u);
+  assert.equal(illustrationStyleLine(siteKit, "editorial").startsWith("quiet editorial"), true);
+
+  const ownerChoseIndex = { ...read, look: "index" as const };
+  assert.equal(applyPostStyle(ownerChoseIndex, traits, ["a", "b"], ownerChoseIndex, "2026-11-21T00:00:00.000Z").look, "index");
+
+  const noSiteColours: BrandKit = { ...siteKit, origin: { ...siteKit.origin!, colors: "default" } };
+  const fromPosts = applyPostStyle(noSiteColours, traits, ["a"], noSiteColours, "2026-11-21T00:00:00.000Z");
+  assert.equal(fromPosts.colors.background, "#FF5A1F");
+  assert.equal(fromPosts.origin?.colors, "posts");
+
+  const undone = applyPostStyle(fromPosts, null, [], fromPosts, "2026-11-21T00:00:00.000Z");
+  assert.equal(undone.postStyle, undefined);
+  assert.equal(undone.origin?.colors, "default");
+  assert.notEqual(undone.colors.background, "#FF5A1F");
 });

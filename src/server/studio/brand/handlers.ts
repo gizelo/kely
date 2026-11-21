@@ -1,6 +1,6 @@
 import type { AnalyzeBrandRequest, Asset, AssetResponse, Brand, BrandResponse, BrandStatus, UpdateAssetRequest, UpdateBrandRequest } from "../../../shared/studio";
 import { AppError, requireCondition } from "../../errors";
-import { newRunId, runBrandStepInBackground, startableFrom, type StudioUser } from "../background";
+import { newRunId, runBrandStepInBackground, startableFrom, startProgress, type StudioUser } from "../background";
 import { appendEvent, brandView, createAsset, getAsset, listAssets, requireBrand, updateAssetMeta, updateBrand } from "../store";
 import { runAnalysis, withStyle } from "./analyze";
 import { assertUploadRoom, MAX_UPLOAD_BYTES, oneLine, prepareImage, type ImagePurpose } from "../media/images";
@@ -14,8 +14,10 @@ export async function analyzeBrand(user: StudioUser, brandId: string, input: Ana
   const current = await requireBrand(user.id, brandId);
   const from = startableFrom(current, ["draft", "review", "ready"], "analyze");
   const runId = newRunId();
-  await updateBrand(user.id, brandId, { status: "analyzing", runId, error: null, ...(input.style ? { kit: withStyle(current, input.style) } : {}) }, from);
-  void runBrandStepInBackground(user.id, brandId, runId, () => runAnalysis(user.id, brandId, { runId }));
+  const progress = startProgress("analyze");
+  const keepReady = current.status === "ready";
+  await updateBrand(user.id, brandId, { status: "analyzing", runId, error: null, progress, ...(input.style ? { kit: withStyle(current, input.style) } : {}) }, from);
+  void runBrandStepInBackground(user.id, brandId, runId, () => runAnalysis(user.id, brandId, { runId, keepOnShortfall: keepReady }), { progress, keepReady });
   return { brand: await brandView(user.id, brandId) };
 }
 
@@ -66,10 +68,13 @@ export async function uploadBrandAsset(user: StudioUser, brandId: string, reques
   return { asset, brand: updated };
 }
 
-/** PATCH /api/studio/assets/:id. Relabels or hides a brand photo or site image; hidden images stay stored but are left off slides. */
+/**
+ * PATCH /api/studio/assets/:id. Relabels or hides a brand photo or site image (hidden ones stay stored but are left off
+ * slides), or takes one of the owner's published-post images out of the style reading.
+ */
 export async function updateBrandAsset(user: StudioUser, assetId: string, input: UpdateAssetRequest): Promise<AssetResponse> {
   const asset = await getAsset(user.id, assetId);
-  requireCondition(asset?.brandId && (asset.kind === "photo" || asset.kind === "image"), "not_found", "That item does not exist.", 404);
+  requireCondition(asset?.brandId && (asset.kind === "photo" || asset.kind === "image" || asset.kind === "reference"), "not_found", "That item does not exist.", 404);
   const updated = await updateAssetMeta(user.id, assetId, {
     ...(input.label !== undefined ? { label: oneLine(input.label) || "Image", labelBy: "owner" as const } : {}),
     ...(input.hidden !== undefined ? { hidden: input.hidden, hiddenBy: "owner" as const, hiddenReason: undefined } : {}),

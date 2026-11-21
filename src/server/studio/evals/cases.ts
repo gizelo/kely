@@ -45,7 +45,7 @@ export function caseBrand(evalCase: EvalCase): Brand {
   const now = new Date(0).toISOString();
   return {
     id: "00000000-0000-4000-8000-000000000000", name: evalCase.brand.name, website: evalCase.brand.website, language: evalCase.brand.language,
-    facts: evalCase.brand.facts, examples: evalCase.brand.examples, brief: evalCase.brand.brief, kit: null, status: "ready", error: null, canned: false,
+    facts: evalCase.brand.facts, examples: evalCase.brand.examples, brief: evalCase.brand.brief, kit: null, status: "ready", error: null, canned: false, progress: null,
     createdAt: now, updatedAt: now,
   };
 }
