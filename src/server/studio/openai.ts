@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AppError } from "../errors";
+import { heartbeat } from "./background";
 import { studioLive } from "./env";
 import { costMicros, IMAGE_INPUT_TOKENS_UPPER_BOUND, imageCostMicros, imageWorstCaseMicros, inputTokensUpperBound, microsToUsd, worstCaseMicros, type ImageModel, type ImageUsage, type Model, type Usage } from "./pricing";
 import { failSpend, markSpendUnknown, reserveSpend, settleSpend } from "./spend";
@@ -105,10 +106,16 @@ function modelError(code: string, message: string) {
   return new AppError(code, message, 502);
 }
 
-/** The provider could not serve the model right now (5xx, overloaded 429, no response); another model may. */
+// The slowest call measured locally took 76 s (angles); a call that has not answered by this point is treated as lost.
+const MODEL_TIMEOUT_MS = 180_000;
+
+/**
+ * The provider answered that it cannot serve the model right now (5xx, overloaded 429); another model may.
+ * No response at all is not this: the request may have been billed, so it is never repeated elsewhere.
+ */
 export class ModelUnavailable extends AppError {
-  constructor(message: string, public httpStatus: number | null) {
-    super(httpStatus === null ? "model_no_response" : "model_http_error", message, 502);
+  constructor(message: string, public httpStatus: number) {
+    super("model_http_error", message, 502);
   }
 }
 
@@ -129,7 +136,7 @@ export async function withFallback<T>(call: ModelCall<z.ZodType>, attempt: (call
   } catch (error) {
     if (!(error instanceof ModelUnavailable) || !call.fallback || call.fallback === call.model) throw error;
     console.warn("Studio model unavailable; repeating the step once on the fallback model.", { step: call.step, model: call.model, fallback: call.fallback, httpStatus: error.httpStatus });
-    return attempt({ ...call, model: call.fallback, fallback: undefined, note: `fallback for ${call.model} (${error.httpStatus === null ? "no response" : `HTTP ${error.httpStatus}`})` });
+    return attempt({ ...call, model: call.fallback, fallback: undefined, note: `fallback for ${call.model} (HTTP ${error.httpStatus})` });
   }
 }
 
@@ -145,10 +152,13 @@ const count = (value: unknown) => (typeof value === "number" && Number.isSafeInt
 
 // No retries on the same model; an unavailable model with a fallback gets one more attempt there (withFallback).
 export async function callModel<S extends z.ZodType>(call: ModelCall<S>): Promise<ModelResult<z.output<S>>> {
-  return withFallback(call, attempt => callOnce(attempt as ModelCall<S>));
+  const result = await withFallback(call, attempt => callOnce(attempt as ModelCall<S>));
+  await heartbeat();
+  return result;
 }
 
 async function callOnce<S extends z.ZodType>(call: ModelCall<S>): Promise<ModelResult<z.output<S>>> {
+  await heartbeat();
   const body = buildRequest(call);
   if (!studioLive()) {
     return { output: call.schema.parse(call.canned()), canned: true, spendId: null, usage: null, costUsd: 0, responseId: null };
@@ -166,11 +176,11 @@ async function callOnce<S extends z.ZodType>(call: ModelCall<S>): Promise<ModelR
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
       body: serialized,
-      signal: AbortSignal.timeout(600_000),
+      signal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
     });
   } catch (error) {
     await markSpendUnknown(spendId, { httpStatus: null, note: `No response (${(error as Error).name}); worst case kept because the request may have been billed.` });
-    throw new ModelUnavailable("The model did not respond. Start the step again when ready.", null);
+    throw modelError("model_no_response", "The model did not respond. Nothing was retried; start the step again when ready.");
   }
 
   const requestId = response.headers.get("x-request-id");
@@ -244,6 +254,13 @@ export function imageQuote(prompt = "x".repeat(2000)) {
 
 /** One image, same guard as callModel: worst case reserved first, settled from `usage`, nothing retried. */
 export async function callImageModel(call: ImageCall): Promise<ImageResult> {
+  await heartbeat();
+  const result = await callImageOnce(call);
+  await heartbeat();
+  return result;
+}
+
+async function callImageOnce(call: ImageCall): Promise<ImageResult> {
   const { model, size, quality } = STUDIO_IMAGE_MODEL;
   const body = JSON.stringify({ model, prompt: call.prompt, size, quality, n: 1, output_format: "png", background: "opaque", moderation: "auto" });
   const worst = imageWorstCaseMicros(model, inputTokensUpperBound(body));
@@ -254,7 +271,7 @@ export async function callImageModel(call: ImageCall): Promise<ImageResult> {
 
   let response: Response;
   try {
-    response = await fetch("https://api.openai.com/v1/images/generations", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` }, body, signal: AbortSignal.timeout(600_000) });
+    response = await fetch("https://api.openai.com/v1/images/generations", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` }, body, signal: AbortSignal.timeout(MODEL_TIMEOUT_MS) });
   } catch (error) {
     await markSpendUnknown(spendId, { httpStatus: null, note: `No response (${(error as Error).name}); worst case kept because the request may have been billed.` });
     throw modelError("model_no_response", "The image model did not respond. Nothing was retried.");

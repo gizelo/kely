@@ -15,11 +15,12 @@ Contract for the November 2026 revival. It defines boundaries so that foundation
 ```
 src/shared/studio.ts              zod schemas and types shared by server and client
 src/server/studio/
-  openai.ts                       Responses client (raw fetch, strict schema, store:false, no retries)
+  openai.ts                       Responses client (raw fetch, strict schema, store:false, 180 s timeout, no retries)
   pricing.ts                      the only price table
   spend.ts                        spend guard; the only SQL for studio_spend
   store.ts                        all other SQL for studio_* tables, plus asset bytes on disk
-  background.ts                   in-process step runner, failure recording, startable-status guard
+  background.ts                   in-process step runner with run fencing and heartbeat, failure recording and logging, startable-status guard
+  request.ts                      parseRequest: validates every JSON body and query (multipart uploads check their fields in their handlers)
   env.ts                          KELY_STUDIO_* flags
   api.ts                          router for /api/studio/*; calls brand/handlers.ts, post/handlers.ts, visual/handlers.ts
   brand/                          onboarding: site facts, brand kit, brief
@@ -50,7 +51,7 @@ One migration, all tables prefixed `studio_`. Structured content is JSONB valida
 
 Every read and write is scoped by `owner_id`; a row belonging to another owner behaves as not found. Child tables carry `owner_id` and reference their parent by `(id, owner_id)`, so a post cannot point at another owner's brand.
 
-Additional columns beyond the key columns: `canned` on brand, post and variant (set when any step returned canned output); `error` on brand; `position` and `superseded_at` on variant (regeneration supersedes the old set, nothing is deleted); `size_bytes` and `sha256` on asset. `post.slides` holds `{ look, slides, assetIds }`, the rendered PNG per slide. Critique spans carry their `replacement` and whether it was `applied`. Asset bytes live under `.local/studio-assets/` (override with `KELY_STUDIO_ASSET_ROOT`); the September private object storage is tied to the cloud quota and is not used.
+Additional columns beyond the key columns: `canned` on brand, post and variant (set when any step returned canned output); `error` on brand; `run_id` on brand and post (migration 022, the background run that owns the item, see below); `position` and `superseded_at` on variant (regeneration supersedes the old set, nothing is deleted); `size_bytes` and `sha256` on asset. `post.slides` holds `{ look, slides, assetIds }`, the rendered PNG per slide. Critique spans carry their `replacement` and whether it was `applied`. Asset bytes live under `.local/studio-assets/` (override with `KELY_STUDIO_ASSET_ROOT`); the September private object storage is tied to the cloud quota and is not used.
 
 Brand voice and style are set once per brand as closed choices (`person` company or founder, `emoji`, `hashtags`, `length`, `address` for German and Russian) and stored in `kit.style`; read them only through `brandStyle(brand)`. There is no per-post override, and the interface offers one brand per account while the server still supports several. Images collected from the brand's website are brand assets of kind `image` with `meta.source: "site"`; uploads are kind `photo`; `meta.hidden` keeps any image off the slides. Slides carry code-drawn graphics: the planner names a motif and list icons from enumerated lists and code draws them.
 
@@ -58,7 +59,11 @@ The interview is exactly three required questions that the model picks by what i
 
 Brand `status`: `draft` → `analyzing` → `review` → `ready` (confirmed by the user), plus `failed`. Posts can only be created for a `ready` brand.
 
-Post `status`: `draft` → `questions_ready` → `generating` → `variants_ready` → `text_final` → `rendering` → `ready`, plus `failed` with `error` and the step that failed. A failed step can be started again by the user; nothing retries on its own. A post or brand left `generating`, `rendering` or `analyzing` for more than 10 minutes (server stopped mid-step) is marked `failed` with code `interrupted` when it is next read.
+Post `status`: `draft` → `questions_ready` → `generating` → `variants_ready` → `text_final` → `rendering` → `ready`, plus `failed` with `error` and the step that failed. A failed step can be started again by the user; nothing retries on its own.
+
+Each start of a background step (analyze, generate, render) sets a new `run_id` in the same conditional `UPDATE` that sets the running status. Every write the step makes (variants, status, result, its own failure) is guarded by that `run_id`, so a run that was taken over stops with `stale_run` instead of overwriting the newer one; files it already stored stay unreferenced. A step refreshes `updated_at` before and after each model call and around the slide render, and a call that does not answer in 180 s is treated as lost. A post or brand left `generating`, `rendering` or `analyzing` with no refresh for 10 minutes is marked `failed` with code `interrupted` when it, or the owner's list, is next read. The first studio request of a new server process marks the same way every step, of any owner, that has not been refreshed since 200 s before the process started, since its process is gone; this is the one studio statement not scoped by `owner_id`.
+
+Both Chromium uses run with the Chromium sandbox on (`chromiumSandbox: true`; a launch that cannot get a sandbox fails the step) and with a dead proxy and resolver, so anything that is not answered through `route` goes nowhere. Site reading runs one analysis at a time per process (a waiting analysis fails with `site_busy` after 5 minutes), under a 140 s deadline that closes the browser and keeps the pages already read (`site_timeout` if none), with at most 30 MB and 8 parallel fetches through the browser per analysis. A slide render that takes over 90 s closes the renderer and fails with `render_timeout`.
 
 ## Model calls
 
@@ -78,7 +83,7 @@ Model IDs live in one config object so they can be swapped for A/B runs.
 
 ### Spend guard
 
-Before each call the guard, under a Postgres advisory lock, sums `studio_spend` (settled cost plus the worst case of every pending call) and refuses if the total plus the call's worst case exceeds `KELY_STUDIO_SPEND_CAP_USD` (default 7). Worst case bills every input token at the cache-write rate and the full `max_output_tokens`. A call is recorded as `pending` before dispatch and settled from the response `usage`; a call with an unknown outcome (no response, unreadable body, no usage block) keeps its worst case; an HTTP error response is booked at $0. Canned calls write nothing to `studio_spend`. No automatic retries.
+Before each call the guard, under a Postgres advisory lock, sums `studio_spend` (settled cost plus the worst case of every pending call) and refuses if the total plus the call's worst case exceeds `KELY_STUDIO_SPEND_CAP_USD` (default 7). Worst case bills every input token at the cache-write rate and the full `max_output_tokens`. A call is recorded as `pending` before dispatch and settled from the response `usage`; a call with an unknown outcome (no response, unreadable body, no usage block) keeps its worst case; an HTTP error response is booked at $0. Canned calls write nothing to `studio_spend`. No automatic retries on the same model. A step with a `fallback` model asks it once when the provider answered that it cannot serve the model (HTTP 5xx, or a 429 that is not about quota or billing); a call with no response is never repeated, because it may have been billed.
 
 Live calls require `KELY_STUDIO_LIVE=true`. Without it every step returns clearly labelled canned output so the whole flow can be exercised at zero cost. The key is read at call time from `OPENAI_API_KEY`; it is never logged, stored or sent to the client.
 
@@ -101,7 +106,7 @@ All under `/api/studio`, JSON, session required, same origin and host checks as 
 - `GET assets/:id`
 - `GET spend`
 
-Request bodies are limited to 128 kB (a brand carries up to 20 example posts). There are no DELETE endpoints. Request and response shapes are the `*RequestSchema` schemas and `*Response` types in `src/shared/studio.ts`. Long steps (analyze, generate, render) run in-process after the request returns; the client polls `GET posts/:id`. State lives in the database, so a reload resumes where it was.
+Request bodies are limited to 128 kB (a brand carries up to 20 example posts). There are no DELETE endpoints. Request and response shapes are the `*RequestSchema` schemas and `*Response` types in `src/shared/studio.ts`; requests are checked only through `parseRequest` (`request.ts`), so a bad request is `400 invalid_input` naming the fields, while a schema failure anywhere else (a stored row, model or canned output) is a logged `500 server_error`. Long steps (analyze, generate, render) run in-process after the request returns; the client polls `GET posts/:id`. State lives in the database, so a reload resumes where it was.
 
 ## Pages
 

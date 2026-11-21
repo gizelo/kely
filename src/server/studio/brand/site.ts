@@ -3,7 +3,7 @@ import type { Browser, BrowserContext, Route } from "@playwright/test";
 import { AppError } from "../../errors";
 import { extractPublicSourceSignals } from "../../source-discovery";
 import type { StyleProbe } from "./kit";
-import { browserRequestAllowed, decodeText, sameSite, SafeFetcher, siteUrl, type Resolver } from "./net";
+import { browserRequestAllowed, ByteBudget, decodeText, OFFLINE_CHROMIUM_ARGS, sameSite, SafeFetcher, siteUrl, Slots, type Resolver } from "./net";
 
 export type SitePage = { url: string; title: string; text: string; via: "static" | "rendered" };
 export type LogoCandidate = { kind: "svg"; svg: string } | { kind: "img"; src: string };
@@ -17,6 +17,15 @@ const HTML_LIMIT = 3 * 1024 * 1024;
 const SUBRESOURCE_LIMIT = 6 * 1024 * 1024;
 const THIN_TEXT = 600;
 const READ_BUDGET_MS = 110_000;
+const READ_DEADLINE_MS = 140_000;
+const UNWIND_MS = 5_000;
+const QUEUE_WAIT_MS = 300_000;
+const ROUTED_BYTES = 30 * 1024 * 1024;
+const ROUTED_FETCHES = 8;
+const STOPPED_EARLY = "Stopped early to stay within the time limit.";
+
+// One site read at a time per process; on globalThis so a dev-server hot reload keeps the same queue.
+const siteReads: Slots = ((globalThis as { __kelyStudioSiteReads?: Slots }).__kelyStudioSiteReads ??= new Slots(1));
 
 const PAGE_HINTS: [RegExp, number][] = [
   [/(?:^|\/)(?:about|about-us|company|story|our-story|mission|team|ueber-uns|uber-uns|über-uns|unternehmen|praxis|o-nas|o-kompanii|kompaniya)(?:\/|$)/iu, 0],
@@ -199,22 +208,39 @@ type Rendered = { url: string; title: string; text: string; probe: StyleProbe; l
 // Resolved at run time from the project root: the bundler would otherwise rewrite the require and break Playwright's own loading.
 const requireFromRoot = (specifier: string) => process.getBuiltinModule("node:module").createRequire(path.join(process.cwd(), "package.json"))(specifier);
 
-/** One headless Chromium per analysis, every request routed through the SafeFetcher; nothing reaches the network unchecked. */
+/** One sandboxed headless Chromium per analysis, every request routed through the SafeFetcher; nothing reaches the network unchecked. */
 class SiteBrowser {
   private browser: Browser | null = null;
   private context: BrowserContext | null = null;
   private redirect: URL | null = null;
+  private closed = false;
+  private budget = new ByteBudget(ROUTED_BYTES);
+  private fetches = new Slots(ROUTED_FETCHES);
 
-  constructor(private base: URL, private fetcher: SafeFetcher) {}
+  constructor(private base: URL, private fetcher: SafeFetcher, private notes: string[]) {}
 
   private async open() {
     if (this.context) return this.context;
+    if (this.closed) throw new AppError("site_timeout", "Kely stopped reading the site.", 422);
     const { chromium } = requireFromRoot("@playwright/test") as typeof import("@playwright/test");
-    this.browser = await chromium.launch({ headless: true, args: ["--disable-features=WebRtcHideLocalIpsWithMdns", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--no-first-run"] });
+    this.browser = await chromium.launch({
+      headless: true,
+      chromiumSandbox: true,
+      args: [...OFFLINE_CHROMIUM_ARGS, "--disable-features=WebRtcHideLocalIpsWithMdns", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--no-first-run"],
+    });
+    if (this.closed) {
+      await this.browser.close().catch(() => undefined);
+      throw new AppError("site_timeout", "Kely stopped reading the site.", 422);
+    }
     this.context = await this.browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block", acceptDownloads: false, bypassCSP: false, javaScriptEnabled: true });
     await this.context.routeWebSocket(/.*/u, socket => { void socket.close(); });
-    await this.context.route("**/*", route => this.handle(route));
+    await this.context.route("**/*", route => this.handle(route).catch(() => undefined));
     return this.context;
+  }
+
+  private noteOverBudget() {
+    const note = "The site sent more than Kely reads in one analysis, so some of its files were skipped.";
+    if (!this.notes.includes(note)) this.notes.push(note);
   }
 
   private async handle(route: Route) {
@@ -223,6 +249,11 @@ class SiteBrowser {
     try { mainFrame = request.isNavigationRequest() && request.frame().parentFrame() === null; } catch { /* service-worker requests have no frame */ }
     const target = { url: request.url(), method: request.method(), resourceType: request.resourceType(), mainFrame };
     if (!browserRequestAllowed(this.base, target)) return route.abort("blockedbyclient");
+    if (this.budget.exhausted) {
+      this.noteOverBudget();
+      return route.abort("blockedbyclient");
+    }
+    const release = (await this.fetches.acquire())!;
     try {
       const url = new URL(target.url);
       const fetched = await this.fetcher.fetch(url, {
@@ -231,6 +262,7 @@ class SiteBrowser {
         timeoutMs: 12_000,
         maxRedirects: mainFrame ? 0 : 3,
         allowRedirect: (_from, to) => browserRequestAllowed(this.base, { ...target, url: to.href, mainFrame: false }),
+        budget: this.budget,
       });
       if (fetched.status >= 300 && fetched.status < 400) {
         // Chromium would follow a fulfilled redirect without routing it, so the hop is re-issued as a new navigation instead.
@@ -241,7 +273,10 @@ class SiteBrowser {
       const headers: Record<string, string> = { "content-type": fetched.charset ? `${fetched.contentType}; charset=${fetched.charset}` : fetched.contentType || "application/octet-stream" };
       return route.fulfill({ status: fetched.status, headers, body: fetched.bytes });
     } catch {
+      if (this.budget.exhausted) this.noteOverBudget();
       return route.abort("failed");
+    } finally {
+      release();
     }
   }
 
@@ -272,6 +307,7 @@ class SiteBrowser {
   }
 
   async close() {
+    this.closed = true;
     await this.context?.close().catch(() => undefined);
     await this.browser?.close().catch(() => undefined);
   }
@@ -293,67 +329,102 @@ async function staticPage(fetcher: SafeFetcher, url: URL) {
 
 /**
  * Reads the home page and up to four same-site pages. Static HTML is used where it carries enough text; the home page
- * is always rendered (computed styles and the logo need a browser) and thin pages are rendered too.
+ * is always rendered (computed styles and the logo need a browser) and thin pages are rendered too. Reads run one at a
+ * time per process; the wait for a turn is capped separately from the read's own deadline.
  */
 export async function readSite(website: string, brandName: string, options: { resolve?: Resolver; render?: boolean } = {}): Promise<SiteReading> {
-  const started = Date.now();
   const start = siteUrl(website);
+  const release = await siteReads.acquire(QUEUE_WAIT_MS);
+  if (!release) throw new AppError("site_busy", "Kely is busy reading other websites. Analyse again in a few minutes.", 503);
+  try {
+    return await readWithinDeadline(start, brandName, options);
+  } finally {
+    release();
+  }
+}
+
+/**
+ * When the deadline passes, the browser and every socket are closed so whatever is pending fails, and the read ends
+ * with the pages it already has. It fails only if not even the home page was read.
+ */
+async function readWithinDeadline(start: URL, brandName: string, options: { resolve?: Resolver; render?: boolean }): Promise<SiteReading> {
   const fetcher = new SafeFetcher(options.resolve);
+  const reading: SiteReading = { home: start.href, pages: [], probe: null, logos: [], images: [], notes: [] };
+  const browser = options.render === false ? null : new SiteBrowser(start, fetcher, reading.notes);
+  let expired = false;
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<void>(resolve => {
+    timer = setTimeout(() => {
+      expired = true;
+      void browser?.close();
+      fetcher.close();
+      resolve();
+    }, READ_DEADLINE_MS);
+  });
+  const work = collect(start, brandName, fetcher, browser, reading, () => expired);
+  try {
+    await Promise.race([work, deadline.then(() => Promise.race([work.catch(() => undefined), new Promise(resolve => setTimeout(resolve, UNWIND_MS))]))]);
+  } catch (error) {
+    if (!expired) throw error;
+  } finally {
+    clearTimeout(timer);
+    fetcher.close();
+    await Promise.race([browser?.close(), new Promise(resolve => setTimeout(resolve, UNWIND_MS))]);
+  }
+  if (expired) {
+    if (!reading.pages.length) throw new AppError("site_timeout", "Kely ran out of time reading your website. Try again, or add a few facts about the business yourself.", 422);
+    if (!reading.notes.includes(STOPPED_EARLY)) reading.notes.push(STOPPED_EARLY);
+  }
+  return { ...reading, pages: [...reading.pages], notes: [...reading.notes] };
+}
+
+async function collect(start: URL, brandName: string, fetcher: SafeFetcher, browser: SiteBrowser | null, reading: SiteReading, expired: () => boolean) {
+  const started = Date.now();
+  const { notes, pages } = reading;
   await fetcher.addresses(start.hostname);
-  const notes: string[] = [];
-  const pages: SitePage[] = [];
   let home = start;
-  let probe: StyleProbe | null = null;
-  let logos: LogoCandidate[] = [];
-  let images: ImageCandidate[] = [];
-  let links: { href: string; nav: boolean }[] = [];
-  const browser = options.render === false ? null : new SiteBrowser(start, fetcher);
 
   const render = async (url: URL) => {
-    if (!browser || Date.now() - started > READ_BUDGET_MS) return null;
+    if (!browser || expired() || Date.now() - started > READ_BUDGET_MS) return null;
     try { return await browser.render(url, brandName); }
     catch (error) {
-      notes.push(error instanceof AppError ? error.message : `Rendering ${url.pathname} failed.`);
+      if (!expired()) notes.push(error instanceof AppError ? error.message : `Rendering ${url.pathname} failed.`);
       return null;
     }
   };
 
-  try {
-    let first: Awaited<ReturnType<typeof staticPage>> | null = null;
-    try { first = await staticPage(fetcher, start); home = first.url; }
-    catch (error) { notes.push(error instanceof AppError ? error.message : "The home page could not be fetched directly."); }
-    const rendered = await render(home);
-    if (!first && !rendered) throw new AppError("site_unreachable", "Kely could not open your website. Check the address, or add a few facts about the business yourself and analyse again.", 422);
-    if (rendered) {
-      probe = rendered.probe;
-      logos = rendered.logos;
-      images = rendered.images ?? [];
-      home = new URL(rendered.url);
-    }
-    links = [...(first ? staticLinks(first.html) : []), ...(rendered?.links ?? [])];
-    const shared = first && !images.some(image => image.via === "og") ? shareImage(first.html, first.url) : null;
-    if (shared) images = [{ srcs: [shared], label: "", via: "og" }, ...images];
-    const homeText = rendered && (!first || rendered.text.length > first.text.length) ? tidy(rendered.text) : tidy(first!.text);
-    pages.push({ url: home.href, title: rendered?.title || first?.title || "", text: homeText, via: rendered && homeText === tidy(rendered.text) ? "rendered" : "static" });
-
-    for (const url of pickPages(home, links)) {
-      if (Date.now() - started > READ_BUDGET_MS) { notes.push("Stopped early to stay within the time limit."); break; }
-      let page: SitePage | null = null;
-      try {
-        const fetched = await staticPage(fetcher, url);
-        if (sameSite(start, fetched.url) && fetched.text.length >= THIN_TEXT) page = { url: fetched.url.href, title: fetched.title, text: tidy(fetched.text), via: "static" };
-      } catch { /* fall through to rendering */ }
-      if (!page) {
-        const shown = await render(url);
-        if (shown && shown.text.trim().length > 0) page = { url: shown.url, title: shown.title, text: tidy(shown.text), via: "rendered" };
-      }
-      if (page && !pages.some(existing => existing.url === page.url || existing.text === page.text)) pages.push(page);
-    }
-  } finally {
-    await browser?.close();
-    fetcher.close();
+  let first: Awaited<ReturnType<typeof staticPage>> | null = null;
+  try { first = await staticPage(fetcher, start); home = first.url; }
+  catch (error) { notes.push(error instanceof AppError ? error.message : "The home page could not be fetched directly."); }
+  const rendered = await render(home);
+  if (!first && !rendered) throw new AppError("site_unreachable", "Kely could not open your website. Check the address, or add a few facts about the business yourself and analyse again.", 422);
+  if (rendered) {
+    reading.probe = rendered.probe;
+    reading.logos = rendered.logos;
+    reading.images = rendered.images ?? [];
+    home = new URL(rendered.url);
   }
-  return { home: home.href, pages, probe, logos, images, notes };
+  reading.home = home.href;
+  const links = [...(first ? staticLinks(first.html) : []), ...(rendered?.links ?? [])];
+  const shared = first && !reading.images.some(image => image.via === "og") ? shareImage(first.html, first.url) : null;
+  if (shared) reading.images = [{ srcs: [shared], label: "", via: "og" }, ...reading.images];
+  const homeText = rendered && (!first || rendered.text.length > first.text.length) ? tidy(rendered.text) : tidy(first!.text);
+  pages.push({ url: home.href, title: rendered?.title || first?.title || "", text: homeText, via: rendered && homeText === tidy(rendered.text) ? "rendered" : "static" });
+
+  for (const url of pickPages(home, links)) {
+    if (expired() || Date.now() - started > READ_BUDGET_MS) { if (!notes.includes(STOPPED_EARLY)) notes.push(STOPPED_EARLY); break; }
+    let page: SitePage | null = null;
+    try {
+      const fetched = await staticPage(fetcher, url);
+      if (sameSite(start, fetched.url) && fetched.text.length >= THIN_TEXT) page = { url: fetched.url.href, title: fetched.title, text: tidy(fetched.text), via: "static" };
+    } catch { /* fall through to rendering */ }
+    if (!page) {
+      const shown = await render(url);
+      if (shown && shown.text.trim().length > 0) page = { url: shown.url, title: shown.title, text: tidy(shown.text), via: "rendered" };
+    }
+    if (expired()) break;
+    if (page && !pages.some(existing => existing.url === page.url || existing.text === page.text)) pages.push(page);
+  }
 }
 
 /** The og:image of a static page, for when the home page could not be rendered. */

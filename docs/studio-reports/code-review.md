@@ -16,6 +16,8 @@ Review of 2026-11-21 of the studio path on branch `revival/studio` (commit `9e0e
 
 **Обязательно до деплоя:** S1, S2, S3, A1–A3, A5, Q1, D1 (Chromium в образе, `playwright` в dependencies, файлы не на эфемерном диске — уже расписано в `docs/studio-deploy.md`), а также S4 (лимит расходов на владельца), если аккаунт будет у кого-то кроме Роберта.
 
+**Статус на 2026-11-21, вечер:** шаги 1–3 плана выполнены (S1, S2, S3, P6, A1–A4, Q1, Q4 — помечены «Fixed» ниже; подробности в разделе «Fix round 2026-11-21»). Песочница Chromium проверена только на macOS; на Linux/Render её запуск не проверен, и до деплоя это надо проверить в образе.
+
 ## Scope, method, checks
 
 - Scope: `src/server/studio/**` (about 5,900 lines), `src/app/api/studio/**`, `src/shared/studio.ts`, migrations 019–021, the studio tests; `src/components/studio/**` and `src/app/studio/**` (about 1,860 lines) for structure and data flow only, since the interface is about to be rebuilt.
@@ -35,22 +37,22 @@ Priorities: **must** (before deploy), **should** (before showing the code to eng
 
 ### 1. Architecture
 
-**A1. A stale background run can overwrite a newer one; there is no run id.** `post/handlers.ts:66-71`, `visual/handlers.ts:66-95`, `background.ts:20-40`, `store.ts:202-217`.
+**[Fixed 2026-11-21]** **A1. A stale background run can overwrite a newer one; there is no run id.** `post/handlers.ts:66-71`, `visual/handlers.ts:66-95`, `background.ts:20-40`, `store.ts:202-217`.
 The final write of a step is guarded only by `status IN ('generating')` (or `rendering`, `analyzing`); earlier writes are not guarded at all (`replaceVariants`, slide `createAsset`). Scenario: run 1 passes the 10-minute sweep and is marked `failed/interrupted`; the user retries, run 2 sets `generating`; run 1 finishes, its guard passes because the status is `generating` again, and it writes `variants_ready`; run 2 then supersedes those variants and fails its own guard silently. Result: angles of one run, variants of another, a chosen variant superseded, money spent twice. The failure handler is also too broad: `background.ts:26` guards with `["generating","rendering"]`, so a late generate failure can mark a running render failed, and `failPostStep` (`background.ts:62`) writes `failed` with no guard.
 Fix: add `run_id uuid` to `studio_post` and `studio_brand`, set it in the conditional start `UPDATE`, and add `AND run_id = $run` to every write the step makes, including the failure write and `replaceVariants`.
 *M · must · confirmed.*
 
-**A2. The stale sweep fights the call timeout.** `store.ts:174-188` (600 s since `updated_at`), `openai.ts:169` (600 s per call), `post/pipeline.ts:138-218`.
+**[Fixed 2026-11-21]** **A2. The stale sweep fights the call timeout.** `store.ts:174-188` (600 s since `updated_at`), `openai.ts:169` (600 s per call), `post/pipeline.ts:138-218`.
 A post's generation runs 10–20 model calls, up to five in a row per variant (draft, critique, rewrite, expand, rewrite), and nothing touches `updated_at` between them. One hung call alone reaches the sweep threshold; a fallback after no response doubles it (A4). The user pays and sees "failed", and with A1 the late result corrupts the retry.
 Fix: touch `updated_at` (guarded by run id) after each model call and cut the per-call timeout to about 180 s.
 *S · must · confirmed.*
 
-**A3. Restart mid-step leaves rows and money held until someone opens the item.** `store.ts:174-188`, `store.ts:124-129`, `spend.ts:19-22`.
+**[Fixed 2026-11-21]** **A3. Restart mid-step leaves rows and money held until someone opens the item.** `store.ts:174-188`, `store.ts:124-129`, `spend.ts:19-22`.
 When the process dies the detached promise dies with it. The sweep runs only in `postView`/`brandView`, so the post list keeps showing "generating" until the post is opened. Pending spend rows keep their worst case against the cap forever, which is the correct conservative choice but has no reconciliation path. Slide PNGs and site images already written are orphaned.
 Fix: on boot, mark every in-progress post and brand `interrupted` (safe once A1 exists) and run the sweep in `listPosts`; add a small operator script that marks old `pending` spend rows `unknown` after checking the OpenAI usage page.
 *S · must (boot sweep) · confirmed.*
 
-**A4. The fallback can retry a call that may already be billed.** `openai.ts:171-173`, `openai.ts:126-133`.
+**[Fixed 2026-11-21]** **A4. The fallback can retry a call that may already be billed.** `openai.ts:171-173`, `openai.ts:126-133`.
 A network error or timeout is booked `unknown` at worst case and then raised as `ModelUnavailable`, so `withFallback` runs the step again on the fallback model with a second reservation. The architecture doc promises "no automatic retries". HTTP 5xx and non-quota 429 are settled at $0 first, which is correct.
 Fix: fall back only when an HTTP status was received, never on "no response".
 *S · should before deploy · confirmed.*
@@ -82,7 +84,7 @@ Fence without deleting: (1) the proxy allowlist from A5; (2) a short test that w
 
 ### 2. Code quality
 
-**Q1. Errors are mapped and logged in a way that hides server bugs.** `api.ts:131-139`, `background.ts:7-14,60`.
+**[Fixed 2026-11-21]** **Q1. Errors are mapped and logged in a way that hides server bugs.** `api.ts:131-139`, `background.ts:7-14,60`.
 Every `ZodError` becomes `400 invalid_input` "Check the required fields", including errors from `brandFromRow`/`postFromRow` on an old JSONB row, canned output parsing and `pipeline.ts:77`; `failPostStep` then marks the post failed as if the user did something wrong. The 500 path and `report()` log only the error name and SQL code — no message, stack, post id or step. The first bad row after deploy will be invisible in cloud logs.
 Fix: parse request bodies through one helper that turns a `ZodError` into `AppError("invalid_input")` with the issue path; let every other `ZodError` reach the 500 path; log message, stack, step and entity id (none of these contain request bodies or keys).
 *S · must · confirmed.*
@@ -100,7 +102,7 @@ Fix: parse request bodies through one helper that turns a `ZodError` into `AppEr
 Fix: derive `STUDIO_FONTS` from `FONT_FACES` in shared code, or ship the font from `scripts/spike/visual/fonts/`.
 *S · should · confirmed.*
 
-**Q4. Errors swallowed where a failure should be visible.** All confirmed:
+**[Fixed 2026-11-21]** **Q4. Errors swallowed where a failure should be visible.** All confirmed:
 - `visual/handlers.ts:121-124` drops an illustration slide on *any* error, including `spend_cap_reached` and programming errors, with no log.
 - `visual/uploads.ts:60` swallows any vision failure with `.catch(() => null)`.
 - `brand/handlers.ts:65` stores the logo asset, then `.catch(() => brand)` hides a failed kit update and reports success.
@@ -126,17 +128,17 @@ Fix: make the atomic guard the only pattern; parse all bodies in the router; use
 
 ### 3. Security and safety
 
-**S1. Both Chromium instances run without the sandbox; one executes any site's JavaScript.** `brand/site.ts:213-214` (`javaScriptEnabled: true`), `visual/renderer.ts:27`.
+**[Fixed 2026-11-21]** **S1. Both Chromium instances run without the sandbox; one executes any site's JavaScript.** `brand/site.ts:213-214` (`javaScriptEnabled: true`), `visual/renderer.ts:27`.
 Neither launch passes `chromiumSandbox: true`; Playwright 1.63 then adds `--no-sandbox`. `docs/studio-deploy.md` ("keep running as `node` so the Chromium sandbox stays on") is therefore wrong: non-root alone does not enable it. A renderer exploit served by a site the user enters would run as the Node user, which holds `OPENAI_API_KEY`, the auth secret and the database URL.
 Fix: pass `chromiumSandbox: true` to both launches and let a failed launch fail the step — never fall back to `--no-sandbox`. Correct `studio-deploy.md`. Longer term, read sites in a process that holds no secrets.
 *S (flag) / M (isolation) · must · confirmed (installed Playwright source and types).*
 
-**S2. Network traffic that never becomes a request bypasses `page.route`.** `brand/site.ts:213-216`.
+**[Fixed 2026-11-21]** **S2. Network traffic that never becomes a request bypasses `page.route`.** `brand/site.ts:213-216`.
 `<link rel=preconnect>`, `dns-prefetch` and QUIC are opened by Chromium's network service and are not seen by route interception, so they skip `SafeFetcher`'s private-address checks. Impact: blind TCP/TLS connects to internal addresses (port probing by timing) and DNS exfiltration; no response data returns. WebSockets and WebRTC are already handled.
 Fix: launch with `--proxy-server=http://127.0.0.1:9` and `--host-resolver-rules="MAP * ~NOTFOUND"`; fulfilled routes never reach either, so anything that escapes interception goes nowhere. Verify with one test page that uses preconnect.
 *S · must · plausible (Chromium behaviour, not reproduced here).*
 
-**S3. Site reading has no concurrency limit, no hard deadline and no total byte cap.** `brand/handlers.ts:12-17`, `brand/site.ts:213,228-242,261-268,300-355`.
+**[Fixed 2026-11-21]** **S3. Site reading has no concurrency limit, no hard deadline and no total byte cap.** `brand/handlers.ts:12-17`, `brand/site.ts:213,228-242,261-268,300-355`.
 Each analysis launches its own Chromium; brands per owner are unlimited; the cloud limit is 30 writes a minute. `page.evaluate` (scroll, probe, `innerText`) and `page.title()` have no timeout and the 110 s budget is checked only between pages, so a page that loops in script after `DOMContentLoaded` keeps a browser at full CPU and `finally` never runs. Each routed subresource may buffer 6 MB in Node with no per-analysis total. On a 2 GB instance a few parallel analyses or one hostile site exhaust memory for everyone.
 Fix: one site read at a time per process (reuse the renderer's `exclusive` queue, or answer "busy"), one overall deadline around `readSite` that calls `browser.close()`, a per-analysis byte cap (about 30 MB) and at most about 8 parallel route fetches, and a cap on brands per owner.
 *S–M · must · confirmed in code; memory exhaustion plausible.*
@@ -179,7 +181,7 @@ Fix: set limits to about 2–4k, at least twice the largest observed output.
 Fix: re-render only changed slides later; return only the assets in `post.slides.assetIds` plus photos.
 *S · later · confirmed.*
 
-**P6. A hung render blocks all renders.** `visual/renderer.ts:52-56`: the serial queue has no per-job timeout. Fix: race each job against a deadline that closes the browser. *S · later · confirmed.*
+**[Fixed 2026-11-21]** **P6. A hung render blocks all renders.** `visual/renderer.ts:52-56`: the serial queue has no per-job timeout. Fix: race each job against a deadline that closes the browser. *S · later · confirmed.*
 
 Fine as it is: one shared renderer browser with a serial queue, closed contexts and a 60 s idle close; fonts and images served from memory through route interception, no `networkidle`; about 0.7 s per local render of 3–4 slides. sharp has pixel, side and byte limits. Indexes in 019–021 cover every studio query; the spend sum scans the whole table under the lock, which is negligible at hundreds of rows. Prompt caching works: shared material first, one cache key per post, drafts staggered so the first writes the cache. Measured cost is about $0.055 per post and $0.012 per brand analysis.
 
@@ -199,6 +201,37 @@ Fix: one workflow running `tsc`, unit tests after `playwright install chromium`,
 
 **D1. Deploy gaps.** Already analysed in `docs/studio-deploy.md`, still open: no Chromium or its libraries and no init process in the `Dockerfile`; Playwright loaded from the devDependency `@playwright/test`, by two different loaders (`renderer.ts:26` dynamic import, `site.ts:200` `createRequire`); asset bytes on the ephemeral `.local/studio-assets` (`store.ts:249`); no live-call allowlist. `docker build` has never been run with studio, so the webpack-ignored import and the `process.cwd()` template paths are unproven in an image. Flags are validated only on first use (`env.ts:15`, missing key at first call); validate them at start. Two corrections to `studio-deploy.md`: the sandbox claim (S1), and §8.3 says export writes an asset while `exportPost` only appends an event.
 *M · must · confirmed.*
+
+## Fix round 2026-11-21 (steps 1–3)
+
+Robert approved steps 1–3 of the plan. Nothing is committed.
+
+What changed, by finding:
+
+- **S1** Both launches pass `chromiumSandbox: true` and never fall back to `--no-sandbox` (`brand/site.ts`, `visual/renderer.ts`). Verified on macOS (Chromium 153): with the flag no Chromium process carries `--no-sandbox` and renderer processes run under the seatbelt sandbox. **Not verified on Linux or Render.** Playwright's Docker guide says the sandbox is unavailable as root and, for untrusted sites, recommends a non-root user plus its `seccomp_profile.json` (https://playwright.dev/docs/docker, read 2026-11-21); Render likely accepts neither a custom seccomp profile nor `--ipc=host`. With this change, analyze and render fail rather than run unsandboxed, so the image must be tried on Render before deploy. `docs/studio-deploy.md` still says running as `node` keeps the sandbox on; that is wrong and belongs to step 4.
+- **S2** Both browsers start with a dead proxy, `--proxy-bypass-list=<-loopback>` and `--host-resolver-rules=MAP * ~NOTFOUND` (`OFFLINE_CHROMIUM_ARGS` in `brand/net.ts`). Routed requests still work (live girex.io analysis below). The leak itself could not be reproduced offline: headless Chromium made no preconnect to a local listener even without the flags.
+- **S3** One site read at a time per process (a waiter gives up after 5 minutes with `site_busy`, which now fails the analysis instead of being treated as an unreadable site); a 140 s deadline that closes the browser and keeps the pages already read; 30 MB and 8 parallel fetches through the browser per analysis. Checked offline with in-memory pages: a second read waited its turn, a page looping after load ended at 140 s with the home page, 8 of 12 4 MB images were fetched and the rest skipped with a note.
+- **P6** Each render runs against a 90 s deadline that closes the renderer (`render_timeout`); an old browser's disconnect or idle timer can no longer clear a newer one.
+- **A1** Migration `022_studio_run_id.sql` adds `run_id` to `studio_post` and `studio_brand` (applied to `kely_revival`). Each start of analyze, generate or render sets a new run id; every status, result and failure write of the step, and `replaceVariants`, is guarded by it, and a taken-over run stops with `StaleRun`. Brand logo and site-image writes check the run first.
+- **A2** Model calls (text and image) refresh the item before and after each call through `heartbeat()` in `background.ts`, which also stops a taken-over run before it reserves spend; the render refreshes around the Chromium step. The per-call timeout is 180 s (the slowest call in the local spend log took 76 s). Image calls have no local timing data yet.
+- **A3** The interrupted sweep also runs in `listPosts` and `listBrands`. The first studio request of a process fails every step not refreshed since 200 s before the process started (the margin lets an old process finish a call during an overlapping deploy).
+- **A4** No response is booked `unknown` and is never repeated on the fallback model; only an HTTP 5xx or a non-quota 429 moves to the fallback.
+- **Q1** `parseRequest` (`request.ts`) validates every JSON body and query; a request error is `400 invalid_input` naming up to five fields, and any other `ZodError` is a logged 500. `logFailure` logs step, post or brand id, run id, error name, code, message and, for non-`AppError`s, the top of the stack.
+- **Q4** No silent catches left in the touched paths: illustration slides are dropped only on model, spend or cap errors and the drop is logged; the upload description, site-image collection and description failures are logged; the logo upload no longer hides a failed kit update except `invalid_state`; failure writes that fail are logged.
+
+Checks run (2026-11-21):
+
+- `./node_modules/.bin/tsc --noEmit`: clean.
+- `node --import tsx --test tests/*.test.ts`: tests 235, pass 235, fail 0.
+- `node --import tsx --test --test-concurrency=1 tests/integration/studio-*.test.ts`: tests 12, pass 12, fail 0 (4 existing plus 8 new in `tests/integration/studio-steps.test.ts`: a taken-over generation cannot write or fail the post; a taken-over run stops before a model call; the boot sweep; 4xx booked at $0 with no fallback; no response kept at worst case with no fallback; 200 without usage kept at worst case and 503 settled at $0 then answered by the fallback; router host, origin and session checks; 400 naming fields vs 500 for a stored row that no longer parses).
+- The full integration suite: the 14 September files fail before running because they require `KELY_DATABASE_URL` to end in `/kely_fixture_test`; that precondition is unrelated to this change.
+- Canned walkthrough through the real handlers (brand from owner facts → analyze → questions → answers → generate → choose → render → PDF export): review, `variants_ready` with 3 variants, `ready` with slides, PDF exported, $0.
+- Live brand analysis of `https://girex.io/`, twice (the second after the reviewer's fixes): `review` in 36–37 s, 12 checked facts, logo, fonts and colours taken from the site, the home page rendered in the sandboxed browser. Spend went from $1.1484 to $1.1710 ($0.0226 for both).
+- A `studio-reviewer` pass on the diff found no blockers. Its four should-fix items (busy queue treated as an unreadable site, boot sweep during overlapping deploys, a hanging `browser.close()` holding the read slot, site assets written by a taken-over run) and its comment and test notes were fixed before the final checks above.
+
+Files for the commit: `migrations/022_studio_run_id.sql`, `src/server/studio/request.ts`, `src/server/studio/{api,background,openai,store}.ts`, `src/server/studio/brand/{analyze,handlers,net,site}.ts`, `src/server/studio/post/handlers.ts`, `src/server/studio/visual/{handlers,illustration,renderer,uploads}.ts`, `tests/integration/studio-steps.test.ts`, `tests/studio-site-reads.test.ts`, `docs/studio-architecture.md`, `docs/studio-reports/code-review.md`. Not part of it: `scripts/spike/cases/kely.json` (another session's change).
+
+Not fixed in this round: everything in steps 4–8, including the `docs/studio-deploy.md` sandbox claim, a per-owner spend cap (S4) and the render dead end (A6). Error messages the user sees are unchanged except the new codes `site_busy`, `site_timeout`, `render_timeout` and the field names now appended to `invalid_input`.
 
 ## Refactoring plan
 

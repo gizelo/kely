@@ -2,7 +2,7 @@ import { zipSync } from "fflate";
 import { PDFDocument } from "pdf-lib";
 import type { Asset, Brand, ExportQuery, LookId, PostResponse, RenderRequest, SlideSpec } from "../../../shared/studio";
 import { AppError } from "../../errors";
-import { runPostStepInBackground, startableFrom, type StudioUser } from "../background";
+import { heartbeat, logFailure, newRunId, runPostStepInBackground, startableFrom, type StudioUser } from "../background";
 import { appendEvent, createAsset, listAssets, postView, readAssetBytes, requireBrand, requirePost, updatePost } from "../store";
 import { createIllustration } from "./illustration";
 import { awaitsIllustration, MAX_NEW_PICTURES, photosFrom, placeableImages, planSlides } from "./plan";
@@ -62,8 +62,9 @@ export async function renderSlides(user: StudioUser, postId: string, input: Rend
   const replan = input.replan === true || !current;
   const reason = replan ? "plan" : edited ? "edit" : input.look && input.look !== current?.look ? "look" : "again";
 
-  await updatePost(user.id, postId, { status: "rendering", error: null }, from);
-  runPostStepInBackground(user.id, postId, "render", async () => {
+  const runId = newRunId();
+  await updatePost(user.id, postId, { status: "rendering", runId, error: null }, from);
+  void runPostStepInBackground(user.id, postId, runId, "render", async () => {
     const brand = await requireBrand(user.id, post.brandId);
     const look = input.look ?? current?.look ?? brand.kit?.look ?? "editorial";
     const brandAssets = await listAssets(user.id, { brandId: brand.id });
@@ -85,14 +86,16 @@ export async function renderSlides(user: StudioUser, postId: string, input: Rend
     } else {
       slides = edited ?? current!.slides;
     }
+    await heartbeat();
     const rendered = await renderForPost(user.id, postId, brand, brandAssets, renderAssets, slides, look, finalText);
+    await heartbeat();
     if (rendered.blocked.length) throw new AppError("render_blocked_request", "The slide page tried to load something that is not a local file, so the render was stopped.", 500);
     const assetIds: string[] = [];
     for (const [index, bytes] of rendered.pngs.entries()) {
       const asset = await createAsset(user.id, { postId, kind: "slide", contentType: "image/png", bytes, meta: { index, width: SLIDE_WIDTH, height: SLIDE_HEIGHT, ...(post.canned || canned ? { canned: true } : {}) } });
       assetIds.push(asset.id);
     }
-    await updatePost(user.id, postId, { slides: { look, slides, assetIds, checks: rendered.checks }, canned: post.canned || canned, status: "ready" }, ["rendering"]);
+    await updatePost(user.id, postId, { slides: { look, slides, assetIds, checks: rendered.checks }, canned: post.canned || canned, status: "ready" }, ["rendering"], runId);
     const errors = rendered.checks.flat().filter(check => check.severity === "error").length;
     await appendEvent(user.id, { postId, type: edited ? "slide_text_edited" : "slides_rendered", payload: { reason, count: slides.length, look, milliseconds: rendered.milliseconds, errors, canned: post.canned || canned } });
   });
@@ -119,7 +122,9 @@ async function fillIllustrations(ownerId: string, postId: string, brand: Brand, 
       costUsd += result.costUsd;
       slides.push({ ...slide, image: { assetId: result.asset.id, alt: subject } });
     } catch (error) {
-      if (planned.length - dropped - 1 < 3) throw error;
+      const droppable = error instanceof AppError && (error.code.startsWith("model_") || ["spend_cap_reached", "illustration_cap"].includes(error.code));
+      if (!droppable || planned.length - dropped - 1 < 3) throw error;
+      logFailure("slide illustration", { step: "render", postId }, error);
       dropped++;
     }
   }

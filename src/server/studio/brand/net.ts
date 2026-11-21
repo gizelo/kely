@@ -72,9 +72,56 @@ export function browserRequestAllowed(base: URL, request: BrowserRequest): boole
   return !request.mainFrame && CROSS_SITE_TYPES.has(request.resourceType);
 }
 
+/**
+ * Chromium arguments for a browser whose every request is answered through `route`, so it never needs the network
+ * itself. The dead proxy and the resolver rule catch what never becomes a routable request (preconnect, dns-prefetch,
+ * QUIC), which would otherwise skip the private-address checks; `<-loopback>` stops loopback from bypassing the proxy.
+ */
+export const OFFLINE_CHROMIUM_ARGS = ["--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=<-loopback>", "--host-resolver-rules=MAP * ~NOTFOUND"];
+
 export type Fetched = { url: URL; status: number; contentType: string; charset: string | null; location: string | null; bytes: Buffer };
 
-type FetchOptions = { limit: number; accept: string; timeoutMs: number; maxRedirects?: number; allowRedirect?: (from: URL, to: URL) => boolean };
+/** Bounds the bytes one analysis pulls through the browser, shared by every fetch that carries it. */
+export class ByteBudget {
+  used = 0;
+  constructor(readonly limit: number) {}
+  get exhausted() { return this.used >= this.limit; }
+  charge(bytes: number) {
+    this.used += bytes;
+    if (this.used > this.limit) throw new AppError("site_too_large", "The site sent more than Kely reads in one analysis.", 422);
+  }
+}
+
+/** A counting semaphore. `acquire` resolves to a release function, or to null when `waitMs` passes first; a waiter that gave up never takes a slot. */
+export class Slots {
+  private waiting: (() => void)[] = [];
+  constructor(private free: number) {}
+
+  async acquire(waitMs = Infinity): Promise<(() => void) | null> {
+    if (this.free > 0) {
+      this.free -= 1;
+      return this.releaser();
+    }
+    const woken = await new Promise<boolean>(resolve => {
+      const wake = () => { clearTimeout(timer); resolve(true); };
+      const timer = Number.isFinite(waitMs) ? setTimeout(() => { this.waiting.splice(this.waiting.indexOf(wake), 1); resolve(false); }, waitMs) : undefined;
+      this.waiting.push(wake);
+    });
+    return woken ? this.releaser() : null;
+  }
+
+  private releaser() {
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const next = this.waiting.shift();
+      if (next) next(); else this.free += 1;
+    };
+  }
+}
+
+type FetchOptions = { limit: number; accept: string; timeoutMs: number; maxRedirects?: number; allowRedirect?: (from: URL, to: URL) => boolean; budget?: ByteBudget };
 
 const USER_AGENT = "Mozilla/5.0 (compatible; KelyStudio/1.0; reads a brand's own site once during onboarding)";
 
@@ -94,6 +141,7 @@ function decode(bytes: Buffer, encoding: string, limit: number) {
 export class SafeFetcher {
   private hosts = new Map<string, Promise<ResolvedAddress[]>>();
   private agents = new Map<string, Agent>();
+  private closed = false;
 
   constructor(private resolve: Resolver = resolvePublic) {}
 
@@ -122,6 +170,7 @@ export class SafeFetcher {
   async once(url: URL, options: FetchOptions): Promise<Fetched> {
     assertOpenable(url);
     const agent = await this.agent(url.hostname);
+    if (this.closed) throw new AppError("site_timeout", "Kely stopped reading the site.", 422);
     return new Promise((resolve, reject) => {
       let done = false;
       const finish = (error: Error | null, value?: Fetched) => {
@@ -142,16 +191,21 @@ export class SafeFetcher {
         let total = 0;
         response.on("data", (chunk: Buffer) => {
           total += chunk.length;
-          if (total > options.limit) response.destroy(new AppError("site_too_large", "A page on the site is too large to read safely.", 422));
-          else chunks.push(chunk);
+          if (total > options.limit) return response.destroy(new AppError("site_too_large", "A page on the site is too large to read safely.", 422));
+          try { options.budget?.charge(chunk.length); }
+          catch (error) { return response.destroy(error as AppError); }
+          chunks.push(chunk);
         });
         response.on("end", () => {
           try {
+            const raw = Buffer.concat(chunks);
+            const bytes = decode(raw, String(response.headers["content-encoding"] ?? "").trim().toLowerCase(), options.limit);
+            if (bytes.length > raw.length) options.budget?.charge(bytes.length - raw.length);
             finish(null, {
               url, status, location,
               contentType: type.split(";", 1)[0].trim().toLowerCase(),
               charset: type.match(/charset=["']?([\w-]+)/iu)?.[1]?.toLowerCase() ?? null,
-              bytes: decode(Buffer.concat(chunks), String(response.headers["content-encoding"] ?? "").trim().toLowerCase(), options.limit),
+              bytes,
             });
           } catch (error) {
             finish(error instanceof AppError ? error : new AppError("site_unreadable", "A page on the site could not be decoded.", 422));
@@ -180,7 +234,9 @@ export class SafeFetcher {
     }
   }
 
+  /** Destroys open sockets, failing fetches in flight; later fetches fail at once. */
   close() {
+    this.closed = true;
     for (const agent of this.agents.values()) agent.destroy();
     this.agents.clear();
   }

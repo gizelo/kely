@@ -3,6 +3,8 @@ import path from "node:path";
 import type { Browser, Page } from "@playwright/test";
 import sharp from "sharp";
 import { slotIssues, type SlideCheck } from "../../../shared/studio";
+import { AppError } from "../../errors";
+import { OFFLINE_CHROMIUM_ARGS } from "../brand/net";
 import { contrast, parseColor } from "./color";
 import { FONT_FACES } from "./fonts";
 import { LOOKS } from "./looks";
@@ -14,6 +16,8 @@ export const SLIDE_HEIGHT = 1350;
 // Read from the source tree at run time: the webpack bundle of the route has no stable location for these files.
 const VISUAL_ROOT = path.join(process.cwd(), "src/server/studio/visual");
 const IDLE_CLOSE_MS = 60_000;
+const RENDER_DEADLINE_MS = 90_000;
+const UNWIND_MS = 5_000;
 
 export type Resource = { body: Buffer; contentType: string };
 
@@ -21,12 +25,15 @@ type BrowserState = { browser: Promise<Browser> | null; timer: NodeJS.Timeout | 
 // Kept on globalThis so a dev-server hot reload reuses the browser instead of leaking a new one per reload.
 const state: BrowserState = ((globalThis as { __kelyStudioRenderer?: BrowserState }).__kelyStudioRenderer ??= { browser: null, timer: null, queue: Promise.resolve() });
 
-async function launch(): Promise<Browser> {
-  // A plain dynamic import would be bundled by webpack; Playwright must load from node_modules at run time.
-  const { chromium } = (await import(/* webpackIgnore: true */ "@playwright/test")) as typeof import("@playwright/test");
-  const browser = await chromium.launch({ headless: true, args: ["--disable-gpu", "--font-render-hinting=none"] });
-  browser.on("disconnected", () => { state.browser = null; });
-  return browser;
+function launch(): Promise<Browser> {
+  const pending: Promise<Browser> = (async () => {
+    // A plain dynamic import would be bundled by webpack; Playwright must load from node_modules at run time.
+    const { chromium } = (await import(/* webpackIgnore: true */ "@playwright/test")) as typeof import("@playwright/test");
+    const browser = await chromium.launch({ headless: true, chromiumSandbox: true, args: [...OFFLINE_CHROMIUM_ARGS, "--disable-gpu", "--font-render-hinting=none"] });
+    browser.on("disconnected", () => { if (state.browser === pending) state.browser = null; });
+    return browser;
+  })();
+  return pending;
 }
 
 function scheduleIdleClose() {
@@ -48,11 +55,30 @@ export async function closeRenderer() {
   await pending?.then(browser => browser.close()).catch(() => undefined);
 }
 
-/** Renders run one at a time in one shared browser, which bounds memory to a single page. */
+/**
+ * Renders run one at a time in one shared browser, which bounds memory to a single page. A render that outlives the
+ * deadline closes the browser, so its pending calls fail and the next render launches a fresh one.
+ */
 function exclusive<T>(work: () => Promise<T>): Promise<T> {
-  const run = state.queue.then(work, work);
+  const run = state.queue.then(() => withDeadline(work));
   state.queue = run.catch(() => undefined);
   return run;
+}
+
+async function withDeadline<T>(work: () => Promise<T>): Promise<T> {
+  const job = work();
+  let timer: NodeJS.Timeout | undefined;
+  const expired = Symbol("expired");
+  const deadline = new Promise<typeof expired>(resolve => { timer = setTimeout(() => resolve(expired), RENDER_DEADLINE_MS); });
+  try {
+    const first = await Promise.race([job, deadline]);
+    if (first !== expired) return first;
+  } finally {
+    clearTimeout(timer);
+  }
+  await closeRenderer();
+  await Promise.race([job.catch(() => undefined), new Promise(resolve => setTimeout(resolve, UNWIND_MS))]);
+  throw new AppError("render_timeout", "Drawing the slides took too long. Try again.", 504);
 }
 
 /**
@@ -62,12 +88,12 @@ function exclusive<T>(work: () => Promise<T>): Promise<T> {
 export async function withSandboxedPage<T>(resources: Map<string, Resource>, work: (page: Page, blocked: string[]) => Promise<T>): Promise<T> {
   return exclusive(async () => {
     if (state.timer) clearTimeout(state.timer);
-    state.browser ??= launch();
+    const pending = (state.browser ??= launch());
     let browser: Browser;
     try {
-      browser = await state.browser;
+      browser = await pending;
     } catch (error) {
-      state.browser = null;
+      if (state.browser === pending) state.browser = null;
       throw error;
     }
     const context = await browser.newContext({ viewport: { width: SLIDE_WIDTH, height: SLIDE_HEIGHT }, deviceScaleFactor: 1, serviceWorkers: "block", acceptDownloads: false });
@@ -90,7 +116,7 @@ export async function withSandboxedPage<T>(resources: Map<string, Resource>, wor
       return await work(page, blocked);
     } finally {
       await context.close().catch(() => undefined);
-      scheduleIdleClose();
+      if (state.browser === pending) scheduleIdleClose();
     }
   });
 }

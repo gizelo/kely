@@ -1,6 +1,6 @@
 import { brandStyle, type Post, type Question, type AnswersRequest, type ChooseRequest, type GenerateRequest, type PostResponse, type PostStatus, type QuestionsRequest, type TextRequest } from "../../../shared/studio";
 import { AppError } from "../../errors";
-import { failPostStep, runPostStepInBackground, startableFrom, type StudioUser } from "../background";
+import { failPostStep, newRunId, runPostStepInBackground, startableFrom, type StudioUser } from "../background";
 import { appendEvent, getVariant, listVariants, postView, replaceVariants, requireBrand, requirePost, updatePost } from "../store";
 import { knownQuestionIds } from "./canned";
 import { answered, materialItems } from "./material";
@@ -25,7 +25,7 @@ export async function prepareQuestions(user: StudioUser, postId: string, _input:
   const post = await requirePost(user.id, postId);
   const from = startableFrom(post, ["draft", "questions_ready"], "questions");
   const brand = await requireBrand(user.id, post.brandId);
-  await failPostStep(user.id, postId, "questions", async () => {
+  await failPostStep(user.id, postId, "questions", from, async () => {
     const { questions, canned } = await writeQuestions({ ownerId: user.id, post, brand });
     await updatePost(user.id, postId, { questions, answers: [], error: null, canned: post.canned || canned, status: "questions_ready" }, from);
     await appendEvent(user.id, { postId, type: "questions_prepared", payload: { count: questions.length, purposes: questions.map(question => question.purpose), canned } });
@@ -59,16 +59,17 @@ export async function generateVariants(user: StudioUser, postId: string, _input:
   const missing = unansweredRequired(post);
   if (missing.length) throw new AppError("answers_required", `Answer ${missing.length === 1 ? "the last question" : `all ${post.questions.filter(question => question.required).length} questions`} first; a sentence or two is enough.`, 409);
   const previous = await listVariants(user.id, postId);
-  await updatePost(user.id, postId, { status: "generating", error: null, chosenVariantId: null, finalText: null, slides: null }, from);
+  const runId = newRunId();
+  await updatePost(user.id, postId, { status: "generating", runId, error: null, chosenVariantId: null, finalText: null, slides: null }, from);
   if (previous.length) {
     await appendEvent(user.id, { postId, type: "variants_regenerated", payload: { superseded: previous.length, hadChosen: Boolean(post.chosenVariantId), fromStatus: post.status } });
   }
-  runPostStepInBackground(user.id, postId, "generate", async () => {
+  void runPostStepInBackground(user.id, postId, runId, "generate", async () => {
     const current = await requirePost(user.id, postId);
     const brand = await requireBrand(user.id, current.brandId);
     const { angles, variants, canned } = await writeVariants({ ownerId: user.id, post: current, brand });
-    await replaceVariants(user.id, postId, variants);
-    await updatePost(user.id, postId, { angles, canned: current.canned || canned, status: "variants_ready" }, ["generating"]);
+    await replaceVariants(user.id, postId, variants, runId);
+    await updatePost(user.id, postId, { angles, canned: current.canned || canned, status: "variants_ready" }, ["generating"], runId);
     const items = materialItems(current, brand);
     const style = brandStyle(brand);
     await appendEvent(user.id, {
