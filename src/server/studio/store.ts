@@ -19,6 +19,15 @@ const iso = (value: unknown) => (value as Date).toISOString();
 const notFound = () => new AppError("not_found", "That item does not exist.", 404);
 const invalidState = (status: string) => new AppError("invalid_state", `This step is not available while the item is ${status.replaceAll("_", " ")}.`, 409);
 
+/** A background step whose run was taken over (by a retry after the interrupted sweep) or ended; it must stop writing. */
+export class StaleRun extends AppError {
+  constructor() {
+    super("stale_run", "A newer run of this step has taken over.", 409);
+  }
+}
+
+const INTERRUPTED_AFTER_SECONDS = 600;
+
 // ---------- Brands ----------
 
 function brandFromRow(row: Row): Brand {
@@ -41,6 +50,7 @@ export async function createBrand(ownerId: string, input: NewBrand): Promise<Bra
 }
 
 export async function listBrands(ownerId: string): Promise<Brand[]> {
+  await failInterruptedBrands(ownerId);
   const { rows } = await pool.query("SELECT * FROM studio_brand WHERE owner_id=$1 ORDER BY created_at DESC", [ownerId]);
   return rows.map(brandFromRow);
 }
@@ -58,7 +68,7 @@ export async function requireBrand(ownerId: string, brandId: string): Promise<Br
 
 export type BrandPatch = Partial<{
   name: string; website: string; language: Language; facts: BrandFact[]; examples: BrandExample[];
-  brief: BrandBrief | null; kit: BrandKit | null; status: BrandStatus; error: StepError | null; canned: boolean;
+  brief: BrandBrief | null; kit: BrandKit | null; status: BrandStatus; error: StepError | null; canned: boolean; runId: string;
 }>;
 
 const brandColumns = {
@@ -72,7 +82,9 @@ const brandColumns = {
   status: (value: unknown) => value,
   error: (value: unknown) => (value === null ? null : JSON.stringify(stepErrorSchema.parse(value))),
   canned: (value: unknown) => value,
+  runId: (value: unknown) => value,
 } as const;
+const runColumn = { runId: "run_id" };
 
 function assignments(patch: Record<string, unknown>, columns: Record<string, (value: unknown) => unknown>, rename: Record<string, string> = {}) {
   const sets: string[] = [];
@@ -87,16 +99,29 @@ function assignments(patch: Record<string, unknown>, columns: Record<string, (va
   return { sets, values };
 }
 
-/** Applies the patch only while the brand is in one of `from`; otherwise throws invalid_state (or not_found for another owner's row). */
-export async function updateBrand(ownerId: string, brandId: string, patch: BrandPatch, from?: readonly BrandStatus[]): Promise<Brand> {
-  const { sets, values } = assignments(patch, brandColumns);
-  const guard = from ? ` AND status = ANY($${values.length + 3}::text[])` : "";
+function guards(values: unknown[], from?: readonly string[], runId?: string) {
+  const clauses: string[] = [];
+  const params: unknown[] = [];
+  if (from) { params.push(from); clauses.push(`status = ANY($${values.length + 2 + params.length}::text[])`); }
+  if (runId) { params.push(runId); clauses.push(`run_id = $${values.length + 2 + params.length}`); }
+  return { sql: clauses.map(clause => ` AND ${clause}`).join(""), params };
+}
+
+/**
+ * Applies the patch only while the brand is in one of `from` and, for a background step, still belongs to `runId`.
+ * Otherwise throws invalid_state, StaleRun for a superseded run, or not_found for another owner's row.
+ */
+export async function updateBrand(ownerId: string, brandId: string, patch: BrandPatch, from?: readonly BrandStatus[], runId?: string): Promise<Brand> {
+  const { sets, values } = assignments(patch, brandColumns, runColumn);
+  const guard = guards(values, from, runId);
   const { rows: [row] } = await pool.query(
-    `UPDATE studio_brand SET ${[...sets, "updated_at=now()"].join(",")} WHERE id=$1 AND owner_id=$2${guard} RETURNING *`,
-    [brandId, ownerId, ...values, ...(from ? [from] : [])],
+    `UPDATE studio_brand SET ${[...sets, "updated_at=now()"].join(",")} WHERE id=$1 AND owner_id=$2${guard.sql} RETURNING *`,
+    [brandId, ownerId, ...values, ...guard.params],
   );
   if (row) return brandFromRow(row);
-  throw invalidState((await requireBrand(ownerId, brandId)).status);
+  const current = await requireBrand(ownerId, brandId);
+  if (runId) throw new StaleRun();
+  throw invalidState(current.status);
 }
 
 // ---------- Posts ----------
@@ -122,6 +147,7 @@ export async function createPost(ownerId: string, input: NewPost): Promise<Post>
 }
 
 export async function listPosts(ownerId: string, brandId?: string): Promise<Post[]> {
+  await failInterruptedPosts(ownerId);
   const { rows } = brandId
     ? await pool.query("SELECT * FROM studio_post WHERE owner_id=$1 AND brand_id=$2 ORDER BY updated_at DESC LIMIT 200", [ownerId, brandId])
     : await pool.query("SELECT * FROM studio_post WHERE owner_id=$1 ORDER BY updated_at DESC LIMIT 200", [ownerId]);
@@ -141,7 +167,7 @@ export async function requirePost(ownerId: string, postId: string): Promise<Post
 
 export type PostPatch = Partial<{
   status: PostStatus; questions: Question[]; answers: Answer[]; angles: Angle[]; chosenVariantId: string | null;
-  finalText: string | null; slides: SlidePlan | null; error: StepError | null; canned: boolean; withPictures: boolean;
+  finalText: string | null; slides: SlidePlan | null; error: StepError | null; canned: boolean; withPictures: boolean; runId: string;
 }>;
 
 const postColumns = {
@@ -155,36 +181,64 @@ const postColumns = {
   error: (value: unknown) => (value === null ? null : JSON.stringify(stepErrorSchema.parse(value))),
   canned: (value: unknown) => value,
   withPictures: (value: unknown) => Boolean(value),
+  runId: (value: unknown) => value,
 } as const;
-const postColumnNames = { chosenVariantId: "chosen_variant_id", finalText: "final_text", withPictures: "with_pictures" };
+const postColumnNames = { chosenVariantId: "chosen_variant_id", finalText: "final_text", withPictures: "with_pictures", ...runColumn };
 
-/** Applies the patch only while the post is in one of `from`; otherwise throws invalid_state (or not_found for another owner's row). */
-export async function updatePost(ownerId: string, postId: string, patch: PostPatch, from?: readonly PostStatus[]): Promise<Post> {
+/**
+ * Applies the patch only while the post is in one of `from` and, for a background step, still belongs to `runId`.
+ * Otherwise throws invalid_state, StaleRun for a superseded run, or not_found for another owner's row.
+ */
+export async function updatePost(ownerId: string, postId: string, patch: PostPatch, from?: readonly PostStatus[], runId?: string): Promise<Post> {
   const { sets, values } = assignments(patch, postColumns, postColumnNames);
-  const guard = from ? ` AND status = ANY($${values.length + 3}::text[])` : "";
+  const guard = guards(values, from, runId);
   const { rows: [row] } = await pool.query(
-    `UPDATE studio_post SET ${[...sets, "updated_at=now()"].join(",")} WHERE id=$1 AND owner_id=$2${guard} RETURNING *`,
-    [postId, ownerId, ...values, ...(from ? [from] : [])],
+    `UPDATE studio_post SET ${[...sets, "updated_at=now()"].join(",")} WHERE id=$1 AND owner_id=$2${guard.sql} RETURNING *`,
+    [postId, ownerId, ...values, ...guard.params],
   );
   if (row) return postFromRow(row);
-  throw invalidState((await requirePost(ownerId, postId)).status);
+  const current = await requirePost(ownerId, postId);
+  if (runId) throw new StaleRun();
+  throw invalidState(current.status);
 }
 
-/** A post left generating or rendering by a stopped server becomes failed, so the user can start the step again. */
-export async function failInterruptedPost(ownerId: string, postId: string, olderThanSeconds = 600) {
+/** Marks a background step as alive; throws StaleRun once the run no longer owns the item in its running status. */
+export async function touchPostRun(ownerId: string, postId: string, runId: string, status: "generating" | "rendering") {
+  const { rowCount } = await pool.query("UPDATE studio_post SET updated_at=now() WHERE id=$1 AND owner_id=$2 AND run_id=$3 AND status=$4", [postId, ownerId, runId, status]);
+  if (!rowCount) throw new StaleRun();
+}
+
+export async function touchBrandRun(ownerId: string, brandId: string, runId: string) {
+  const { rowCount } = await pool.query("UPDATE studio_brand SET updated_at=now() WHERE id=$1 AND owner_id=$2 AND run_id=$3 AND status='analyzing'", [brandId, ownerId, runId]);
+  if (!rowCount) throw new StaleRun();
+}
+
+const POST_INTERRUPTED = `status='failed', error=jsonb_build_object('step', CASE status WHEN 'rendering' THEN 'render' ELSE 'generate' END, 'code', 'interrupted', 'message', 'This step stopped before it finished. Start it again.'), updated_at=now()`;
+const BRAND_INTERRUPTED = `status='failed', error=jsonb_build_object('step','analyze','code','interrupted','message','The analysis stopped before it finished. Start it again.'), updated_at=now()`;
+
+/** Posts of this owner (or this one post) left generating or rendering by a stopped server become failed, so the step can be started again. */
+export async function failInterruptedPosts(ownerId: string, postId?: string, olderThanSeconds = INTERRUPTED_AFTER_SECONDS) {
   await pool.query(
-    `UPDATE studio_post SET status='failed', error=jsonb_build_object('step', CASE status WHEN 'rendering' THEN 'render' ELSE 'generate' END, 'code', 'interrupted', 'message', 'This step stopped before it finished. Start it again.'), updated_at=now()
-     WHERE id=$1 AND owner_id=$2 AND status IN ('generating','rendering') AND updated_at < now() - make_interval(secs => $3)`,
-    [postId, ownerId, olderThanSeconds],
+    `UPDATE studio_post SET ${POST_INTERRUPTED} WHERE owner_id=$1 AND ($2::uuid IS NULL OR id=$2) AND status IN ('generating','rendering') AND updated_at < now() - make_interval(secs => $3)`,
+    [ownerId, postId ?? null, olderThanSeconds],
   );
 }
 
-export async function failInterruptedBrand(ownerId: string, brandId: string, olderThanSeconds = 600) {
+export async function failInterruptedBrands(ownerId: string, brandId?: string, olderThanSeconds = INTERRUPTED_AFTER_SECONDS) {
   await pool.query(
-    `UPDATE studio_brand SET status='failed', error=jsonb_build_object('step','analyze','code','interrupted','message','The analysis stopped before it finished. Start it again.'), updated_at=now()
-     WHERE id=$1 AND owner_id=$2 AND status='analyzing' AND updated_at < now() - make_interval(secs => $3)`,
-    [brandId, ownerId, olderThanSeconds],
+    `UPDATE studio_brand SET ${BRAND_INTERRUPTED} WHERE owner_id=$1 AND ($2::uuid IS NULL OR id=$2) AND status='analyzing' AND updated_at < now() - make_interval(secs => $3)`,
+    [ownerId, brandId ?? null, olderThanSeconds],
   );
+}
+
+/**
+ * Every owner's steps that were running before `startedAt` (this process's start) cannot finish: their process is gone.
+ * Steps of this process always touch the row after it started, so they are never matched.
+ */
+export async function failStepsInterruptedBefore(startedAt: Date) {
+  const posts = await pool.query(`UPDATE studio_post SET ${POST_INTERRUPTED} WHERE status IN ('generating','rendering') AND updated_at < $1`, [startedAt]);
+  const brands = await pool.query(`UPDATE studio_brand SET ${BRAND_INTERRUPTED} WHERE status='analyzing' AND updated_at < $1`, [startedAt]);
+  return { posts: posts.rowCount ?? 0, brands: brands.rowCount ?? 0 };
 }
 
 // ---------- Variants ----------
@@ -198,11 +252,16 @@ function variantFromRow(row: Row): Variant {
 
 export type NewVariant = { angle: Angle; draft: Draft; spans: CritiqueSpan[]; text: string; canned: boolean };
 
-/** Supersedes the post's current variants and stores the new set in one transaction. */
-export async function replaceVariants(ownerId: string, postId: string, variants: NewVariant[]): Promise<Variant[]> {
+/** Supersedes the post's current variants and stores the new set in one transaction; with `runId`, only while that generation run owns the post. */
+export async function replaceVariants(ownerId: string, postId: string, variants: NewVariant[], runId?: string): Promise<Variant[]> {
   return transaction(async client => {
-    const { rowCount } = await client.query("SELECT 1 FROM studio_post WHERE id=$1 AND owner_id=$2 FOR UPDATE", [postId, ownerId]);
-    if (!rowCount) throw notFound();
+    const { rowCount } = runId
+      ? await client.query("SELECT 1 FROM studio_post WHERE id=$1 AND owner_id=$2 AND run_id=$3 AND status='generating' FOR UPDATE", [postId, ownerId, runId])
+      : await client.query("SELECT 1 FROM studio_post WHERE id=$1 AND owner_id=$2 FOR UPDATE", [postId, ownerId]);
+    if (!rowCount) {
+      if (runId && (await getPost(ownerId, postId))) throw new StaleRun();
+      throw notFound();
+    }
     await client.query("UPDATE studio_variant SET superseded_at=now() WHERE post_id=$1 AND owner_id=$2 AND superseded_at IS NULL", [postId, ownerId]);
     const stored: Variant[] = [];
     for (const [position, variant] of variants.entries()) {
@@ -335,13 +394,13 @@ export async function listEvents(ownerId: string, scope: { postId: string } | { 
 // ---------- Views ----------
 
 export async function postView(ownerId: string, postId: string): Promise<PostView> {
-  await failInterruptedPost(ownerId, postId);
+  await failInterruptedPosts(ownerId, postId);
   const post = await requirePost(ownerId, postId);
   const [variants, assets] = await Promise.all([listVariants(ownerId, postId), listAssets(ownerId, { postId })]);
   return { ...post, variants, assets };
 }
 
 export async function brandView(ownerId: string, brandId: string): Promise<Brand> {
-  await failInterruptedBrand(ownerId, brandId);
+  await failInterruptedBrands(ownerId, brandId);
   return requireBrand(ownerId, brandId);
 }

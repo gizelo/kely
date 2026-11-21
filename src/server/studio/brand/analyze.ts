@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { AppError } from "../../errors";
 import { USER_FACT_URL, type Asset, type Brand, type BrandBrief, type BrandFact, type BrandKit, type BrandStyle } from "../../../shared/studio";
 import { callModel, STUDIO_MODELS } from "../openai";
-import { appendEvent, createAsset, listAssets, readAssetBytes, requireBrand, updateBrand } from "../store";
+import { heartbeat, logFailure } from "../background";
+import { appendEvent, createAsset, listAssets, readAssetBytes, requireBrand, StaleRun, updateBrand } from "../store";
 import { cannedBrief, cannedFacts } from "./canned";
 import { cleanLabel, prepareImage } from "./images";
 import { describeSiteImages } from "./vision";
@@ -42,6 +43,7 @@ async function storeLogo(ownerId: string, brandId: string, bytes: Buffer): Promi
     const stored = await readAssetBytes(ownerId, existing.id).catch(() => null);
     if (stored && createHash("sha256").update(stored.bytes).digest("hex") === hash) return { assetId: existing.id, lightOnly };
   }
+  await heartbeat();
   const asset = await createAsset(ownerId, { brandId, kind: "logo", contentType: prepared.contentType, bytes: prepared.bytes, meta: { width: prepared.width, height: prepared.height, label: "site" } });
   return { assetId: asset.id, lightOnly };
 }
@@ -130,6 +132,7 @@ export async function collectSiteImages(ownerId: string, brand: Pick<Brand, "id"
         known.add(hash);
         knownUrls.add(url.href);
         const context = cleanLabel(candidate.label);
+        await heartbeat();
         stored.push(await createAsset(ownerId, { brandId: brand.id, kind: "image", contentType: prepared.contentType, bytes: prepared.bytes, meta: {
           width: prepared.width, height: prepared.height, label: context || fallbackLabel(brand.name, home), labelBy: "site", ...(context ? { context } : {}), source: "site", url: url.href.slice(0, 2000),
         } }));
@@ -170,7 +173,7 @@ function shortfall(brand: Brand, reading: SiteReading | null, siteError: AppErro
  * The analysis step. Facts come only from quotes found in the fetched pages or from the owner; a short or unreadable
  * site ends in a failed state that asks for material, with whatever was found (kit, a few facts) kept for review.
  */
-export async function runAnalysis(ownerId: string, brandId: string, options: { readSite?: typeof readSite } = {}): Promise<void> {
+export async function runAnalysis(ownerId: string, brandId: string, options: { readSite?: typeof readSite; runId?: string } = {}): Promise<void> {
   const brand = await requireBrand(ownerId, brandId);
   const userFacts = brand.facts.filter(fact => fact.source === "user");
   let reading: SiteReading | null = null;
@@ -178,18 +181,28 @@ export async function runAnalysis(ownerId: string, brandId: string, options: { r
   if (brand.website) {
     try { reading = await (options.readSite ?? readSite)(brand.website, brand.name); }
     catch (error) {
-      if (!(error instanceof AppError)) throw error;
+      if (!(error instanceof AppError) || error.code === "site_busy") throw error;
       siteError = error;
     }
+    await heartbeat();
   }
 
   const logo = await chooseLogo(ownerId, brandId, reading?.logos ?? []);
   const kit = keepOwnerEdits(buildKit({ name: brand.name, website: reading?.home ?? brand.website, language: brand.language, probe: reading?.probe ?? null, logo }), brand.kit);
   const siteImages = reading?.images.length
-    ? await collectSiteImages(ownerId, brand, reading.home, reading.images, logo?.assetId ?? null).catch(() => { reading!.notes.push("Images from the site could not be collected."); return []; })
+    ? await collectSiteImages(ownerId, brand, reading.home, reading.images, logo?.assetId ?? null).catch(error => {
+      if (error instanceof StaleRun) throw error;
+      logFailure("collecting site images", { step: "analyze", brandId }, error);
+      reading!.notes.push("Images from the site could not be collected.");
+      return [];
+    })
     : [];
-  const described = await describeSiteImages(ownerId, brand, await listAssets(ownerId, { brandId }))
-    .catch(() => { reading?.notes.push("Kely could not look at the site images; their labels come from the page text."); return 0; });
+  const described = await describeSiteImages(ownerId, brand, await listAssets(ownerId, { brandId })).catch(error => {
+    if (error instanceof StaleRun) throw error;
+    logFailure("describing site images", { step: "analyze", brandId }, error);
+    reading?.notes.push("Kely could not look at the site images; their labels come from the page text.");
+    return 0;
+  });
 
   const pages = reading?.pages ?? [];
   const prompted = promptPages(pages);
@@ -217,7 +230,7 @@ export async function runAnalysis(ownerId: string, brandId: string, options: { r
   const facts = numberFacts(siteFacts, userFacts);
   const summary = { canned, siteImages: siteImages.length, imagesDescribed: described, imageCandidates: reading?.images.length ?? 0, pages: pages.length, rendered: pages.filter(page => page.via === "rendered").length, proposed, verified: siteFacts.length, userFacts: userFacts.length, notes: reading?.notes ?? [] };
   if (facts.length < MIN_FACTS) {
-    await updateBrand(ownerId, brandId, { facts, kit, canned }, ["analyzing"]);
+    await updateBrand(ownerId, brandId, { facts, kit, canned }, ["analyzing"], options.runId);
     await appendEvent(ownerId, { brandId, type: "brand_analysis_short", payload: { ...summary, code: siteError?.code ?? "site_too_thin" } });
     throw shortfall(brand, reading, siteError, siteFacts.length);
   }
@@ -234,6 +247,6 @@ export async function runAnalysis(ownerId: string, brandId: string, options: { r
   });
   canned ||= briefResult.canned;
   const brief = finishBrief(briefResult.output, { examples: brand.examples, facts, pages });
-  await updateBrand(ownerId, brandId, { facts, brief, kit, canned, status: "review" }, ["analyzing"]);
+  await updateBrand(ownerId, brandId, { facts, brief, kit, canned, status: "review" }, ["analyzing"], options.runId);
   await appendEvent(ownerId, { brandId, type: "brand_analyzed", payload: { ...summary, canned, logo: kit.origin?.logo ?? "none" } });
 }

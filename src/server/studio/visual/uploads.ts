@@ -1,7 +1,7 @@
 import sharp from "sharp";
-import { imageTreatmentSchema, LANGUAGES, postImageUpdateSchema, type Brand, type ImageTreatment, type PostResponse } from "../../../shared/studio";
+import { imageTreatmentSchema, LANGUAGES, type Brand, type ImageTreatment, type PostImageUpdateRequest, type PostResponse } from "../../../shared/studio";
 import { AppError, requireCondition } from "../../errors";
-import type { StudioUser } from "../background";
+import { logFailure, type StudioUser } from "../background";
 import { studioLive } from "../env";
 import { MAX_UPLOAD_BYTES, prepareImage } from "../brand/images";
 import { visionOutputSchema } from "../brand/vision";
@@ -57,7 +57,7 @@ async function describeUpload(ownerId: string, postId: string, brand: Pick<Brand
     schema: visionOutputSchema,
     ownerId, postId,
     canned: () => ({ images: [] }),
-  }).catch(() => null);
+  }).catch(error => { logFailure("describing an upload", { step: "upload", postId }, error); return null; });
   return cleanLabel(result?.output.images[0]?.description ?? "").slice(0, 120);
 }
 
@@ -93,8 +93,8 @@ export async function uploadPostImage(user: StudioUser, postId: string, request:
 }
 
 /** PATCH /api/studio/posts/:id/assets with `{ assetId, label?, hidden? }`: relabels a post image or leaves it off the slides. */
-export async function updatePostImage(user: StudioUser, postId: string, input: unknown): Promise<PostResponse> {
-  const { assetId, ...patch } = postImageUpdateSchema.parse(input);
+export async function updatePostImage(user: StudioUser, postId: string, input: PostImageUpdateRequest): Promise<PostResponse> {
+  const { assetId, ...patch } = input;
   const asset = await getAsset(user.id, assetId);
   requireCondition(asset?.postId === postId && (asset.kind === "photo" || asset.kind === "illustration"), "not_found", "That image does not exist.", 404);
   await updateAssetMeta(user.id, assetId, { ...(patch.label !== undefined ? { label: cleanLabel(patch.label) || "Image" } : {}), ...(patch.hidden !== undefined ? { hidden: patch.hidden } : {}) });

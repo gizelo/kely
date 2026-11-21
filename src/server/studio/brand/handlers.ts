@@ -1,6 +1,6 @@
 import type { AnalyzeBrandRequest, Asset, AssetResponse, Brand, BrandResponse, UpdateAssetRequest } from "../../../shared/studio";
 import { AppError, requireCondition } from "../../errors";
-import { runBrandStepInBackground, startableFrom, type StudioUser } from "../background";
+import { newRunId, runBrandStepInBackground, startableFrom, type StudioUser } from "../background";
 import { appendEvent, brandView, createAsset, getAsset, listAssets, requireBrand, updateAssetMeta, updateBrand } from "../store";
 import { runAnalysis, withStyle } from "./analyze";
 import { MAX_UPLOAD_BYTES, prepareImage, type ImagePurpose } from "./images";
@@ -12,8 +12,9 @@ import { MAX_UPLOAD_BYTES, prepareImage, type ImagePurpose } from "./images";
 export async function analyzeBrand(user: StudioUser, brandId: string, input: AnalyzeBrandRequest): Promise<BrandResponse> {
   const current = await requireBrand(user.id, brandId);
   const from = startableFrom(current, ["draft", "review", "ready"], "analyze");
-  await updateBrand(user.id, brandId, { status: "analyzing", error: null, ...(input.style ? { kit: withStyle(current, input.style) } : {}) }, from);
-  runBrandStepInBackground(user.id, brandId, () => runAnalysis(user.id, brandId));
+  const runId = newRunId();
+  await updateBrand(user.id, brandId, { status: "analyzing", runId, error: null, ...(input.style ? { kit: withStyle(current, input.style) } : {}) }, from);
+  void runBrandStepInBackground(user.id, brandId, runId, () => runAnalysis(user.id, brandId, { runId }));
   return { brand: await brandView(user.id, brandId) };
 }
 
@@ -62,7 +63,8 @@ export async function uploadBrandAsset(user: StudioUser, brandId: string, reques
   if (kind === "logo" && brand.kit) {
     const lightOnly = prepared.contentType !== "image/svg+xml" || !prepared.singleColour;
     const origin = brand.kit.origin ? { ...brand.kit.origin, logo: "upload" as const } : undefined;
-    updated = await updateBrand(user.id, brandId, { kit: { ...brand.kit, logo: { ...brand.kit.logo, assetId: asset.id, lightOnly }, ...(origin ? { origin } : {}) } }, ["review", "ready", "failed"]).catch(() => brand);
+    updated = await updateBrand(user.id, brandId, { kit: { ...brand.kit, logo: { ...brand.kit.logo, assetId: asset.id, lightOnly }, ...(origin ? { origin } : {}) } }, ["review", "ready", "failed"])
+      .catch(error => { if (error instanceof AppError && error.code === "invalid_state") return brand; throw error; });
   }
   await appendEvent(user.id, { brandId, type: "brand_asset_uploaded", payload: { kind, assetId: asset.id, contentType: asset.contentType, width: prepared.width, height: prepared.height } });
   return { asset, brand: updated };

@@ -1,5 +1,5 @@
 import sharp from "sharp";
-import { illustrationRequestSchema, type Asset, type Brand, type BrandKit, type IllustrationQuote, type LookId, type PostResponse, type SlideMotif } from "../../../shared/studio";
+import { type Asset, type IllustrationRequest, type Brand, type BrandKit, type IllustrationQuote, type LookId, type PostResponse, type SlideMotif } from "../../../shared/studio";
 import { AppError, requireCondition } from "../../errors";
 import type { StudioUser } from "../background";
 import { prepareImage } from "../brand/images";
@@ -94,8 +94,7 @@ const inFlight = new Set<string>();
  * POST posts/:id/illustration: one image, only on this explicit request. The result is stored as a post-scoped
  * illustration the planner can place like a photo on the next plan.
  */
-export async function generateIllustration(user: StudioUser, postId: string, input: unknown): Promise<PostResponse> {
-  const request = illustrationRequestSchema.parse(input);
+export async function generateIllustration(user: StudioUser, postId: string, request: IllustrationRequest): Promise<PostResponse> {
   const { post, brand, look, subject: proposed } = await context(user, postId);
   requireCondition(post.finalText && !["generating", "rendering"].includes(post.status), "invalid_state", "Finish the text before adding an illustration.", 409);
   requireCondition(!inFlight.has(postId), "busy", "An illustration for this post is already being made.", 409);
