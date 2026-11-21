@@ -3,22 +3,26 @@ import type { Angle } from "../../../shared/studio";
 export const VARIANT_COUNT = 3;
 
 // Greedy spread: each slot takes the candidate that adds the most new ground to the set so far.
-// A new material item matters most (it is what keeps three bodies apart), then a new purpose
-// (what happened, result, number, what went wrong, or a site fact), then founder material over site facts.
+// A new material item matters most (it is what keeps three bodies apart), then a new form (how the post is
+// built), then a new purpose (the kind of answer, or a site fact), then interview material over site facts.
+// An angle on an item already used, built in a form already used, would be a near copy and is never taken.
 // Ties go to the earlier angle, keeping the model's order as the last word.
-export const SPREAD_WEIGHTS = { newItem: 4, newPurpose: 2, interview: 1 } as const;
+export const SPREAD_WEIGHTS = { newItem: 4, newForm: 3, newPurpose: 2, interview: 1 } as const;
 
 type Slot = { angle: Angle; score: number; reasons: string[] };
 
 function bestNext(candidates: Angle[], chosen: Angle[], purposeOf: (refId: string) => string): Slot | null {
   const items = new Set(chosen.map(angle => angle.ref_id));
   const purposes = new Set(chosen.map(angle => purposeOf(angle.ref_id)));
+  const forms = new Set(chosen.map(angle => angle.form));
   let best: Slot | null = null;
   for (const angle of candidates) {
+    if (chosen.some(other => other.ref_id === angle.ref_id && other.form === angle.form)) continue;
     const purpose = purposeOf(angle.ref_id);
     const reasons: string[] = [];
     let score = 0;
     if (!items.has(angle.ref_id)) { score += SPREAD_WEIGHTS.newItem; reasons.push(`new item ${angle.ref_id}`); } else reasons.push(`shares ${angle.ref_id}`);
+    if (angle.form && !forms.has(angle.form)) { score += SPREAD_WEIGHTS.newForm; reasons.push(`new form ${angle.form}`); } else reasons.push(`repeats form ${angle.form ?? "none"}`);
     if (!purposes.has(purpose)) { score += SPREAD_WEIGHTS.newPurpose; reasons.push(`new purpose ${purpose}`); } else reasons.push(`repeats purpose ${purpose}`);
     if (angle.ref_id.startsWith("I")) { score += SPREAD_WEIGHTS.interview; reasons.push("founder answer"); }
     if (!best || score > best.score) best = { angle, score, reasons };

@@ -1,4 +1,4 @@
-import { brandStyle, LANGUAGES, PLATFORMS, type Answer, type Brand, type Post, type Question, type QuestionPurpose } from "../../../shared/studio";
+import { brandStyle, LANGUAGES, PLATFORMS, type Answer, type Brand, type Language, type Post, type Question, type QuestionPurpose } from "../../../shared/studio";
 import { speaker, styleLines } from "./style";
 
 /** One item the writer may rest a claim on: an interview answer (I<n> answers Q<n>) or a brand fact (F<n>). */
@@ -15,6 +15,14 @@ export function materialItems(post: Pick<Post, "questions" | "answers">, brand: 
     return answered(answer) ? [{ id: `I${question.id.slice(1)}`, text: answer.answer.trim(), purpose: question.purpose, question: question.question }] : [];
   });
   return [...interview, ...brand.facts.map(fact => ({ id: fact.id, text: fact.quote, purpose: "fact" as const, question: null }))];
+}
+
+/** The language the owner wrote the idea in, so the interview is asked in it; the post is still written in the brand's language. */
+export function ideaLanguage(idea: string, fallback: Language): Language {
+  if (/\p{Script=Cyrillic}/u.test(idea)) return "ru";
+  if (/[äöüß]|(?<!\p{L})(?:der|die|das|und|mit|für|ist|wir|unser\p{L}*|neue[nrs]?|nicht)(?!\p{L})/iu.test(idea)) return "de";
+  if (/\p{Script=Latin}/u.test(idea)) return fallback === "de" && !/(?<!\p{L})(?:the|and|our|with|new|for|is)(?!\p{L})/iu.test(idea) ? "de" : "en";
+  return fallback;
 }
 
 export function skippedQuestions(post: Pick<Post, "questions" | "answers">): Question[] {

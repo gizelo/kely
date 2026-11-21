@@ -2,6 +2,69 @@
 
 Area: `src/server/studio/visual/`, `src/components/studio/visual/`. Branch `revival/studio`, nothing committed.
 
+# Update 2026-11-21: "With pictures" and Kely choosing the visuals
+
+Robert's principle: the post's design, its pictures and its visual style are Kely's job, continuing what the business already has. The founder is not asked to supply pictures.
+
+## What changed
+
+- **The checkbox.** "With pictures" sits next to the variant choice and is on by default.
+  - It is saved on the post as `studio_post.with_pictures` (migration `021_studio_with_pictures.sql`, applied to `kely_revival` and recorded in `kely_schema_migration`).
+  - It is sent with `POST posts/:id/choose`. Choosing the already chosen variant with only `withPictures` changes the setting and keeps the edited text; this is allowed until slides exist.
+- **Pictures on.**
+  - The planner gets the post's own uploads and the brand and site images whose label matches the text.
+  - An image slide can name a listed picture, or `"NEW"` with a one-line subject (`picture`). For `"NEW"`, code makes an illustration through `createIllustration` and the existing spend guard: a labelled placeholder unless `KELY_STUDIO_IMAGES_LIVE=true`.
+  - At most 2 new pictures go in a carousel and 1 on a single slide. The cap is enforced in the plan check and again when the pictures are made.
+  - A carousel without any image slide fails the plan check, so the shortening call adds one.
+  - An image slide whose illustration fails is dropped while the carousel keeps at least three slides. Nothing is retried.
+  - Illustrations from an earlier plan are offered for reuse ("made for this post earlier") instead of new ones.
+- **Pictures off.** The image archetype is not in the plan schema at all: type and code-drawn graphics only.
+- **Nothing about visuals is asked.**
+  - The slides panel keeps only a small "Add your own photo" link. There is no label and no photo/screenshot choice.
+  - An upload without a label is described by one vision call. It uses `visionOutputSchema` and `STUDIO_MODELS.vision`; `brand/vision.ts` is unchanged.
+  - Photo or screenshot is decided in code: screen words in the description, or a mostly flat-colour thumbnail (`looksLikeScreenshot`).
+  - The illustration price/accept control is gone from the panel. Its endpoints stay. The unused `illustration-offer.tsx` component is left in place, because deleting code needs Robert's "да".
+- **No caveat-only slides.** The planner prompt now says conditions, fees, limits, requirements and eligibility are never a slide's point. At most one short caveat line may appear on one slide, as a cover sub, a number body, an image caption or a cta body.
+- **Length note.** `variant.draft.length_note` shows under the variant label: "Shorter than your Medium length: …".
+
+## Checked
+
+Four plans ran through the API of the running server on 3130 as my test user. Image calls were not live there (`live: false`). Text spend was **$0.0189** for 4 plan calls, with no shortening needed.
+
+**The posts**
+- Robert's text from post `3d9a1f92` (read only, nothing written to his post or brand) on my Girex Walk brand, which has the site images;
+- the Chocolatin Labs copy, a warm non-tech brand with no site images, with text quoted from its site.
+
+Each ran with the checkbox on and off. Sheets: `output/studio/visual/with-pictures/on-sheet.png` and `off-sheet.png`; the placeholder alone is `placeholder.png`. All checks were clean.
+
+**My verdict**
+- **On, Girex.** Cover, a content list ("Stablecoins in one app"), an image slide with a site picture, then the closing slide.
+  - The caveats shrank to one caption line under the image.
+  - The picture is the one labelled "Your card. You're in control.". On my test brand that label is the site's page text and the picture is abstract blue light. Robert's brand has vision descriptions, which is why his post got the real card. With page-text labels the choice is only as good as the label.
+- **On, Chocolatin.** Cover, then a new illustration ("A ribbon rosette beside a dog silhouette", a placeholder here), a number slide and a closing quote.
+  - The picture slide replaced one of the two number slides. Flirt's result moved into the caption, which is a slight loss of punch.
+- **Off.** Pure type and graphics, as asked.
+  - Girex: the caveats became one cover sub line, and the second list carries what the app shows.
+  - Chocolatin: two number slides pair "2nd" with the class size ("19 junior males"), which reads as two statistics; acceptable but not ideal.
+- **No slide is made of caveats** in any of the four plans. Robert's "Card balance and access" slide does not recur.
+
+## Still open
+
+- Generated illustrations are still unseen from the real model. The three-image live test (≈$0.15–0.20, up to $0.73 reserved) waits for Robert to run the command from the previous round or to allow it in my session.
+- With pictures on and image calls live, every "Plan slides again" can make up to two new illustrations, up to $0.48 reserved, unless the planner reuses earlier ones.
+- `looksLikeScreenshot` is a heuristic; it was correct on the four test images.
+
+## Contract changes (this round)
+
+- **Migration** `021_studio_with_pictures.sql`: `studio_post.with_pictures boolean NOT NULL DEFAULT true`. `store.ts` maps it as `withPictures` (additive edit).
+- **`src/shared/studio.ts`:**
+  - `postSchema.withPictures` (default true);
+  - `chooseRequestSchema.withPictures?`;
+  - `slideSpecSchema.art.illustration?`, the subject of a generated picture.
+- **Planner output.** The top-level `illustration` field is removed. Image slides gain `picture`, and `photo` may be `"NEW"`. The plan input says pictures `on` or `off`.
+- **Uploads.** `POST posts/:id/assets` now takes `label` and `treatment` as optional; Kely fills both. Uploads also record `labelBy`.
+- **Spend steps.** New step names are `slide_illustration` (image) and `post_image_describe` (vision).
+
 # Update 2026-11-19 (evening): graphics, photos, illustrations
 
 Robert's walkthrough verdict was "decent layout, nothing visual". This round adds three layers. The model still emits no HTML, CSS, SVG or coordinates: it only names a motif and icons from enumerated lists and writes a one-line illustration subject.

@@ -133,7 +133,8 @@ export const postStatusSchema = z.enum(["draft", "questions_ready", "generating"
 export type PostStatus = z.infer<typeof postStatusSchema>;
 export const POST_IN_PROGRESS: readonly PostStatus[] = ["generating", "rendering"];
 
-export const questionPurposeSchema = z.enum(["what_happened", "result", "number", "what_went_wrong"]);
+/** The last four came with gap-driven questions: what exactly the post is about, a concrete detail of it, who it is for, what readers should do. */
+export const questionPurposeSchema = z.enum(["what_happened", "result", "number", "what_went_wrong", "subject", "detail", "who_for", "next_step"]);
 export type QuestionPurpose = z.infer<typeof questionPurposeSchema>;
 
 export const questionIdSchema = z.string().regex(/^Q[1-9]$/u);
@@ -143,6 +144,10 @@ export const questionSchema = z.object({
   question: required(600),
   purpose: questionPurposeSchema,
   use: required(400),
+  /** Short answers the owner can tap instead of typing; only where the plausible answers are few and known. */
+  options: z.array(required(80)).max(4).optional(),
+  /** Must be answered before variants can be written; questions from before this field can still be skipped. */
+  required: z.boolean().optional(),
 }).strict();
 export type Question = z.infer<typeof questionSchema>;
 
@@ -168,6 +173,10 @@ export type AngleCheck = z.infer<typeof angleCheckSchema>;
 export const angleIdSchema = z.string().regex(/^A[1-9][0-9]?$/u);
 export const materialRefSchema = z.string().regex(/^[IF][1-9][0-9]?$/u);
 
+/** How a post is built, so three variants differ in structure and not only in their first line. */
+export const angleFormSchema = z.enum(["story", "steps", "result_first", "problem_solution", "detail_zoom", "opinion"]);
+export type AngleForm = z.infer<typeof angleFormSchema>;
+
 export const angleSchema = z.object({
   id: angleIdSchema,
   idea: required(600),
@@ -180,6 +189,7 @@ export const angleSchema = z.object({
   passed: z.boolean(),
   kept: z.boolean(),
   keep_note: line(300),
+  form: angleFormSchema.optional(),
 }).strict();
 export type Angle = z.infer<typeof angleSchema>;
 
@@ -190,6 +200,8 @@ export const draftSchema = z.object({
   voice_note: line(600),
   /** Set when the post stayed below the brand's length setting because the material could not carry more; shown to the owner. */
   length_note: line(400).optional(),
+  /** Set on every variant of a set with fewer than three: the material did not carry more distinct posts. */
+  set_note: line(300).optional(),
 }).strict();
 export type Draft = z.infer<typeof draftSchema>;
 
@@ -315,7 +327,12 @@ export const slideSpecSchema = z.object({
   slots: z.record(z.string().regex(/^[a-z][a-z0-9]{0,19}$/u), z.union([line(400), z.array(line(400)).max(8)])),
   image: z.object({ assetId: id, alt: line(300), focus: line(40).optional(), treatment: imageTreatmentSchema.optional() }).strict().optional(),
   /** Enumerated graphic choices; absent on plans made before graphics existed, which then get a motif from the post id. */
-  art: z.object({ motif: slideMotifSchema.optional(), icons: z.array(slideIconSchema).max(5).optional() }).strict().optional(),
+  art: z.object({
+    motif: slideMotifSchema.optional(),
+    icons: z.array(slideIconSchema).max(5).optional(),
+    /** Subject of the illustration Kely generated for this image slide. */
+    illustration: line(120).optional(),
+  }).strict().optional(),
 }).strict().superRefine((slide, context) => {
   for (const issue of slotIssues(slide)) context.addIssue({ code: "custom", path: ["slots", issue.slot], message: issue.problem });
 });
@@ -435,6 +452,8 @@ export const postSchema = z.object({
   slides: slidePlanSchema.nullable(),
   error: stepErrorSchema.nullable(),
   canned: z.boolean(),
+  /** "With pictures" at variant choice: brand and site images and generated illustrations may go on the slides. */
+  withPictures: z.boolean().default(true),
   createdAt: timestamp,
   updatedAt: timestamp,
 }).strict();
@@ -516,7 +535,8 @@ export type AnswersRequest = z.infer<typeof answersRequestSchema>;
 export const generateRequestSchema = z.object({}).strict();
 export type GenerateRequest = z.infer<typeof generateRequestSchema>;
 
-export const chooseRequestSchema = z.object({ variantId: id }).strict();
+/** Choosing the already chosen variant with only `withPictures` changes the setting and keeps the edited text. */
+export const chooseRequestSchema = z.object({ variantId: id, withPictures: z.boolean().optional() }).strict();
 export type ChooseRequest = z.infer<typeof chooseRequestSchema>;
 
 export const textRequestSchema = z.object({ text: required(10000) }).strict();

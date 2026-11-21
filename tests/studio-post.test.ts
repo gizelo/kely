@@ -3,31 +3,36 @@ import test from "node:test";
 import { z } from "zod";
 import { AppError } from "../src/server/errors";
 import type { ModelCall } from "../src/server/studio/openai";
-import type { Angle, CritiqueSpan } from "../src/shared/studio";
+import type { Angle, AngleForm, CritiqueSpan } from "../src/shared/studio";
 import { normalisedEditDistance } from "../src/server/studio/post/measure";
 import { selectAngles } from "../src/server/studio/post/select";
 import { withStyleSpans } from "../src/server/studio/post/pipeline";
 import { applySpans } from "../src/server/studio/post/spans";
 
 const check = { specific: true, specific_reason: "", grounded: true, grounded_reason: "", duplicate: false, duplicate_of: "", duplicate_reason: "" };
-const angle = (id: string, ref_id: string, passed = true): Angle => ({
-  id, idea: id, hook: id, ref_id, ref_quote: "q", takeaway: "t", missing: "", check: { ...check, specific: passed }, passed, kept: false, keep_note: "",
+const angle = (id: string, ref_id: string, form: AngleForm, passed = true): Angle => ({
+  id, idea: id, hook: id, ref_id, ref_quote: "q", takeaway: "t", missing: "", check: { ...check, specific: passed }, passed, kept: false, keep_note: "", form,
 });
 const purposes: Record<string, string> = { I1: "what_happened", I2: "result", I3: "number", I4: "what_went_wrong" };
 const purposeOf = (ref: string) => purposes[ref] ?? "fact";
 
 test("angle selection spreads across answers and purposes instead of taking the first three that passed", () => {
-  const angles = [angle("A1", "I1"), angle("A2", "I1"), angle("A3", "I1"), angle("A4", "F1"), angle("A5", "I3"), angle("A6", "I2")];
+  const angles = [angle("A1", "I1", "story"), angle("A2", "I1", "steps"), angle("A3", "I1", "opinion"), angle("A4", "F1", "story"), angle("A5", "I3", "result_first"), angle("A6", "I2", "detail_zoom")];
   const { kept } = selectAngles(angles, purposeOf);
   assert.deepEqual(kept.map(item => item.ref_id), ["I1", "I3", "I2"]);
-  assert.match(kept[1].keep_note, /^slot 2: passed; new item I3, new purpose number/u);
+  assert.match(kept[1].keep_note, /^slot 2: passed; new item I3, new form result_first, new purpose number/u);
 });
 
 test("angle selection fills missing slots with non-specific angles and says so", () => {
-  const angles = [angle("A1", "I1"), angle("A2", "I2", false), angle("A3", "I1")];
+  const angles = [angle("A1", "I1", "story"), angle("A2", "I2", "steps", false), angle("A3", "I1", "opinion")];
   const { kept, angles: marked } = selectAngles(angles, purposeOf);
   assert.deepEqual(kept.map(item => item.id), ["A1", "A3", "A2"]);
   assert.match(marked.find(item => item.id === "A2")!.keep_note, /FAILED the specificity check/u);
+});
+
+test("an angle on a used item in a used form is a near copy and is left out, even if the set stays short", () => {
+  const { kept } = selectAngles([angle("A1", "I1", "story"), angle("A2", "I1", "story"), angle("A3", "I2", "story")], purposeOf);
+  assert.deepEqual(kept.map(item => item.id), ["A1", "A3"]);
 });
 
 const span = (id: string, text: string, replacement: string | null): CritiqueSpan => ({
@@ -94,4 +99,12 @@ test("an unavailable model is asked once more on the step's fallback; a request 
     throw new AppError("model_http_error", "The model provider returned HTTP 400.", 502);
   }), /HTTP 400/u);
   assert.deepEqual(asked, ["gpt-6-luna"]);
+});
+
+test("required questions need a non-empty answer before writing; older questions can still be skipped", async () => {
+  const { unansweredRequired } = await import("../src/server/studio/post/handlers");
+  const question = (id: string, required?: boolean) => ({ id, question: "q", purpose: "subject" as const, use: "u", ...(required ? { required } : {}) });
+  const fresh = [question("Q1", true), question("Q2", true), question("Q3", true)];
+  assert.deepEqual(unansweredRequired({ questions: fresh, answers: [{ questionId: "Q1", answer: "Cards" }, { questionId: "Q2", answer: "  " }] }).map(item => item.id), ["Q2", "Q3"]);
+  assert.equal(unansweredRequired({ questions: [question("Q1"), question("Q2")], answers: [{ questionId: "Q1", answer: "", skipped: true }] }).length, 0);
 });

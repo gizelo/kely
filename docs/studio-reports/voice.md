@@ -260,3 +260,107 @@ On the thin kennel material, the expansion did not pad: the posts stayed short a
 - Thin material now produces honest short posts with a note. Most variants on four short answers end up below the floor, so the real fix is better interview answers.
 - `short_reason` is in English, like the rest of the studio UI.
 - The friend/family net covers common words in en/de/ru only; the prompt rule carries the rest.
+
+## Round 3: three required questions, one caveat sentence, distinct variants (2026-11-21)
+
+**Why.** On Robert's own post (Girex, Instagram, idea «Фича с картами») all four questions were too heavy ("What real number best captures the work or timeline behind bringing the Girex card to users…?"), so he skipped them. The three variants were then near copies built from the same site facts, and each carried a paragraph of caveats.
+
+### What changed
+
+- **Interview** (`post/prompts.ts` `questionsPrompt`, `post/pipeline.ts` `writeQuestions`):
+  - Exactly three questions. Kely chooses them by gap: given the facts, the brief, the job and the idea, what it cannot work out itself for the best post of this kind.
+  - Substance only: what is new, how it works, who it is for, what happened, a figure, a result, the next step. Never visuals, format, length, tone or wording, and never what the facts already answer.
+  - A short or vague idea makes the first question pin down what the post is about.
+  - Each question asks for one thing and is answerable in one or two sentences. "What best captures", "how would you describe" and multi-part questions are named as wrong.
+  - The fixed four purposes no longer drive the questions. The purpose list grew by `subject`, `detail`, `who_for` and `next_step`, and the model picks what the gap needs.
+  - `options` (two to four tappable answers) only where the plausible answers are few and known from the facts, never as guesses at numbers, dates, events or results.
+  - The questions are asked in the language of the idea (`ideaLanguage` in `post/material.ts`: Cyrillic → Russian, German markers → German, otherwise English or the brand language). The post is still written in the brand's language.
+- **Required answers**:
+  - New questions carry `required: true`.
+  - `POST posts/:id/answers` refuses `skipped` for a required question (`answer_required`, 400).
+  - `POST posts/:id/generate` refuses while a required question has no non-empty answer (`answers_required`, 409).
+  - Old posts (questions without `required`, skips included) keep the old rules and keep working.
+- **Panel** (`questions-panel.tsx`):
+  - For required questions: no "I don't know this one" control, and the placeholder reads "A sentence or two is enough".
+  - `options` are shown as chips that fill the field and save.
+  - "Write three variants" stays disabled with "Answer N more questions to continue" until all three are filled. Old posts look as before.
+  - The chip styles are inline, so the shared `post.module.css` is untouched.
+- **Caveats** (writer, draft and critic prompts): legal, eligibility, verification and fee caveats take at most one sentence in the whole post, at the end, and are never repeated. Only the caveats this post's claims need are kept. A brand constraint of that kind counts toward the one sentence. The critic flags extra caveat sentences as `off_style`, so the rewrite removes them.
+- **Variety** (`post/prompts.ts`, `post/select.ts`):
+  - Every angle now has a `form`: `story`, `steps`, `result_first`, `problem_solution`, `detail_zoom` or `opinion`, with at least four different forms across the list.
+  - Selection scores a new form at +3 (new item +4, new purpose +2, interview +1). An angle on an item already used, in a form already used, is never taken.
+  - Each draft is told how it must be built and what the other two open with and how they are built, so it does not open or build the same way.
+  - If fewer than three distinct angles remain, the set has fewer variants, and every variant carries `draft.set_note`: "Kely found material for 2 distinct posts; a third would have repeated them. More detail in the answers gives more choice."
+
+### Contract changes (additive, `src/shared/studio.ts`)
+
+- `questionPurposeSchema` gains `subject`, `detail`, `who_for` and `next_step`.
+- `questionSchema` gains `options?: string[]` (max 4, ≤80 characters) and `required?: boolean`.
+- New `angleFormSchema` / `AngleForm`, and `angleSchema.form?`.
+- `draftSchema.set_note?` (≤300 characters).
+- New API error codes: `answer_required` (400) and `answers_required` (409).
+- **For the card** (variants panel, not built here): when `variant.draft.set_note` is set, show it once above the variants. A set may hold fewer than three variants.
+
+### Live check
+
+Run through a one-off script in my scratchpad against `kely_revival`, calling the real `prepareQuestions`, `saveAnswers` and `generateVariants`. The dev server on 3130 was not touched.
+
+**Girex test brand** (`2f9a687a…`, English, company voice), Instagram, launch, idea «Фича с картами». The questions came back in Russian, all required:
+
+1. (subject) Какая именно новая функция карты Girex запускается сейчас?
+2. (detail) Как эта функция работает для пользователя?
+3. (next_step) Где пользователи могут найти или включить эту функцию в Girex?
+
+Answers (short, as an owner would type them): «Теперь карту можно пополнить прямо с баланса USDT и платить через Apple Pay и Google Pay.» / «Создаёшь карту в приложении, переводишь на неё USDT с основного баланса, добавляешь в Apple Pay или Google Pay и платишь телефоном.» / «В приложении Girex, вкладка «Карты».»
+
+Variants (overlap: trigram Jaccard 0.075, no shared sentences):
+
+```text
+Variant 1 (I1, result_first, 69 words)
+Girex cards can now be funded with USDT and used to pay by phone.
+Fund your card directly from your Girex USDT balance and use Apple Pay or Google Pay for everyday purchases. Your card has a separate balance from your main account.
+You can also see card payments and transaction history in the app.
+Wallet support depends on the card; eligibility, fees, top-up limits and other restrictions apply.
+
+Variant 2 (I2, steps, 72 words)
+Create a Girex card, fund it with USDT, and add it to your phone wallet.
+1. Create a card in the Girex app.
+2. Transfer USDT from your main balance to your separate card balance.
+3. Add the card to Apple Pay or Google Pay.
+4. Pay by phone for everyday purchases.
+Identity verification is required for financial access; wallet support depends on the card, and eligibility, fees, limits and restrictions apply.
+
+Variant 3 (I3, steps, 69 words)
+The new Girex card feature starts in the Cards tab.
+Your card has a separate balance for everyday purchases. You can pay online and see your card payments and transaction history in the app.
+If you need to, you can also block your card in the app.
+Open the Cards tab in Girex to manage your card.
+Identity verification is required before financial access; eligibility, fees and restrictions apply.
+```
+
+**My verdict.**
+
+- The questions are what a busy owner can answer in a line, in his language, and none asks about visuals or tone. They are a little generic, though. Q3 asks where the feature lives, which a writer could also leave as "in the app". No question offered tappable options: the facts list the card's abilities (USDT top-up, Apple Pay and Google Pay, blocking the card), and "which of these is new?" would have been a good chip question. The prompt allows it but did not get it.
+- The caveats are fixed: each post has one caveat sentence, at the end, instead of a paragraph.
+- Variety is much better than Robert's run: each post rests on a different answer, they open differently, and variant 2 is a real numbered how-to. But variants 1 and 3 both lean on the same site facts (separate balance, transaction history), and variant 3 is labelled `steps` without being built as steps. On three short answers that is about the ceiling.
+- Lengths are 69–72 words against Instagram medium (60–140), so no expansion was needed.
+
+**Non-tech brand: Chocolatin Labs** (Labrador kennel, English, founder voice), LinkedIn, launch, idea "New litter".
+
+- Questions: "What exactly is new about this litter?" / "What is one detail about the litter you'd like me to share, such as how many puppies were born or their colours?" / "What should interested readers do next to learn more about this litter?"
+- Test answers: "It's Bacione's first litter, with our female Luna, born on 3 November." / "Seven puppies: four chocolate and three black." / "Write to us through the contact form on the site to join the waiting list."
+- Forms `story` (99 words), `result_first` (92) and `opinion` (138); trigram Jaccard 0.124; no shared sentences.
+- Variant 1 opens "Bacione's first litter, with my Luna, was born on 3 November."; variant 2 opens "Seven puppies: four chocolate and three black."; variant 3 opens "My aim at Chocolatin Labs is to breed healthy, balanced Labradors."
+- Two variants are under LinkedIn's 120 words and carry a length note, for example "The material gives the litter's size and colours but no further details about the individual puppies, so there is not enough for 120 words without filler."
+- Verdict: distinct and truthful. To reach the length, though, the expansion pulled in kennel history from the site (the first Labrador in 2014, the first litter in 2020), which is true but beside the point of a litter announcement.
+
+### Spend
+
+USD **0.1097** for both posts: questions, angles, filter, drafts, critique, rewrites and expansions. Total studio spend went from $1.0198 to $1.1484 over the same time, with other sessions spending too.
+
+### Still weak
+
+- Options are allowed but did not appear in either run; the model tends to give none. If Robert wants chips more often, the next step is to say explicitly when the facts list several products or features.
+- A three-word idea still gets fairly generic questions ("What exactly is new…"). They are answerable, but they do not yet use the site's named features.
+- A form label does not guarantee the build: one `steps` variant was plain paragraphs.
+- On thin answers the expansion reaches for loosely related site facts rather than staying short.

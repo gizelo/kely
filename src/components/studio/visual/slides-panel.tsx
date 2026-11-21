@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import { ARCHETYPE_SLOTS, type LookId, type SlideCheck, type SlideSpec } from "../../../shared/studio";
 import { studioApi } from "../api";
 import type { PostPanelProps } from "../types";
-import { IllustrationOffer } from "./illustration-offer";
 import { PostImages } from "./post-images";
 import styles from "./visual.module.css";
 
@@ -127,7 +126,7 @@ export function SlidesPanel({ post, busy, update }: PostPanelProps) {
           <div className="studio-actions">
             <button className="button primary" disabled={locked} onClick={() => render({})}>Design slides</button>
           </div>
-          <div style={{ marginTop: 20 }}><PostImages post={post} disabled={locked} update={update} /></div>
+          {post.withPictures && <div style={{ marginTop: 16 }}><PostImages post={post} disabled={locked} update={update} /></div>}
         </>
       )}
       {rendering && <p role="status" className="studio-muted">{plan ? "Rendering slides…" : "Planning and rendering slides…"}</p>}
@@ -208,8 +207,7 @@ export function SlidesPanel({ post, busy, update }: PostPanelProps) {
               <button className="button secondary" disabled={locked} onClick={() => render({ replan: true })}>Plan slides again</button>
             </div>
 
-            <PostImages post={post} disabled={locked} update={update} />
-            <IllustrationOffer post={post} disabled={locked} update={update} />
+            {post.withPictures && <PostImages post={post} disabled={locked} update={update} />}
           </div>
         </div>
       )}
