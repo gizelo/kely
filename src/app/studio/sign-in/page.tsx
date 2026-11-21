@@ -1,11 +1,14 @@
 import { redirect } from "next/navigation";
-import { StudioAuthForm } from "@/components/studio/auth-form";
+import { AccountScreen } from "@/components/studio/onboarding/account";
 import { studioSignupEnabled } from "@/server/studio/env";
 import { studioUser } from "../session";
 
 export const dynamic = "force-dynamic";
 
-export default async function StudioSignInPage() {
-  if (await studioUser()) redirect("/studio");
-  return <StudioAuthForm mode="sign-in" signupEnabled={studioSignupEnabled()} />;
+const siteParam = (value: string | string[] | undefined) => (typeof value === "string" && value.length <= 2000 ? value : null);
+
+export default async function StudioSignInPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const site = siteParam((await searchParams).site);
+  if (await studioUser()) redirect(site ? `/studio/brand/new?site=${encodeURIComponent(site)}` : "/studio");
+  return <AccountScreen mode="sign-in" site={site} signupEnabled={studioSignupEnabled()} />;
 }

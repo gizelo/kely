@@ -1,4 +1,5 @@
-import { brandStyle, LANGUAGES, PLATFORMS, type Answer, type Brand, type Language, type Post, type Question, type QuestionPurpose } from "../../../shared/studio";
+import { brandStyle, LANGUAGES, PLATFORMS, type Answer, type Brand, type BrandFact, type Language, type Post, type Question, type QuestionPurpose } from "../../../shared/studio";
+import { comparable } from "../brand/quotes";
 import { speaker, styleLines } from "./style";
 
 /** One item the writer may rest a claim on: an interview answer (I<n> answers Q<n>) or a brand fact (F<n>). */
@@ -15,6 +16,26 @@ export function materialItems(post: Pick<Post, "questions" | "answers">, brand: 
     return answered(answer) ? [{ id: `I${question.id.slice(1)}`, text: answer.answer.trim(), purpose: question.purpose, question: question.question }] : [];
   });
   return [...interview, ...brand.facts.map(fact => ({ id: fact.id, text: fact.quote, purpose: "fact" as const, question: null }))];
+}
+
+/**
+ * Option labels whose source text really occurs in the cited fact (claim or quote) or in the idea; the rest are dropped,
+ * so a tappable answer can never be a fact the model made up. Labels are de-duplicated and at most four are kept.
+ */
+export function groundedOptions(options: { label: string; source: string; source_text: string }[], facts: Pick<BrandFact, "id" | "claim" | "quote">[], idea: string): string[] {
+  const seen = new Set<string>();
+  const kept: string[] = [];
+  for (const option of options) {
+    const label = option.label.replace(/\s+/gu, " ").trim().slice(0, 80);
+    const evidence = comparable(option.source_text);
+    const source = option.source.trim().toUpperCase();
+    const fact = facts.find(item => item.id === source);
+    const where = source === "IDEA" ? comparable(idea) : fact ? comparable(`${fact.claim}\n${fact.quote}`) : "";
+    if (!label || evidence.length < 3 || !where.includes(evidence) || seen.has(label.toLowerCase())) continue;
+    seen.add(label.toLowerCase());
+    kept.push(label);
+  }
+  return kept.slice(0, 4);
 }
 
 /** The language the owner wrote the idea in, so the interview is asked in it; the post is still written in the brand's language. */

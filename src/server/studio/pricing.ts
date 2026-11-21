@@ -63,10 +63,12 @@ export type ImageModel = keyof typeof IMAGE_PRICES;
 export type ImageUsage = { text_input_tokens: number; image_input_tokens: number; output_tokens: number };
 
 /**
- * Reserved per image before the call. No output cap can be sent with an image request, so this bound is set well above
- * the token counts reported for medium quality (about 1,500 at 1024x1024) and above gpt-image-2's high-quality images.
+ * Reserved per image before the call. No output cap can be sent with an image request, but the output token count is
+ * set by size and quality: three live 1536x1024 medium calls on 2026-11-21 each reported exactly 1,132. The bound
+ * leaves about twice that, so a change in the provider's count shows up as a settled cost above estimate, not a
+ * refused call.
  */
-export const IMAGE_WORST_CASE_OUTPUT_TOKENS = 8_000;
+export const IMAGE_WORST_CASE_OUTPUT_TOKENS = 2_400;
 
 export function imageCostMicros(model: ImageModel, usage: ImageUsage): number {
   const price = IMAGE_PRICES[model];

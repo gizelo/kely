@@ -5,7 +5,7 @@ import { callModel, STUDIO_MODELS } from "../openai";
 import { heartbeat, logFailure } from "../background";
 import { appendEvent, createAsset, listAssets, readAssetBytes, requireBrand, StaleRun, updateBrand } from "../store";
 import { cannedBrief, cannedFacts } from "./canned";
-import { cleanLabel, prepareImage } from "./images";
+import { cleanLabel, prepareImage } from "../media/images";
 import { describeSiteImages } from "./vision";
 import { buildKit } from "./kit";
 import { SafeFetcher } from "./net";
@@ -39,18 +39,18 @@ async function storeLogo(ownerId: string, brandId: string, bytes: Buffer): Promi
   const hash = createHash("sha256").update(prepared.bytes).digest("hex");
   const lightOnly = prepared.contentType !== "image/svg+xml" || !prepared.singleColour;
   for (const existing of await listAssets(ownerId, { brandId })) {
-    if (existing.kind !== "logo" || existing.meta.label !== "site" || existing.sizeBytes !== prepared.bytes.length) continue;
+    if (existing.kind !== "logo" || existing.meta.source !== "site" || existing.sizeBytes !== prepared.bytes.length) continue;
     const stored = await readAssetBytes(ownerId, existing.id).catch(() => null);
     if (stored && createHash("sha256").update(stored.bytes).digest("hex") === hash) return { assetId: existing.id, lightOnly };
   }
   await heartbeat();
-  const asset = await createAsset(ownerId, { brandId, kind: "logo", contentType: prepared.contentType, bytes: prepared.bytes, meta: { width: prepared.width, height: prepared.height, label: "site" } });
+  const asset = await createAsset(ownerId, { brandId, kind: "logo", contentType: prepared.contentType, bytes: prepared.bytes, meta: { width: prepared.width, height: prepared.height, source: "site" } });
   return { assetId: asset.id, lightOnly };
 }
 
 /** An uploaded logo wins over anything found on the site. */
 async function chooseLogo(ownerId: string, brandId: string, candidates: LogoCandidate[]): Promise<{ assetId: string; lightOnly: boolean; origin: "site" | "upload" } | null> {
-  const uploads = (await listAssets(ownerId, { brandId })).filter(asset => asset.kind === "logo" && asset.meta.label === "upload");
+  const uploads = (await listAssets(ownerId, { brandId })).filter(asset => asset.kind === "logo" && asset.meta.source === "upload");
   const upload = uploads.at(-1);
   if (upload) {
     const lightOnly = upload.contentType !== "image/svg+xml" || !(await readAssetBytes(ownerId, upload.id)).bytes.toString("utf8").includes("currentColor");
@@ -212,9 +212,7 @@ export async function runAnalysis(ownerId: string, brandId: string, options: { r
   if (prompted.reduce((sum, page) => sum + page.text.length, 0) >= MIN_TEXT_FOR_MODEL) {
     const result = await callModel({
       step: "brand_facts",
-      model: STUDIO_MODELS.brief.model,
-      effort: STUDIO_MODELS.brief.effort,
-      maxOutputTokens: 12_000,
+      ...STUDIO_MODELS.facts,
       messages: factsMessages({ name: brand.name, language: brand.language, home: reading!.home, pages: prompted }),
       schema: factsOutputSchema,
       ownerId, brandId,
@@ -237,9 +235,7 @@ export async function runAnalysis(ownerId: string, brandId: string, options: { r
 
   const briefResult = await callModel({
     step: "brand_brief",
-    model: STUDIO_MODELS.brief.model,
-    effort: STUDIO_MODELS.brief.effort,
-    maxOutputTokens: STUDIO_MODELS.brief.maxOutputTokens,
+    ...STUDIO_MODELS.brief,
     messages: briefMessages({ name: brand.name, language: brand.language, facts, examples: brand.examples }),
     schema: briefOutputSchema,
     ownerId, brandId,

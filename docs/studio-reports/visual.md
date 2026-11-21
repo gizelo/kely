@@ -2,6 +2,60 @@
 
 Area: `src/server/studio/visual/`, `src/components/studio/visual/`. Branch `revival/studio`, nothing committed.
 
+# Update 2026-11-21 (later): live illustrations, switched on for local development
+
+## The three live images
+
+Robert approved three images, and the orchestrating session ran them with my script, which calls the real `generateIllustration` path. Results are in `output/studio/visual/illustration-live/`: `sheet.png`, `summary.json`, the raw images and a slide in each look.
+
+**Measured.** All three calls took 6.7–7.5 s and used `gpt-image-2.6-flare` at 1536×1024, medium quality.
+
+| Case | Input tokens | Output tokens | Cost |
+|---|---|---|---|
+| Girex card | 160 | 1,132 | $0.0348 |
+| Chocolatin Labs rosettes | 173 | 1,132 | $0.0348 |
+| House of Smile, calm curve | 177 | 1,132 | $0.0348 |
+
+The output count is identical in all three, so it is fixed by size and quality. Each call's reserve was $0.242.
+
+**My verdict, image by image**
+- **Chocolatin Labs.** Two orange paper rosettes on a cream satin ribbon: the best of the three. The palette is exact, there is no text, and it looks crafted rather than generic. It works in all three looks and holds up next to the type.
+- **House of Smile.** A sage paper curve with a glass bead resting on it, in front of a pale disc: calm and on-palette, an abstract that fits "we take more time". It edges towards the polished 3D-render look of AI stock, but it is restrained enough to use.
+- **Girex.** A blue card and a phone in a flat 3D icon style, in brand blue on black. It is clean, but the phone shows a pair of **scales**: the model drew "balance" in the subject ("a simple balance symbol") as the justice symbol. That is a wrong idea on a payments slide. The subject is to blame, not the prompt template.
+- **Across all three:** brand colours held, there are no letters, pseudo-letters or logos, and the 1536×1024 frame crops cleanly into the photo frame of every look.
+
+They are good enough to switch on for Robert. The one failure is guarded against below.
+
+## Changes
+
+**Reserve.** `IMAGE_WORST_CASE_OUTPUT_TOKENS` in `pricing.ts` went from 8,000 to 2,400, about twice the measured 1,132.
+- The reserve per image falls from $0.242 to about $0.077: 2,400 × $30 per 1M, plus at most $0.005 for the prompt.
+- I kept a 2× margin rather than a tight bound because a change in the provider's token count should show up as a settled cost above the estimate, not as a refused call.
+- The price table itself is unchanged; the three settled costs match it to the micro-dollar.
+
+**Picture subjects** (`plan.ts`)
+- The planner's `picture` line must now be English and must name concrete visible objects and how they sit, such as "two orange prize rosettes on a cream ribbon".
+- It must never ask for symbols, icons, charts, screens or app interfaces, text or numbers, people or hands.
+- It must avoid words with a second, more drawable meaning, turning an account total into "a small stack of coins".
+- `pictureProblems` checks the line in code against two lists: words with a double meaning (balance, bank, cloud, key, bridge, scale(s) and a few more) and words for things the image must not show (symbol, icon, chart, screen, app, text, number, person, …), plus any digit.
+- A hit becomes a plan issue, so the existing single shortening call rewrites the line. If it is still wrong after that, the step fails as before.
+- The Girex subject now fails the check (test added).
+
+**Reuse on "Plan slides again."** When the post already has an illustration and the new plan asks for `"NEW"` without using it, the plan check sends it back to reuse the existing one. The canned planner reuses it too.
+- Verified by a unit test through `planSlides` in canned mode.
+- Verified live, $0.0053: one "Plan slides again" on the Chocolatin test post (`60e430d6`) kept 1 illustration before and after, with the existing one on slide 3.
+
+**Dev switch.** `node scripts/studio-dev.mjs --live --images` sets `KELY_STUDIO_IMAGES_LIVE=true`. `--images` without `--live` stops with an error. Without `--images` the flag is set to `false` explicitly, so a value in `.env.local` cannot turn image calls on. The start-up line says which mode is on.
+
+**Spend this round:** $0.0053 in text calls; no image calls from this session.
+
+**Not done here.** These need the owner or the orchestrator, because Claude configuration is not changed on another session's request:
+- a `studio-live-images` entry in `.claude/launch.json` (`runtimeArgs: ["scripts/studio-dev.mjs", "--live", "--images"]`, port 3130);
+- the "Live images" row of the `run-studio` skill;
+- the command list line in `CLAUDE.md`.
+
+The suggested text is in the closing message of this round.
+
 # Update 2026-11-21: "With pictures" and Kely choosing the visuals
 
 Robert's principle: the post's design, its pictures and its visual style are Kely's job, continuing what the business already has. The founder is not asked to supply pictures.

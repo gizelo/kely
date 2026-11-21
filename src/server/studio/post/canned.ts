@@ -12,11 +12,13 @@ const CLICHE = "In today's fast-paced world";
 
 export function cannedQuestions(post: Pick<Post, "idea">): z.input<typeof questionsOutputSchema> {
   return {
+    subject_candidates: [],
     questions: (["subject", "detail", "result"] as const).map(purpose => ({
       question: `${CANNED} Question drawing out "${purpose.replaceAll("_", " ")}" for: ${post.idea.slice(0, 200)}`,
       purpose,
       use: `${CANNED} The writer would use this answer as ${purpose.replaceAll("_", " ")} material.`,
-      options: purpose === "subject" ? [`${CANNED} Option A`, `${CANNED} Option B`] : [],
+      owner_only: `${CANNED} Only the owner knows this.`,
+      options: [],
     })),
   };
 }
@@ -66,6 +68,7 @@ export function cannedDraft(angle: Angle, item: MaterialItem | undefined): z.inp
     used_refs: [angle.ref_id],
     placeholders: [placeholder],
     voice_note: `${CANNED} No voice was followed.`,
+    built_as: angle.form ?? "other",
   };
 }
 

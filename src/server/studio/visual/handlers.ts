@@ -47,8 +47,9 @@ async function renderForPost(ownerId: string, postId: string, brand: Brand, bran
 /**
  * POST /api/studio/posts/:id/render. text_final | ready | failed(render) → rendering, returns at once.
  * Plans the slides with one model step when there is no plan yet or `replan` is set; a look change, hand-edited
- * slot text or a plain retry only re-renders the stored plan, without any model call. The previous plan and its
- * PNGs stay in place until the new render succeeds.
+ * slot text or a plain retry only re-renders the stored plan, without any model call. A post's first plan is stored
+ * (without PNGs) as soon as it is made, so a failed first render is retried without planning or paying again; a new
+ * plan for a post that already has a render replaces it only once its own render succeeds.
  */
 export async function renderSlides(user: StudioUser, postId: string, input: RenderRequest): Promise<PostResponse> {
   const post = await requirePost(user.id, postId);
@@ -79,6 +80,7 @@ export async function renderSlides(user: StudioUser, postId: string, input: Rend
       slides = filled.slides;
       canned = planned.canned;
       if (filled.made) renderAssets = await listAssets(user.id, { postId });
+      if (!current?.assetIds.length) await updatePost(user.id, postId, { slides: { look, slides, assetIds: [] }, canned: post.canned || canned }, ["rendering"], runId);
       await appendEvent(user.id, {
         postId, type: "slides_planned",
         payload: { count: slides.length, archetypes: slides.map(slide => slide.archetype), calls: planned.calls, canned, withPictures: post.withPictures, illustrations: filled.made, illustrationsDropped: filled.dropped, illustrationUsd: filled.costUsd },

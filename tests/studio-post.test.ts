@@ -108,3 +108,26 @@ test("required questions need a non-empty answer before writing; older questions
   assert.deepEqual(unansweredRequired({ questions: fresh, answers: [{ questionId: "Q1", answer: "Cards" }, { questionId: "Q2", answer: "  " }] }).map(item => item.id), ["Q2", "Q3"]);
   assert.equal(unansweredRequired({ questions: [question("Q1"), question("Q2")], answers: [{ questionId: "Q1", answer: "", skipped: true }] }).length, 0);
 });
+
+test("tappable answers survive only when their source text is really in the cited fact or the idea", async () => {
+  const { groundedOptions } = await import("../src/server/studio/post/material");
+  const facts = [
+    { id: "F1", claim: "The card is funded from the Girex USDT balance.", quote: "Fund your card directly from your Girex USDT balance." },
+    { id: "F2", claim: "Pay with Apple Pay or Google Pay.", quote: "Pay online or by phone with Apple Pay or Google Pay." },
+  ];
+  assert.deepEqual(groundedOptions([
+    { label: "Пополнение с баланса USDT", source: "F1", source_text: "fund your card directly from your Girex USDT balance" },
+    { label: "Оплата через Apple Pay", source: "f2", source_text: "Apple Pay or Google Pay" },
+    { label: "Кэшбэк 5%", source: "F2", source_text: "5% cashback" },
+    { label: "Виртуальная карта", source: "F9", source_text: "virtual card" },
+    { label: "Карты", source: "idea", source_text: "карт" },
+  ], facts, "Фича с картами"), ["Пополнение с баланса USDT", "Оплата через Apple Pay", "Карты"]);
+});
+
+test("a variant keeps its form label only when it is built that way", async () => {
+  const { formHeld } = await import("../src/server/studio/post/select");
+  assert.equal(formHeld("steps", "Do this.\n1. Create a card.\n2. Fund it.\n3. Pay.", "steps"), "steps");
+  assert.equal(formHeld("steps", "Create a card. Fund it. Pay with your phone.", "steps"), undefined);
+  assert.equal(formHeld("story", "Text", "result_first"), undefined);
+  assert.equal(formHeld("story", "Text", "story"), "story");
+});

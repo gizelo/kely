@@ -74,12 +74,14 @@ export function runBrandStepInBackground(ownerId: string, brandId: string, runId
 }
 
 /**
- * The statuses a step may start from: `from`, plus `failed` when the recorded failure is this same step.
- * Pass the result to updatePost/updateBrand as the guard so the transition stays atomic.
+ * The statuses a step may start from: `from`, plus `failed` when the recorded failure is one of `recoversFrom` (a
+ * step, or later steps whose failure leaves this one's input intact). Pass the result to updatePost/updateBrand as
+ * the guard so the transition stays atomic.
  */
-export function startableFrom<S extends string>(current: { status: S | "failed"; error: StepError | null }, from: readonly S[], step: StepError["step"]): (S | "failed")[] {
+export function startableFrom<S extends string>(current: { status: S | "failed"; error: StepError | null }, from: readonly S[], recoversFrom: StepError["step"] | readonly StepError["step"][]): (S | "failed")[] {
+  const steps: readonly StepError["step"][] = typeof recoversFrom === "string" ? [recoversFrom] : recoversFrom;
   const allowed: (S | "failed")[] = [...from];
-  if (current.status === "failed" && current.error?.step === step) allowed.push("failed");
+  if (current.status === "failed" && current.error && steps.includes(current.error.step)) allowed.push("failed");
   if (!allowed.includes(current.status)) throw new AppError("invalid_state", `This step is not available while the item is ${current.status.replaceAll("_", " ")}.`, 409);
   return allowed;
 }

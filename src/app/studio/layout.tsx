@@ -1,9 +1,8 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import "./studio.css";
 
-export const metadata: Metadata = { title: "Kely Studio" };
+export const metadata: Metadata = { title: "Kely" };
 
 export default function StudioLayout({ children }: { children: ReactNode }) {
-  return <div className="studio">{children}</div>;
+  return children;
 }

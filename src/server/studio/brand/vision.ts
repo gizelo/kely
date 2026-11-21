@@ -1,15 +1,9 @@
-import sharp from "sharp";
-import { z } from "zod";
 import { LANGUAGES, type Asset, type AssetMeta, type Brand } from "../../../shared/studio";
 import { studioLive } from "../env";
 import { callModel, STUDIO_MODELS, type ModelContentPart } from "../openai";
+import { thumbnail, visionOutputSchema, type VisionOutput } from "../media/vision";
 import { appendEvent, readAssetBytes, updateAssetMeta } from "../store";
-import { cleanLabel } from "./images";
-
-export const visionOutputSchema = z.object({
-  images: z.array(z.object({ id: z.string(), description: z.string(), decorative: z.boolean(), reason: z.string() }).strict()),
-}).strict();
-export type VisionOutput = z.infer<typeof visionOutputSchema>;
+import { cleanLabel } from "../media/images";
 
 /** Site images whose label still comes from the page: not yet looked at, and not relabelled by the owner. */
 export const needsDescription = (asset: Asset) => asset.kind === "image" && asset.meta.source === "site" && asset.meta.labelBy !== "model" && asset.meta.labelBy !== "owner";
@@ -29,12 +23,6 @@ export function visionPrompt(brand: Pick<Brand, "name" | "website" | "language">
   ].join("\n");
 }
 
-/** Downscaled so that `detail: "low"` costs a bounded number of tokens and the request stays small. */
-async function thumbnail(bytes: Buffer): Promise<ModelContentPart> {
-  const jpeg = await sharp(bytes, { limitInputPixels: 40_000_000 }).resize({ width: 512, height: 512, fit: "inside", withoutEnlargement: true }).flatten({ background: "#ffffff" }).jpeg({ quality: 72 }).toBuffer();
-  return { type: "input_image", image_url: `data:image/jpeg;base64,${jpeg.toString("base64")}`, detail: "low" };
-}
-
 /** What the model's answer changes in one asset's meta; an owner's choice to show or hide is kept. */
 export function describedMeta(meta: AssetMeta, answer: VisionOutput["images"][number] | undefined): AssetMeta | null {
   const description = answer ? cleanLabel(answer.description) : "";
@@ -43,7 +31,7 @@ export function describedMeta(meta: AssetMeta, answer: VisionOutput["images"][nu
   return {
     label: description,
     labelBy: "model",
-    // Images collected before `context` existed carry the page text in `label`.
+    // A site image without `labelBy` or `context` holds its page text in `label`; keep it as context.
     ...(meta.labelBy === undefined && meta.label && !meta.context ? { context: meta.label.slice(0, 200) } : {}),
     ...(hideNow ? { hidden: true, hiddenBy: "model", hiddenReason: cleanLabel(answer.reason, 200) || "Decorative picture with no subject." } : {}),
   };

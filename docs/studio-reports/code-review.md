@@ -16,6 +16,8 @@ Review of 2026-11-21 of the studio path on branch `revival/studio` (commit `9e0e
 
 **Обязательно до деплоя:** S1, S2, S3, A1–A3, A5, Q1, D1 (Chromium в образе, `playwright` в dependencies, файлы не на эфемерном диске — уже расписано в `docs/studio-deploy.md`), а также S4 (лимит расходов на владельца), если аккаунт будет у кого-то кроме Роберта.
 
+**Статус, второй раунд (2026-11-21):** шаги 5 и 6 выполнены (A6, P2, P3, P4, Q3, A8, S5, S6 и серверные части Q2, Q5, Q7, Q8); подробности в разделе «Fix round 2, steps 5–6». Клиентские части ждут переделки интерфейса.
+
 **Статус на 2026-11-21, вечер:** шаги 1–3 плана выполнены (S1, S2, S3, P6, A1–A4, Q1, Q4 — помечены «Fixed» ниже; подробности в разделе «Fix round 2026-11-21»). Песочница Chromium проверена только на macOS; на Linux/Render её запуск не проверен, и до деплоя это надо проверить в образе.
 
 ## Scope, method, checks
@@ -62,7 +64,7 @@ The cloud launcher requires all 21 migrations, reconciles September private stor
 Fix: a `studio-start.ts` launcher (schema check for what studio needs, no September worker or budget reconcile), make `generationMode()` lazy, and a `src/proxy.ts` allowlist behind `KELY_STUDIO_ONLY=true` that returns 404 outside `/studio`, `/api/studio`, `/api/auth`, `/api/health`.
 *M · must · confirmed.*
 
-**A6. A failed render is a dead end.** `post/handlers.ts:18,58,106,119`, `visual/plan.ts:244`.
+**[Fixed 2026-11-21, round 2]** **A6. A failed render is a dead end.** `post/handlers.ts:18,58,106,119`, `visual/plan.ts:244`.
 `startableFrom` accepts `failed` only for the same step, and `chooseVariant` / `updateFinalText` do not list `failed`. The `slide_plan_invalid` error tells the user to "shorten the post text", and that action is then refused with `invalid_state`; only "render again" works. In canned mode the failure is deterministic.
 Fix: treat `failed` with `error.step === "render"` like `text_final` in the guards for choose, text and generate.
 *S · should · confirmed.*
@@ -72,7 +74,7 @@ The same zod schemas validate stored JSONB, request bodies and responses. `PostV
 Fix: during the UI rebuild, expose a narrower view type to the client and give stored schemas defaults for old rows. The file itself is a coherent contract, not a dumping ground; do not split it for size.
 *M · should (with the UI rebuild) · confirmed.*
 
-**A8. Small boundary leaks.** `visual/uploads.ts:6-7` and `visual/illustration.ts` import image and vision helpers from `brand/`; `evals/records.ts:58-90` and `evals/metrics.ts:79-97` run SQL outside `store.ts`; `api.ts:60-69` (brand confirm) and `api.ts:96-102` (post creation) keep business rules in the router; `KELY_STUDIO_IMAGES_LIVE` and `KELY_STUDIO_ASSET_ROOT` are read outside `env.ts`.
+**[Fixed 2026-11-21, round 2]** **A8. Small boundary leaks.** `visual/uploads.ts:6-7` and `visual/illustration.ts` import image and vision helpers from `brand/`; `evals/records.ts:58-90` and `evals/metrics.ts:79-97` run SQL outside `store.ts`; `api.ts:60-69` (brand confirm) and `api.ts:96-102` (post creation) keep business rules in the router; `KELY_STUDIO_IMAGES_LIVE` and `KELY_STUDIO_ASSET_ROOT` are read outside `env.ts`.
 Fix: move shared image helpers to `studio/media/`, move the two router rules into the handlers, read all flags in `env.ts`. Leave evals SQL; it is read-only tooling.
 *S · later (router rules: should) · confirmed.*
 
@@ -89,7 +91,7 @@ Every `ZodError` becomes `400 invalid_input` "Check the required fields", includ
 Fix: parse request bodies through one helper that turns a `ZodError` into `AppError("invalid_input")` with the issue path; let every other `ZodError` reach the 500 path; log message, stack, step and entity id (none of these contain request bodies or keys).
 *S · must · confirmed.*
 
-**Q2. Duplication between areas (about 230 removable lines).** All confirmed:
+**[Server part fixed 2026-11-21, round 2; client part deferred to step 7]** **Q2. Duplication between areas (about 230 removable lines).** All confirmed:
 - Size-limited body readers: `api.ts:25-40`, `brand/handlers.ts:23-36`, `visual/uploads.ts:15-28` (the last two identical), plus duplicated multipart parsing (`brand/handlers.ts:46-49`, `uploads.ts:72-75`) → one `readBounded()`/`readForm()`.
 - `callOnce` (`openai.ts:151-229`) and `callImageModel` (`openai.ts:246-295`) repeat fetch, body read, spend booking and JSON parse → one `postWithSpend()`.
 - Colour maths in `brand/kit.ts:42-77` and `visual/color.ts:3-28` (`luminance`, `contrast`, hex parsing) → keep `visual/color.ts` or a `studio/color.ts`.
@@ -98,7 +100,7 @@ Fix: parse request bodies through one helper that turns a `ZodError` into `AppEr
 - Client: five fetch helpers besides `studioApi` (`post-images.tsx`, `illustration-offer.tsx`, `variants-panel.tsx:37`, `brand/upload.ts:13`), the same update-and-poll block in three components, and client re-implementations of `unansweredRequired` (`questions-panel.tsx:25-35`) and slot limits (`slides-panel.tsx:26-41`) that `shared/studio.ts` already has or should have.
 *S each · should (client parts: fold into the UI rebuild).*
 
-**Q3. Font list mismatch — a visible bug.** `brand/kit.ts:4` lists "Unbounded" (the comment at `kit.ts:3` says every listed family ships); `visual/fonts.ts:3-11` and `visual/fonts/` have no Unbounded. The review screen offers it and slides silently render a substitute.
+**[Fixed 2026-11-21, round 2]** **Q3. Font list mismatch — a visible bug.** `brand/kit.ts:4` lists "Unbounded" (the comment at `kit.ts:3` says every listed family ships); `visual/fonts.ts:3-11` and `visual/fonts/` have no Unbounded. The review screen offers it and slides silently render a substitute.
 Fix: derive `STUDIO_FONTS` from `FONT_FACES` in shared code, or ship the font from `scripts/spike/visual/fonts/`.
 *S · should · confirmed.*
 
@@ -110,20 +112,20 @@ Fix: derive `STUDIO_FONTS` from `FONT_FACES` in shared code, or ship the font fr
 Fix: log with step and code everywhere; drop an illustration only on model or spend errors.
 *S · should.*
 
-**Q5. Inconsistent guards for the same job.** Three styles of "is the post busy": atomic `startableFrom` + `updatePost(from)`; read-then-check sets (`uploads.ts:13,71`, `illustration.ts:100`); a process-local `inFlight` set (`illustration.ts:91`). `POST_IN_PROGRESS` in shared duplicates the lists. Two routes parse their body inside the handler instead of the router (`api.ts:113,115`). Logo provenance lives in `meta.label` while images use `meta.source` (`brand/handlers.ts:54-59`).
+**[Server part fixed 2026-11-21, round 2; client part deferred to step 7]** **Q5. Inconsistent guards for the same job.** Three styles of "is the post busy": atomic `startableFrom` + `updatePost(from)`; read-then-check sets (`uploads.ts:13,71`, `illustration.ts:100`); a process-local `inFlight` set (`illustration.ts:91`). `POST_IN_PROGRESS` in shared duplicates the lists. Two routes parse their body inside the handler instead of the router (`api.ts:113,115`). Logo provenance lives in `meta.label` while images use `meta.source` (`brand/handlers.ts:54-59`).
 Fix: make the atomic guard the only pattern; parse all bodies in the router; use `meta.source` for logos.
 *S · should · confirmed.*
 
 **Q6. Dead code.** Confirmed with `rg` across `src/`, `tests/`, `scripts/`: `src/components/studio/brand-workspace.tsx` (whole file, replaced by `brand-flow.tsx`; the September `src/components/brand-workspace.tsx` is a different file); `src/components/studio/visual/illustration-offer.tsx` (never mounted, so the `GET/POST posts/:id/illustration` endpoints are reachable only by hand — decide to wire or remove); `brand/analyze.ts:30` `userFact`; `studioApi.listBrands/listPosts/choose/spend`; unused shared types (`IllustrationRequest`, `PostImageUpdateRequest`, `ExportFormat`, `SpendStatus`) and never-produced enum values (`stepError.step "export"`, `assetKind "export"`). About 40 exports are used only in their own file; harmless.
 *S · should (the two components go with the UI rebuild).*
 
-**Q7. Type safety is good, with a few holes.** About 20 server-side `as` casts, 0 `any`, about 12 `!`. Every model response and every JSONB read goes through zod. Worth fixing:
+**[Server part fixed 2026-11-21, round 2; client part deferred to step 7]** **Q7. Type safety is good, with a few holes.** About 20 server-side `as` casts, 0 `any`, about 12 `!`. Every model response and every JSONB read goes through zod. Worth fixing:
 - `brand-review-panel.tsx:5` (a client component) imports `STUDIO_FONTS` from `src/server/studio/brand/kit.ts`; it works only because `kit.ts` imports types alone. Move the list to shared.
 - `store.ts:253-258` `assetFromRow` casts `kind` and `contentType` unchecked, unlike every other row mapper.
 - `visual/plan.ts:229,240` cast to a hand-written `PlanOutput` beside a dynamic schema.
 *S · should (first two), later (rest) · confirmed.*
 
-**Q8. Comments and tests against the global rules.** Comments are mostly the good kind (why the lock, why the stagger, quota 429 vs outage). Cut or rephrase: `kit.ts:3` (false, and points at a spike path); `api.ts:21` (comparison with the September API — state the constraint); `brand/handlers.ts:58` (caller reference, gone once logos use `meta.source`); "from before X" phrasing in `post/handlers.ts:12`, `shared/studio.ts:149,329`, `brand/vision.ts:46`, `questions-panel.tsx:31` → "optional: older rows lack it". Studio tests test owned behaviour; none test zod, the framework or a mock. Nothing needs cutting; the seven `studio-evals` tests protect tooling, not the product, so they are first to trim if suite time matters.
+**[Server part fixed 2026-11-21, round 2; client part deferred to step 7]** **Q8. Comments and tests against the global rules.** Comments are mostly the good kind (why the lock, why the stagger, quota 429 vs outage). Cut or rephrase: `kit.ts:3` (false, and points at a spike path); `api.ts:21` (comparison with the September API — state the constraint); `brand/handlers.ts:58` (caller reference, gone once logos use `meta.source`); "from before X" phrasing in `post/handlers.ts:12`, `shared/studio.ts:149,329`, `brand/vision.ts:46`, `questions-panel.tsx:31` → "optional: older rows lack it". Studio tests test owned behaviour; none test zod, the framework or a mock. Nothing needs cutting; the seven `studio-evals` tests protect tooling, not the product, so they are first to trim if suite time matters.
 *S · should · confirmed.*
 
 ### 3. Security and safety
@@ -148,11 +150,11 @@ Any account (and eval runs, `evals/judges.ts`) draws from the same USD 7. Loopin
 Fix: a per-owner daily cap in the same locked check, plus a per-user limit on generate, analyze and illustration in local mode too.
 *S · must if anyone besides Robert gets an account, otherwise should · confirmed.*
 
-**S5. Upload and object counts can grow without bound.** `visual/uploads.ts:82` counts only images that are not hidden, so upload → hide → upload repeats (each with a vision call); brands, posts and assets per owner are unlimited (`store.ts:34,115`).
+**[Fixed 2026-11-21, round 2]** **S5. Upload and object counts can grow without bound.** `visual/uploads.ts:82` counts only images that are not hidden, so upload → hide → upload repeats (each with a vision call); brands, posts and assets per owner are unlimited (`store.ts:34,115`).
 Fix: count every upload and add per-owner limits on assets and bytes.
 *S · should · confirmed.*
 
-**S6. Minor disclosures.** `spend.ts:55-70` returns global committed and remaining spend to every user, and `spend.ts:32` puts the same figures in the `spend_cap_reached` message; `openai.ts:183,269` store up to 1,500 characters of the raw OpenAI error body in `studio_spend.note` (a 401 body carries a masked key fragment). Fix: return the user's own totals and a boolean `capReached`; store only `error.type` and `error.code`. *S · later · confirmed.*
+**[Fixed 2026-11-21, round 2]** **S6. Minor disclosures.** `spend.ts:55-70` returns global committed and remaining spend to every user, and `spend.ts:32` puts the same figures in the `spend_cap_reached` message; `openai.ts:183,269` store up to 1,500 characters of the raw OpenAI error body in `studio_spend.note` (a 401 body carries a masked key fragment). Fix: return the user's own totals and a boolean `capReached`; store only `error.type` and `error.code`. *S · later · confirmed.*
 
 **S7. No CSP or HSTS on studio pages.** `next.config.ts` sets `nosniff`, `X-Frame-Options`, `Referrer-Policy` but no CSP or HSTS. There is no `dangerouslySetInnerHTML` in studio, so nothing is exploitable today. *S–M · later · confirmed.*
 
@@ -165,15 +167,15 @@ Security areas checked and fine (confirmed): session required before routing (`a
 Fix: one `usePolling` hook that reschedules on error with backoff to about 5 s. Build it into the new UI.
 *S · must for the rebuilt UI · confirmed.*
 
-**P2. A failed render re-plans and may pay for illustrations again.** `visual/handlers.ts:74-95`. The plan and generated illustrations are saved only after a successful render, so a Chromium crash or `image_missing` on a first render means the retry plans again.
+**[Fixed 2026-11-21, round 2]** **P2. A failed render re-plans and may pay for illustrations again.** `visual/handlers.ts:74-95`. The plan and generated illustrations are saved only after a successful render, so a Chromium crash or `image_missing` on a first render means the retry plans again.
 Fix: save the plan with empty `assetIds` right after planning; a retry then only re-renders.
 *S · should · confirmed.*
 
-**P3. One failed variant discards the other two.** `post/pipeline.ts:206-211`. `Promise.allSettled` is used, but the first rejection is rethrown, so two paid, finished variants are dropped.
+**[Fixed 2026-11-21, round 2]** **P3. One failed variant discards the other two.** `post/pipeline.ts:206-211`. `Promise.allSettled` is used, but the first rejection is rethrown, so two paid, finished variants are dropped.
 Fix: keep the variants that succeeded when at least one did, and use the existing `set_note` to say fewer were written.
 *S · should · confirmed.*
 
-**P4. Output limits are far above real use.** `openai.ts:11-21`. `maxOutputTokens` is 4k–16k; the largest outputs observed locally are 433–1,744 tokens, so reservations are 10–27× the real cost (critique holds about $0.14 against about $0.005 spent), and an interrupted generation keeps about $0.41 of the $7 cap held.
+**[Fixed 2026-11-21, round 2]** **P4. Output limits are far above real use.** `openai.ts:11-21`. `maxOutputTokens` is 4k–16k; the largest outputs observed locally are 433–1,744 tokens, so reservations are 10–27× the real cost (critique holds about $0.14 against about $0.005 spent), and an interrupted generation keeps about $0.41 of the $7 cap held.
 Fix: set limits to about 2–4k, at least twice the largest observed output.
 *S · should · plausible (measured by the performance review from 267 settled local calls; not re-queried here).*
 
@@ -232,6 +234,39 @@ Checks run (2026-11-21):
 Files for the commit: `migrations/022_studio_run_id.sql`, `src/server/studio/request.ts`, `src/server/studio/{api,background,openai,store}.ts`, `src/server/studio/brand/{analyze,handlers,net,site}.ts`, `src/server/studio/post/handlers.ts`, `src/server/studio/visual/{handlers,illustration,renderer,uploads}.ts`, `tests/integration/studio-steps.test.ts`, `tests/studio-site-reads.test.ts`, `docs/studio-architecture.md`, `docs/studio-reports/code-review.md`. Not part of it: `scripts/spike/cases/kely.json` (another session's change).
 
 Not fixed in this round: everything in steps 4–8, including the `docs/studio-deploy.md` sandbox claim, a per-owner spend cap (S4) and the render dead end (A6). Error messages the user sees are unchanged except the new codes `site_busy`, `site_timeout`, `render_timeout` and the field names now appended to `invalid_input`.
+
+## Fix round 2, steps 5–6 (2026-11-21)
+
+Robert approved steps 5 and 6. Steps 1–3 are committed as `4984cd6`; this round is not committed.
+
+Step 5:
+
+- **A6** `startableFrom` takes the list of failed steps a step may recover from. Choose, edit text and generate now start from `failed` when the failure was the render, and clear the error. The server side is done; the current UI still hides those actions after a failed render (`text-panel.tsx:17`, `questions-panel.tsx:131`), which belongs to the rebuild.
+- **P2** A post's first slide plan is stored (with no PNGs) as soon as it is made, so a failed first render is retried by re-rendering, with no new plan or illustrations. A new plan for a post that already has a render still replaces it only when its own render succeeds, so a failed "plan again" keeps the last good slides.
+- **P3** If one of the three variants fails, the finished ones are kept and `draft.set_note` says how many were finished, naming the spending cap when that was the cause. A run that was taken over still aborts the whole step. Not covered by a test: it needs a live-mode stub of the whole pipeline.
+- **P4** Output limits are now about 2.5 times the largest output of each step in the local spend log (questions 3,000; angles 4,500; filter, facts 4,000; draft 3,000; slides 2,500; brief, critique, rewrite 2,000; vision 1,000). The output part of the worst case reserved for one post (questions, angles, filter, three drafts, critiques and rewrites, slides) falls from about $0.79 to about $0.17, and for a brand analysis from about $0.10 to $0.03. Actual cost per call is unchanged; for comparison, a critique reserved up to $0.138 while costing about $0.005 on average. No live call was made.
+
+Step 6 (behaviour kept, except where the finding is the behaviour):
+
+- **Q2** One bounded reader for JSON and multipart bodies (`request.ts`: `readBounded`, `readJson`, `readForm`) replaces three copies; one `postReserved` in `openai.ts` sends text and image calls and books every failed ending; colour maths lives once in `media/color.ts`; one `oneLine` cleans the five label and subject variants; the vision schema and thumbnail live once in `media/vision.ts`. Messages, limits and codes are unchanged except two image-error wordings. Deferred to step 7: the client fetch helpers and client copies of server logic.
+- **Q3** Unbounded is bundled (`visual/fonts/unbounded/`, OFL), and a unit test checks that every font the owner can pick is bundled.
+- **Q5** The busy checks use the shared `POST_IN_PROGRESS`; request bodies are parsed in the router (done in round 1); logos record provenance in `meta.source` like other images. Kept as is: the process-local `inFlight` guard on the in-request illustration call.
+- **Q7** Asset rows are parsed with `assetSchema`; `PlanOutput` is derived from the plan schema, so its casts are gone. Deferred to step 7: the client component that imports `STUDIO_FONTS` from server code.
+- **A8** Image, vision and colour helpers shared by brand and visual moved to `src/server/studio/media/`; brand confirmation and post creation rules moved from the router into `brand/handlers.ts` (`updateBrandDetails`) and `post/handlers.ts` (`startPost`); every `KELY_STUDIO_*` flag is read in `env.ts`.
+- **S5** A post takes at most 24 uploads in all, hidden ones included (6 visible as before), and an account at most 200 MB of uploaded images (a soft cap: parallel uploads may pass it by one file).
+- **S6** `GET spend` returns the owner's own spend and `capReached` only (`OwnerSpend`); totals across owners stay in `spendSummary` for operator scripts. The `spend_cap_reached` message no longer shows totals; the numbers go to the server log. The spend note keeps only the `type` and `code` of a provider error body.
+- **Q8** The comments named in Q8 are rephrased as constraints or removed. Deferred to step 7: `questions-panel.tsx:31`.
+- Migrations: `023_studio_logo_source.sql` and `024_studio_photo_source.sql` move logo and older photo provenance from `meta.label` to `meta.source` (applied to `kely_revival`: 17 logos and 7 photos now on `source`, none left on `label`).
+
+Nothing in this round needed the brand-voice session's files (`post/prompts.ts`, `post/material.ts`, `post/select.ts`). `post/pipeline.ts` holds both sessions' edits: this round changed only the variant fan-out at the end of `writeVariants`.
+
+Checks run:
+
+- `.claude/skills/verify-change/scripts/verify.sh --integration`: `tsc: clean`; unit tests 240, pass 240, fail 0; studio integration tests 13, pass 13, fail 0 (new: after a failed render the owner can edit the text or choose another variant, and after a failed generation cannot); September integration suites skipped by the script.
+- Canned walkthrough through the real handlers (brand → analyze → questions → answers → generate → choose → render → PDF export): `review`, `variants_ready` with 3 variants, `ready`, PDF exported, $0.
+- `studio-reviewer` on the diff: one high finding (the first questions limit sat below the largest real output), three medium (a failed "plan again" lost the last good render, the partial-variant note hid a spending-cap cause, older brand photos still carried provenance in `label`) and four low ones. All were fixed before the final checks above, except the soft upload cap noted under S5.
+
+Files for the commit: `migrations/023_studio_logo_source.sql`, `migrations/024_studio_photo_source.sql`, `src/server/studio/media/{images,vision,color}.ts` (with `src/server/studio/brand/images.ts` removed, moved to `media/images.ts`), `src/server/studio/{api,background,env,openai,request,spend,store}.ts`, `src/server/studio/brand/{analyze,handlers,kit,vision}.ts`, `src/server/studio/post/handlers.ts`, the fan-out hunk of `src/server/studio/post/pipeline.ts`, `src/server/studio/visual/{color,fonts,handlers,illustration,plan,renderer,uploads}.ts`, `src/server/studio/visual/fonts/README.md`, `src/server/studio/visual/fonts/unbounded/`, `src/shared/studio.ts`, `tests/integration/studio-steps.test.ts`, `tests/studio-brand.test.ts`, `tests/studio-visual.test.ts` (one font test; the other new tests there belong to another session), `docs/studio-architecture.md`, `docs/studio-reports/code-review.md`. Not part of it: the brand-voice files and hunks, `post/canned.ts`, `pricing.ts`, `visual/canned.ts`, `scripts/studio-dev.mjs`, `scripts/spike/cases/kely.json`, `docs/studio-reports/{visual,voice}.md`, the `pictureProblems` hunks in `visual/plan.ts`.
 
 ## Refactoring plan
 

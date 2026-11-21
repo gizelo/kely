@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { pool, transaction } from "../db";
 import { AppError } from "../errors";
-import type { SpendSummary } from "../../shared/studio";
+import type { OwnerSpend, SpendSummary } from "../../shared/studio";
 import { studioLive, studioSpendCapUsd } from "./env";
 import { microsToUsd, usdToMicros, type Usage } from "./pricing";
 
@@ -29,7 +29,8 @@ export async function reserveSpend(input: SpendReservation, capUsd = studioSpend
     await client.query("SELECT pg_advisory_xact_lock($1)", [SPEND_LOCK]);
     const { committed, pending } = await totals((sql, values) => client.query(sql, values));
     if (committed + pending + input.worstCaseMicros > capMicros) {
-      throw new AppError("spend_cap_reached", `This step was not started: spent $${microsToUsd(committed).toFixed(4)}, in flight $${microsToUsd(pending).toFixed(4)} and this call's worst case $${microsToUsd(input.worstCaseMicros).toFixed(4)} would exceed the $${capUsd.toFixed(2)} cap.`, 409);
+      console.warn("Studio spend cap refused a call.", { step: input.step, model: input.model, committedUsd: microsToUsd(committed), pendingUsd: microsToUsd(pending), worstCaseUsd: microsToUsd(input.worstCaseMicros), capUsd });
+      throw new AppError("spend_cap_reached", `This step was not started: the studio's $${capUsd.toFixed(2)} spending cap would be exceeded. Nothing was charged.`, 409);
     }
     const id = randomUUID();
     await client.query("INSERT INTO studio_spend(id,owner_id,post_id,brand_id,step,model,status,worst_case_micros) VALUES($1,$2,$3,$4,$5,$6,'pending',$7)", [id, input.ownerId, input.postId ?? null, input.brandId ?? null, input.step, input.model, input.worstCaseMicros]);
@@ -52,6 +53,12 @@ export async function markSpendUnknown(id: string, outcome: { httpStatus: number
   await pool.query("UPDATE studio_spend SET status='unknown',cost_micros=worst_case_micros,http_status=$2,response_id=$3,note=$4,settled_at=now() WHERE id=$1 AND status='pending'", [id, outcome.httpStatus, outcome.responseId?.slice(0, 200) ?? null, outcome.note.slice(0, 2000)]);
 }
 
+export async function ownerSpend(ownerId: string, capUsd = studioSpendCapUsd()): Promise<OwnerSpend> {
+  const { live, ownerUsd, recent, remainingUsd } = await spendSummary(ownerId, capUsd);
+  return { live, capUsd, ownerUsd, recent, capReached: remainingUsd <= 0 };
+}
+
+/** Totals across every owner; never sent to a client. */
 export async function spendSummary(ownerId: string, capUsd = studioSpendCapUsd()): Promise<SpendSummary> {
   const { committed, pending } = await totals((sql, values) => pool.query(sql, values));
   const { rows: [own] } = await pool.query<{ total: string }>("SELECT coalesce(sum(CASE WHEN status='pending' THEN worst_case_micros ELSE cost_micros END),0)::text AS total FROM studio_spend WHERE owner_id=$1", [ownerId]);

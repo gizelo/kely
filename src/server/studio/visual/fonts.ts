@@ -6,6 +6,7 @@ export const FONT_FACES: FontFace[] = [
   { family: "Montserrat", file: "montserrat/Montserrat.ttf", weight: "100 900" },
   { family: "Golos Text", file: "golos-text/GolosText.ttf", weight: "400 900" },
   { family: "Source Serif 4", file: "source-serif-4/SourceSerif4.ttf", weight: "200 900" },
+  { family: "Unbounded", file: "unbounded/Unbounded.ttf", weight: "200 900" },
   { family: "IBM Plex Mono", file: "ibm-plex-mono/IBMPlexMono-Regular.ttf", weight: "400" },
   { family: "IBM Plex Mono", file: "ibm-plex-mono/IBMPlexMono-Medium.ttf", weight: "500" },
 ];

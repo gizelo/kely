@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { AppError } from "../errors";
 import { heartbeat } from "./background";
-import { studioLive } from "./env";
+import { studioImagesLive, studioLive } from "./env";
 import { costMicros, IMAGE_INPUT_TOKENS_UPPER_BOUND, imageCostMicros, imageWorstCaseMicros, inputTokensUpperBound, microsToUsd, worstCaseMicros, type ImageModel, type ImageUsage, type Model, type Usage } from "./pricing";
 import { failSpend, markSpendUnknown, reserveSpend, settleSpend } from "./spend";
 
@@ -9,16 +9,19 @@ export type Effort = "low" | "medium" | "high";
 /** `fallback` answers the step instead when `model` is unavailable (see withFallback). */
 export type StepConfig = { model: Model; effort: Effort; maxOutputTokens: number; fallback?: Model };
 
+// Limits include reasoning tokens. Each is kept at about 2.5 times the largest output of its step in studio_spend:
+// the guard reserves the full limit before every call, and an answer cut off at the limit fails and is still billed.
 export const STUDIO_MODELS = {
-  brief: { model: "gpt-6.1-terra", effort: "medium", maxOutputTokens: 8_000 },
-  questions: { model: "gpt-6-luna", effort: "low", maxOutputTokens: 4_000, fallback: "gpt-6.1-terra" },
-  angles: { model: "gpt-6.1-terra", effort: "medium", maxOutputTokens: 16_000 },
-  filter: { model: "gpt-6-luna", effort: "low", maxOutputTokens: 8_000, fallback: "gpt-6.1-terra" },
-  draft: { model: "gpt-6.1-terra", effort: "medium", maxOutputTokens: 12_000 },
-  critique: { model: "gpt-6.2-sol", effort: "medium", maxOutputTokens: 12_000 },
-  rewrite: { model: "gpt-6.1-terra", effort: "medium", maxOutputTokens: 8_000 },
-  slides: { model: "gpt-6.1-terra", effort: "medium", maxOutputTokens: 8_000 },
-  vision: { model: "gpt-6-luna", effort: "low", maxOutputTokens: 4_000, fallback: "gpt-6.1-terra" },
+  brief: { model: "gpt-6.1-terra", effort: "medium", maxOutputTokens: 2_000 },
+  facts: { model: "gpt-6.1-terra", effort: "medium", maxOutputTokens: 4_000 },
+  questions: { model: "gpt-6-luna", effort: "low", maxOutputTokens: 3_000, fallback: "gpt-6.1-terra" },
+  angles: { model: "gpt-6.1-terra", effort: "medium", maxOutputTokens: 4_500 },
+  filter: { model: "gpt-6-luna", effort: "low", maxOutputTokens: 4_000, fallback: "gpt-6.1-terra" },
+  draft: { model: "gpt-6.1-terra", effort: "medium", maxOutputTokens: 3_000 },
+  critique: { model: "gpt-6.2-sol", effort: "medium", maxOutputTokens: 2_000 },
+  rewrite: { model: "gpt-6.1-terra", effort: "medium", maxOutputTokens: 2_000 },
+  slides: { model: "gpt-6.1-terra", effort: "medium", maxOutputTokens: 2_500 },
+  vision: { model: "gpt-6-luna", effort: "low", maxOutputTokens: 1_000, fallback: "gpt-6.1-terra" },
 } satisfies Record<string, StepConfig>;
 
 /** An image is sent inline as a data URL; `low` detail fits it into 512×512, which bounds its tokens (see IMAGE_INPUT_TOKENS_UPPER_BOUND). */
@@ -150,6 +153,49 @@ type RawResponse = {
 
 const count = (value: unknown) => (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0);
 
+/** What an error body may record: its `type` and `code`, never the message, which can quote the request or a key fragment. */
+function errorSummary(raw: string): string {
+  try {
+    const error = (JSON.parse(raw) as { error?: { type?: unknown; code?: unknown } }).error;
+    return `type=${typeof error?.type === "string" ? error.type.slice(0, 80) : "none"} code=${typeof error?.code === "string" ? error.code.slice(0, 80) : "none"}`;
+  } catch {
+    return "error body is not JSON";
+  }
+}
+
+/**
+ * Sends one request whose worst case is already reserved as `spendId` and returns its JSON body. Every other ending is
+ * booked here: no response or an unreadable body keeps the worst case, an HTTP error is booked at $0. Nothing is retried.
+ */
+async function postReserved(spendId: string, url: string, body: string, apiKey: string, options: { who: "model" | "image"; fallbackable: boolean }) {
+  const subject = options.who === "model" ? "The model" : "The image model";
+  let response: Response;
+  try {
+    response = await fetch(url, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` }, body, signal: AbortSignal.timeout(MODEL_TIMEOUT_MS) });
+  } catch (error) {
+    await markSpendUnknown(spendId, { httpStatus: null, note: `No response (${(error as Error).name}); worst case kept because the request may have been billed.` });
+    throw modelError("model_no_response", `${subject} did not respond. Nothing was retried; start the step again when ready.`);
+  }
+  const requestId = response.headers.get("x-request-id");
+  const raw = await response.text().catch(() => null);
+  if (raw === null) {
+    await markSpendUnknown(spendId, { httpStatus: response.status, note: `${requestId ?? "no request id"}: body could not be read; worst case kept.` });
+    throw modelError("model_no_response", `${subject} response could not be read. Nothing was retried.`);
+  }
+  if (!response.ok) {
+    await failSpend(spendId, { httpStatus: response.status, note: `${requestId ?? "no request id"}: ${errorSummary(raw)}` });
+    const message = `The ${options.who} provider returned HTTP ${response.status}.`;
+    if (options.fallbackable && providerUnavailable(response.status, raw)) throw new ModelUnavailable(message, response.status);
+    throw modelError("model_http_error", `${message} Nothing was retried.`);
+  }
+  try {
+    return { status: response.status, requestId, json: JSON.parse(raw) as unknown };
+  } catch {
+    await markSpendUnknown(spendId, { httpStatus: response.status, note: "HTTP 200 with a body that is not JSON; worst case kept." });
+    throw modelError("model_invalid_output", `The ${options.who} provider returned an unreadable response.`);
+  }
+}
+
 // No retries on the same model; an unavailable model with a fallback gets one more attempt there (withFallback).
 export async function callModel<S extends z.ZodType>(call: ModelCall<S>): Promise<ModelResult<z.output<S>>> {
   const result = await withFallback(call, attempt => callOnce(attempt as ModelCall<S>));
@@ -166,47 +212,15 @@ async function callOnce<S extends z.ZodType>(call: ModelCall<S>): Promise<ModelR
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) throw modelError("model_not_configured", "Live generation is on but no OpenAI key is configured.");
 
-  const serialized = JSON.stringify(body);
   const worst = worstCaseMicros(call.model, requestTokensUpperBound(body), call.maxOutputTokens);
   const spendId = await reserveSpend({ ownerId: call.ownerId, postId: call.postId, brandId: call.brandId, step: call.step, model: call.model, worstCaseMicros: worst });
-
-  let response: Response;
-  try {
-    response = await fetch("https://api.openai.com/v1/responses", {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
-      body: serialized,
-      signal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
-    });
-  } catch (error) {
-    await markSpendUnknown(spendId, { httpStatus: null, note: `No response (${(error as Error).name}); worst case kept because the request may have been billed.` });
-    throw modelError("model_no_response", "The model did not respond. Nothing was retried; start the step again when ready.");
-  }
-
-  const requestId = response.headers.get("x-request-id");
-  const raw = await response.text().catch(() => null);
-  if (raw === null) {
-    await markSpendUnknown(spendId, { httpStatus: response.status, note: `${requestId ?? "no request id"}: body could not be read; worst case kept.` });
-    throw modelError("model_no_response", "The model response could not be read. Nothing was retried.");
-  }
-  if (!response.ok) {
-    await failSpend(spendId, { httpStatus: response.status, note: `${requestId ?? "no request id"}: ${raw.slice(0, 1500)}` });
-    const message = `The model provider returned HTTP ${response.status}.`;
-    if (providerUnavailable(response.status, raw)) throw new ModelUnavailable(message, response.status);
-    throw modelError("model_http_error", `${message} Nothing was retried.`);
-  }
-
-  let parsed: RawResponse;
-  try {
-    parsed = JSON.parse(raw) as RawResponse;
-  } catch {
-    await markSpendUnknown(spendId, { httpStatus: response.status, note: "HTTP 200 with a body that is not JSON; worst case kept." });
-    throw modelError("model_invalid_output", "The model provider returned an unreadable response.");
-  }
+  const posted = await postReserved(spendId, "https://api.openai.com/v1/responses", JSON.stringify(body), apiKey, { who: "model", fallbackable: true });
+  const { status } = posted;
+  const parsed = posted.json as RawResponse;
   const responseId = typeof parsed.id === "string" ? parsed.id : null;
   const rawUsage = parsed.usage;
   if (!rawUsage || typeof rawUsage.input_tokens !== "number" || typeof rawUsage.output_tokens !== "number") {
-    await markSpendUnknown(spendId, { httpStatus: response.status, responseId, note: "Response carried no usable usage block; worst case kept." });
+    await markSpendUnknown(spendId, { httpStatus: status, responseId, note: "Response carried no usable usage block; worst case kept." });
     throw modelError("model_invalid_output", "The model response had no usage information.");
   }
   const usage: Usage = {
@@ -219,7 +233,7 @@ async function callOnce<S extends z.ZodType>(call: ModelCall<S>): Promise<ModelR
   const cost = costMicros(call.model, usage);
   const unpriced = Object.keys(rawUsage.input_tokens_details ?? {}).filter(key => !["cached_tokens", "cache_write_tokens"].includes(key));
   await settleSpend(spendId, {
-    usage, costMicros: cost, httpStatus: response.status, responseId,
+    usage, costMicros: cost, httpStatus: status, responseId,
     note: [call.note ?? "", parsed.incomplete_details ? `incomplete: ${JSON.stringify(parsed.incomplete_details)}` : "", unpriced.length ? `unpriced input detail keys: ${unpriced.join(",")}` : ""].filter(Boolean).join("; "),
   });
 
@@ -242,8 +256,6 @@ async function callOnce<S extends z.ZodType>(call: ModelCall<S>): Promise<ModelR
 
 export const STUDIO_IMAGE_MODEL = { model: "gpt-image-2.6-flare", size: "1536x1024", quality: "medium" } as const satisfies { model: ImageModel; size: string; quality: string };
 
-/** Image calls need their own switch on top of live text calls, so a live text session never draws a paid image by accident. */
-export const studioImagesLive = () => studioLive() && process.env.KELY_STUDIO_IMAGES_LIVE === "true";
 
 export type ImageCall = { step: string; prompt: string; ownerId: string; postId: string; canned: () => Promise<Buffer> };
 export type ImageResult = { bytes: Buffer; canned: boolean; spendId: string | null; costUsd: number; worstCaseUsd: number };
@@ -269,33 +281,11 @@ async function callImageOnce(call: ImageCall): Promise<ImageResult> {
   if (!apiKey) throw modelError("model_not_configured", "Live images are on but no OpenAI key is configured.");
   const spendId = await reserveSpend({ ownerId: call.ownerId, postId: call.postId, step: call.step, model, worstCaseMicros: worst });
 
-  let response: Response;
-  try {
-    response = await fetch("https://api.openai.com/v1/images/generations", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` }, body, signal: AbortSignal.timeout(MODEL_TIMEOUT_MS) });
-  } catch (error) {
-    await markSpendUnknown(spendId, { httpStatus: null, note: `No response (${(error as Error).name}); worst case kept because the request may have been billed.` });
-    throw modelError("model_no_response", "The image model did not respond. Nothing was retried.");
-  }
-  const requestId = response.headers.get("x-request-id");
-  const raw = await response.text().catch(() => null);
-  if (raw === null) {
-    await markSpendUnknown(spendId, { httpStatus: response.status, note: `${requestId ?? "no request id"}: body could not be read; worst case kept.` });
-    throw modelError("model_no_response", "The image response could not be read. Nothing was retried.");
-  }
-  if (!response.ok) {
-    await failSpend(spendId, { httpStatus: response.status, note: `${requestId ?? "no request id"}: ${raw.slice(0, 1500)}` });
-    throw modelError("model_http_error", `The image provider returned HTTP ${response.status}. Nothing was retried.`);
-  }
-  let parsed: { data?: { b64_json?: unknown }[]; usage?: { input_tokens?: unknown; output_tokens?: unknown; input_tokens_details?: { text_tokens?: unknown; image_tokens?: unknown } } };
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    await markSpendUnknown(spendId, { httpStatus: response.status, note: "HTTP 200 with a body that is not JSON; worst case kept." });
-    throw modelError("model_invalid_output", "The image provider returned an unreadable response.");
-  }
+  const { status, requestId, json } = await postReserved(spendId, "https://api.openai.com/v1/images/generations", body, apiKey, { who: "image", fallbackable: false });
+  const parsed = json as { data?: { b64_json?: unknown }[]; usage?: { input_tokens?: unknown; output_tokens?: unknown; input_tokens_details?: { text_tokens?: unknown; image_tokens?: unknown } } };
   const usage = parsed.usage;
   if (!usage || typeof usage.output_tokens !== "number" || typeof usage.input_tokens !== "number") {
-    await markSpendUnknown(spendId, { httpStatus: response.status, note: `${requestId ?? "no request id"}: no usable usage block; worst case kept.` });
+    await markSpendUnknown(spendId, { httpStatus: status, note: `${requestId ?? "no request id"}: no usable usage block; worst case kept.` });
     throw modelError("model_invalid_output", "The image response had no usage information.");
   }
   const details = usage.input_tokens_details ?? {};
@@ -304,7 +294,7 @@ async function callImageOnce(call: ImageCall): Promise<ImageResult> {
   const cost = imageCostMicros(model, priced);
   await settleSpend(spendId, {
     usage: { input_tokens: count(usage.input_tokens), cached_tokens: 0, cache_write_tokens: 0, output_tokens: priced.output_tokens, reasoning_tokens: 0 },
-    costMicros: cost, httpStatus: response.status, responseId: requestId, note: `image ${size} ${quality}`,
+    costMicros: cost, httpStatus: status, responseId: requestId, note: `image ${size} ${quality}`,
   });
   const b64 = parsed.data?.[0]?.b64_json;
   if (typeof b64 !== "string" || !b64) throw modelError("model_invalid_output", "The image response carried no image.");

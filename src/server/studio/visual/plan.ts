@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { LANGUAGES, PLATFORMS, SLIDE_ICONS, SLIDE_MOTIFS, slotIssues, type Asset, type Brand, type Platform, type SlideSpec } from "../../../shared/studio";
 import { AppError } from "../../errors";
+import { oneLine } from "../media/images";
 import { callModel, STUDIO_MODELS, type ModelMessage } from "../openai";
 import { cannedPlanOutput } from "./canned";
 import { groundingIssues } from "./grounding";
@@ -24,15 +25,14 @@ const planOutput = (withImages: boolean) => z.object({
 export const NEW_PICTURE = "NEW";
 export const MAX_NEW_PICTURES = { carousel: 2, single: 1 } as const;
 
-type PlannedSlide = z.infer<typeof coverOut> | z.infer<typeof numberOut> | z.infer<typeof quoteOut> | z.infer<typeof listOut> | z.infer<typeof ctaOut> | z.infer<typeof imageOut>;
-export type PlanOutput = { format: "single" | "carousel"; motif: (typeof SLIDE_MOTIFS)[number]; slides: PlannedSlide[] };
+export type PlanOutput = z.infer<ReturnType<typeof planOutput>>;
 
 export type Photo = { ref: string; assetId: string; label: string; treatment?: "photo" | "screenshot"; own?: boolean; made?: boolean; related?: boolean };
 /** `pictures` is the post's "With pictures" setting: off means type and code-drawn graphics only. */
 export type PlanContext = { finalText: string; platform: Platform; brand: Pick<Brand, "name" | "language" | "kit" | "website">; photos: Photo[]; pictures: boolean };
 
 const PLACEABLE = new Set(["image/png", "image/jpeg", "image/webp"]);
-// Older uploads carry a provenance word in `label` instead of a description.
+// Some stored images carry a provenance word in `label` instead of a description.
 const NOT_A_LABEL = new Set(["upload", "site", ""]);
 
 /**
@@ -111,7 +111,7 @@ Pictures (only when pictures are on below)
 - A carousel has at least one image slide. Use a listed photo whose label fits that slide's point; when none fits, set photo to "${NEW_PICTURE}" and Kely generates an illustration in the brand's style. At most ${MAX_NEW_PICTURES.carousel} "${NEW_PICTURE}" slides in a carousel; a single may be one image slide.
 - Photos marked "added to this post" were chosen by the owner: in a carousel, give each of them an image slide. Photos marked "made for this post earlier" are illustrations from an earlier plan: reuse one rather than asking for "${NEW_PICTURE}".
 - The other listed photos are the brand's own pictures whose labels match the post's subject, best match first.
-- picture: for a "${NEW_PICTURE}" slide, one line of at most 100 characters naming an abstract visual idea for that slide, such as "coins flowing into a card shape": shapes, objects and materials only, no people, faces, brand names, logos, real places, text or numbers. Empty for a listed photo.
+- picture: for a "${NEW_PICTURE}" slide, one line in English of at most 100 characters naming the concrete, visible objects to draw and how they sit, such as "two orange prize rosettes on a cream ribbon" or "a stack of coins sliding into a plain card". Physical things and materials only. Never ask for symbols, icons, charts, graphs, screens or app interfaces, text, letters or numbers, people, faces or hands, brand names, logos or real places. Avoid words with a second, more drawable meaning (balance, bank, cloud, key, bridge, scale): say what is literally there, so an account total becomes "a small stack of coins". Empty for a listed photo.
 
 Archetypes and slots (limits in characters)
 - cover: eyebrow ≤28 (optional short topic label from the text), headline ≤72 (the hook), sub ≤110 (optional one-line support).
@@ -141,7 +141,23 @@ function userMessage(context: PlanContext) {
 }
 
 const nonEmpty = (value: string) => value.trim();
-const cleanPicture = (value: string) => value.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/gu, " ").trim().slice(0, 120);
+const cleanPicture = (value: string) => oneLine(value).slice(0, 120);
+
+// An image model draws the most drawable reading of a word: "balance" became a pair of scales on a phone.
+const AMBIGUOUS_PICTURE_WORDS = ["balance", "bank", "cloud", "key", "bridge", "scale", "scales", "bug", "mouse", "web", "token", "crane", "spring", "seal"];
+const UNDRAWABLE_PICTURE_WORDS = ["symbol", "symbols", "icon", "icons", "logo", "logos", "chart", "charts", "graph", "graphs", "diagram", "screen", "screens", "interface", "dashboard", "display", "app", "text", "word", "words", "letter", "letters", "number", "numbers", "digit", "digits", "sign", "label", "percent", "person", "people", "face", "faces", "hand", "hands"];
+
+/** Why a planned picture line would draw something the post did not mean; empty when it is fine. */
+export function pictureProblems(subject: string): string[] {
+  const words = new Set(subject.toLowerCase().match(/[\p{L}]+/gu) ?? []);
+  const problems: string[] = [];
+  const ambiguous = AMBIGUOUS_PICTURE_WORDS.filter(word => words.has(word));
+  if (ambiguous.length) problems.push(`"${ambiguous.join('", "')}" has a second, more drawable meaning`);
+  const undrawable = UNDRAWABLE_PICTURE_WORDS.filter(word => words.has(word));
+  if (undrawable.length) problems.push(`asks for ${undrawable.map(word => `"${word}"`).join(", ")}, which the image must not show`);
+  if (/\d/u.test(subject)) problems.push("contains digits");
+  return problems;
+}
 
 /** An image slide still waiting for its generated illustration; code fills its image before rendering. */
 export const awaitsIllustration = (slide: SlideSpec) => slide.archetype === "image" && !slide.image && Boolean(slide.art?.illustration);
@@ -200,7 +216,14 @@ export function planIssues(output: PlanOutput, context: PlanContext): string[] {
     const eyebrow = typeof slide.slots.eyebrow === "string" ? slide.slots.eyebrow.trim().toLowerCase() : "";
     if (eyebrow && [context.brand.name, handleOf(context)].some(name => name.trim().toLowerCase() === eyebrow)) issues.push(`${label} eyebrow: repeats the brand name, which every slide already shows; use a topic label or leave it empty`);
   });
+  slides.forEach((slide, index) => {
+    if (!awaitsIllustration(slide)) return;
+    const problems = pictureProblems(slide.art!.illustration!);
+    if (problems.length) issues.push(`slide ${index + 1} (image) picture: "${slide.art!.illustration}" ${problems.join("; ")}; rewrite it naming only concrete visible objects`);
+  });
   const generated = slides.filter(awaitsIllustration).length;
+  const unused = context.photos.filter(photo => photo.made && !slides.some(slide => slide.image?.assetId === photo.assetId));
+  if (generated && unused.length) issues.push(`the plan asks for "${NEW_PICTURE}" while ${unused.map(photo => `${photo.ref} (${photo.label})`).join(", ")} made for this post earlier is unused; put it on that image slide instead`);
   if (generated > MAX_NEW_PICTURES[output.format]) issues.push(`${generated} slides ask for "${NEW_PICTURE}"; at most ${MAX_NEW_PICTURES[output.format]} in a ${output.format}: use a listed photo or another archetype for the rest`);
   if (context.pictures && output.format === "carousel" && !slides.some(slide => slide.archetype === "image")) {
     const best = context.photos.find(photo => photo.own || photo.made || photo.related);
@@ -222,11 +245,11 @@ export async function planSlides(ownerId: string | null, postId: string | null, 
   const base: ModelMessage[] = [{ role: "developer", content: SLIDE_PLAN_PROMPT }, { role: "user", content: userMessage(context) }];
   const call = (step: string, messages: ModelMessage[]) => callModel({
     step, model: config.model, effort: config.effort, maxOutputTokens: config.maxOutputTokens, messages, schema,
-    ownerId, postId, cacheKey: `studio-slides-${postId ?? "adhoc"}`, canned: () => cannedPlanOutput(context.finalText, handleOf(context), context.pictures),
+    ownerId, postId, cacheKey: `studio-slides-${postId ?? "adhoc"}`, canned: () => cannedPlanOutput(context.finalText, handleOf(context), context.pictures, context.photos.find(photo => photo.made)?.ref),
   });
 
   const first = await call("slides", base);
-  let output = first.output as PlanOutput;
+  let output: PlanOutput = first.output;
   let issues = planIssues(output, context);
   let calls = 1;
   let costUsd = first.costUsd;
@@ -237,7 +260,7 @@ export async function planSlides(ownerId: string | null, postId: string | null, 
     }]);
     calls++;
     costUsd += repair.costUsd;
-    output = repair.output as PlanOutput;
+    output = repair.output;
     issues = planIssues(output, context);
   }
   if (issues.length) {

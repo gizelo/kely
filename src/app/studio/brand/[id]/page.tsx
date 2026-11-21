@@ -1,11 +1,11 @@
 import { notFound } from "next/navigation";
 import { z } from "zod";
-import { BrandFlow } from "@/components/studio/brand/brand-flow";
+import { BrandScreen } from "@/components/studio/brand/brand-screen";
 import { StudioShell } from "@/components/studio/shell";
-import { brandView, listAssets } from "@/server/studio/store";
+import { toBrandVM } from "@/components/studio/view";
 import { AppError } from "@/server/errors";
+import { brandView, listAssets } from "@/server/studio/store";
 import { requireStudioUser } from "../../session";
-import "../brand.css";
 
 export const dynamic = "force-dynamic";
 
@@ -17,10 +17,12 @@ export default async function StudioBrandPage({ params }: { params: Promise<{ id
     if (error instanceof AppError && error.code === "not_found") notFound();
     throw error;
   });
-  const assets = (await listAssets(user.id, { brandId: brand.id })).filter(asset => asset.kind === "logo" || asset.kind === "photo" || asset.kind === "image");
+  const assets = (await listAssets(user.id, { brandId: brand.id }))
+    .filter(asset => asset.kind === "logo" || asset.kind === "photo" || asset.kind === "image")
+    .map(asset => ({ id: asset.id, kind: asset.kind, url: asset.url, meta: asset.meta }));
   return (
-    <StudioShell user={user} current="brand">
-      <BrandFlow initial={brand} initialAssets={assets} />
+    <StudioShell user={user} brand={brand.status === "ready" || brand.brief ? { id: brand.id, name: brand.name } : null} current="brand">
+      <BrandScreen initial={toBrandVM(brand)} initialAssets={assets} />
     </StudioShell>
   );
 }

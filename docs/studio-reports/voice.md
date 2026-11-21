@@ -364,3 +364,96 @@ USD **0.1097** for both posts: questions, angles, filter, drafts, critique, rewr
 - A three-word idea still gets fairly generic questions ("What exactly is new…"). They are answerable, but they do not yet use the site's named features.
 - A form label does not guarantee the build: one `steps` variant was plain paragraphs.
 - On thin answers the expansion reaches for loosely related site facts rather than staying short.
+
+## Round 4: brand-specific questions with grounded options (2026-11-21)
+
+### What changed
+
+- **Questions name what the site names** (`post/prompts.ts` `questionsPrompt`):
+  - Step 1 lists `subject_candidates`: the products, features, offers or events in the facts (or the idea) that the post could be about. Each has a label in the question language, its source (`F<n>` or `idea`) and the source words copied exactly.
+  - Step 2: when there are two or more candidates and the idea does not say which one it means, the first question names them, asks which one the post is about, and offers them as options.
+  - The prompt rejects questions a writer could answer alone. Examples: "where can users find it?" when the answer is "in the app", "what does the company do?", and "who is it for?" when the brief says it. `next_step` is only for something new or time-bound the facts do not give, never when the facts already name how to get in touch, book or buy.
+  - "What has happened so far?" is given as an example of a question that is too vague.
+  - Each question carries `owner_only`, a sentence on why only the owner can answer it; if the model cannot say, it must replace the question.
+- **Options are checked, not trusted** (`groundedOptions` in `post/material.ts`). Every option, including the subject candidates, cites its source and the exact source words. Code keeps it only when those words occur in the cited fact's claim or quote, or in the idea, using the same comparison as the fact-quote check. So a tappable answer can never be a fact the model made up.
+- **Deterministic net** (`writeQuestions` in `post/pipeline.ts`): if the subject question ends up with fewer than two grounded options while two or more candidates are grounded, the candidates become its options.
+- **Form labels** (`formHeld` in `post/select.ts`). The writer now reports `built_as`.
+  - `steps` keeps its label only if the final text has at least three step lines (numbered, dashed or "step N").
+  - Any other form keeps its label only when the writer says it built the post that way.
+  - Otherwise the variant's angle loses its `form`.
+- **Expansion stays on subject**:
+  - The expansion prompt may use only material about the post's subject (the idea, the answers and facts about the same product, offer or event). It never adds company history, other products or background to fill the length, and says a short on-subject post with a note is the right result.
+  - The draft prompt's "supporting details" got the same limit.
+
+No contract change: the stored question still has `options: string[]`; the source checks happen before storing.
+
+### Live check
+
+One-off scripts in my scratchpad against `kely_revival` through the real handlers; the dev server on 3130 was not touched.
+
+**Girex test brand** (`2f9a687a…`, company voice), Instagram, launch, «Фича с картами»:
+
+1. (subject) «О какой функции карты этот пост: пополнение криптовалютой, пополнение из баланса USDT, оплата онлайн или телефоном, либо история платежей и блокировка карты?»
+   options: `Пополнение карты криптовалютой` · `Пополнение карты из баланса USDT` · `Оплата онлайн или телефоном` · `История платежей и блокировка карты` (all four grounded in the facts)
+2. (what_happened) «Какая конкретная ситуация подтолкнула вашу команду добавить эту функцию?»
+3. (result) «Что теперь стало проще сделать с картой по сравнению с тем, как это работало раньше?»
+
+Answers: the option «Оплата онлайн или телефоном» tapped / «Пользователи жаловались, что для покупки в магазине приходилось сначала продавать USDT на бирже.» / «Теперь карту можно добавить в Apple Pay или Google Pay и платить телефоном прямо с баланса карты.»
+
+```text
+Variant 1 (I2, story, 59 words)
+We heard from users who had to sell USDT on an exchange before buying something in a store.
+Now, you can fund your Girex card from your USDT balance, add it to Apple Pay or Google Pay, and pay by phone from your card balance.
+Wallet support depends on your card; eligibility, fees, restrictions and card top-up limits apply.
+
+Variant 2 (I1, result_first, 61 words)
+With Girex, you can now pay online or by phone.
+Add your Girex card to Apple Pay or Google Pay to pay by phone directly from your card balance.
+You can see your card payments and transaction history in the Girex app, whether you pay online or by phone.
+Wallet support depends on your card, and eligibility, fees and restrictions apply.
+
+Variant 3 (F7, detail_zoom, 58 words)
+Phone wallet support depends on your Girex card.
+With Girex, you can add a supported card to Apple Pay or Google Pay and pay by phone from your card balance. The card balance is separate from your Girex balance.
+[NEEDS: which cards and regions support Apple Pay and Google Pay]
+Details: [NEEDS: applicable eligibility requirements, fees and restrictions].
+```
+
+**My verdict on Girex.**
+
+- The questions are now what Robert asked for. The first names the four card abilities from the site and lets him tap one; the other two ask what only the team knows (the situation behind the feature, what got easier than before). Nothing a writer could answer alone, nothing about visuals.
+- The variants rest on different answers, open differently and keep one caveat sentence at the end.
+- Variant 3 is weak: it is built on the "wallet support depends on the card" fact and ends in two `[NEEDS]` gaps. With three short answers, the third angle falls back on a site fact.
+
+**Non-tech brand: Chocolatin Labs** (kennel, founder voice), LinkedIn, launch, "New litter announcement" (three words).
+
+- First attempt: "What has happened with the new litter so far?" / "Which dogs are the parents of this litter?" / "What should interested readers do next, if anything?". The third is one a writer can answer (the site has a contact form), and the first is vague. I tightened the `next_step` rule and added the "name the thing" example.
+- Second attempt:
+  1. (what_happened) "When was the new litter born?"
+  2. (number) "How many puppies are in the new litter?"
+  3. (detail) "Which dogs are the parents of the new litter?"
+- No options: the facts name earlier litters, not this one, so there were no candidates. That is correct.
+- Test answers: "On 3 November." / "Seven puppies: four chocolate and three black." / "Bacione and our female Luna."
+- Variants:
+  - result_first, 40 words;
+  - story, 58 words;
+  - opinion, 67 words.
+- All three are below the 120 LinkedIn words, and each says why on its card, for example "The interview gives the birth date, puppy count, colours and parents, but no further details about this litter to support 120 words."
+- The expansion no longer pulled in kennel history. Variant 2 does open on the 2020 litter, but because its angle was built on that fact (F4), not because of the expansion.
+
+### Defect found, not fixed (outside this round's files)
+
+A span rewrite can return a replacement that repeats the words right after the span. In the kennel variant 2, "That litter marked the beginning of a new chapter in my life with Labradors" became "That litter brought Vasilisa, the puppy I kept, into my life with Labradors in my life with Labradors". The fix belongs in `post/spans.ts`: when the replacement ends with the text that follows the span, drop the overlap.
+
+### Checks and spend
+
+- `.claude/skills/verify-change/scripts/verify.sh --integration`: tsc clean, unit tests 238/238, studio integration tests 12/12. The September suites were skipped by design.
+- New unit tests: options survive only with real source words (wrong fact, unknown fact and invented figure are dropped), and a form label is kept only when the post is built that way.
+- Live spend for this round: **USD 0.0973** (three question calls, two variant sets). Two early script runs failed before any model call and cost nothing. Total studio spend went from $1.1710 to $1.3727 during the round, with other sessions running too.
+- Not done: no `studio-reviewer` pass. My changes share `pipeline.ts` with the code-review session's uncommitted edits, so a diff review would mix the two.
+
+### Still weak
+
+- With three short answers, the third angle often rests on a site fact and comes out thin (Girex variant 3).
+- Option labels are model translations of the source words. The source words are verified; the label's wording is not.
+- On a three-word idea with no named candidates, the questions are concrete but plain (date, count, parents). A better post would need one more personal question, and the three-question limit makes that a trade-off.

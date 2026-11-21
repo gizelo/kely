@@ -4,16 +4,16 @@ import {
   type Language, type Post, type Question,
 } from "../../../shared/studio";
 import { AppError } from "../../errors";
-import { pause } from "../background";
+import { logFailure, pause } from "../background";
 import { callModel, STUDIO_MODELS, type StepConfig } from "../openai";
-import type { NewVariant } from "../store";
+import { StaleRun, type NewVariant } from "../store";
 import { cannedAngles, cannedChecks, cannedCritique, cannedDraft, cannedQuestions, cannedRewrite } from "./canned";
-import { ideaLanguage, materialItems, sharedContext, type MaterialItem } from "./material";
+import { groundedOptions, ideaLanguage, materialItems, sharedContext, type MaterialItem } from "./material";
 import {
   anglesOutputSchema, anglesPrompt, critiqueOutputSchema, critiquePrompt, draftOutputSchema, draftPrompt, expandOutputSchema, expandPrompt, filterOutputSchema, filterPrompt, messages,
   questionsOutputSchema, questionsPrompt, rewriteOutputSchema, rewritePrompt, writerDeveloper, type Prompt, type Reserved,
 } from "./prompts";
-import { selectAngles, VARIANT_COUNT } from "./select";
+import { formHeld, selectAngles, VARIANT_COUNT } from "./select";
 import { applySpans, placeholdersIn } from "./spans";
 import { lengthRange, styleViolations, wordCount } from "./style";
 
@@ -36,21 +36,24 @@ function step<S extends z.ZodType>(context: Context, kind: string, angleId: stri
 // ---------- Interview ----------
 
 export async function writeQuestions(context: Context): Promise<{ questions: Question[]; canned: boolean }> {
-  const shared = sharedContext({ brand: context.brand, post: context.post, withInterview: false });
-  const language = ideaLanguage(context.post.idea, context.brand.language);
-  const result = await step(context, "questions", null, STUDIO_MODELS.questions, shared, questionsPrompt(language, brandStyle(context.brand), context.post.job), questionsOutputSchema, () => cannedQuestions(context.post));
-  const questions = result.output.questions
-    .map(item => ({ question: clip(item.question, 600), purpose: item.purpose, use: clip(item.use, 400) || "Material for the post.", options: cleanOptions(item.options) }))
+  const { brand, post } = context;
+  const shared = sharedContext({ brand, post, withInterview: false });
+  const language = ideaLanguage(post.idea, brand.language);
+  const result = await step(context, "questions", null, STUDIO_MODELS.questions, shared, questionsPrompt(language, brandStyle(brand), post.job), questionsOutputSchema, () => cannedQuestions(post));
+  const candidates = groundedOptions(result.output.subject_candidates, brand.facts, post.idea);
+  const drafted = result.output.questions
+    .map(item => ({ question: clip(item.question, 600), purpose: item.purpose, use: clip(item.use, 400) || "Material for the post.", options: groundedOptions(item.options, brand.facts, post.idea) }))
     .filter(item => item.question)
-    .slice(0, QUESTION_COUNT)
-    .map((item, index) => ({ id: questionIdSchema.parse(`Q${index + 1}`), question: item.question, purpose: item.purpose, use: item.use, ...(item.options.length >= 2 ? { options: item.options } : {}), required: true }));
-  if (questions.length < QUESTION_COUNT) throw new AppError("model_invalid_output", "The model returned fewer than three usable questions.", 502);
+    .slice(0, QUESTION_COUNT);
+  if (drafted.length < QUESTION_COUNT) throw new AppError("model_invalid_output", "The model returned fewer than three usable questions.", 502);
+  // The owner should tap which named thing the post is about rather than type it, whenever the facts name several.
+  const subject = drafted.find(item => item.purpose === "subject");
+  if (subject && subject.options.length < 2 && candidates.length >= 2) subject.options = candidates;
+  const questions = drafted.map((item, index) => ({
+    id: questionIdSchema.parse(`Q${index + 1}`), question: item.question, purpose: item.purpose, use: item.use,
+    ...(item.options.length >= 2 ? { options: item.options } : {}), required: true,
+  }));
   return { questions, canned: result.canned };
-}
-
-function cleanOptions(options: string[]): string[] {
-  const seen = new Set<string>();
-  return options.map(option => option.replace(/\s+/gu, " ").trim().slice(0, 80)).filter(option => option && !seen.has(option.toLowerCase()) && seen.add(option.toLowerCase())).slice(0, 4);
 }
 
 // ---------- Variants ----------
@@ -160,6 +163,7 @@ async function writeVariant(context: Context, shared: string, writer: string, an
   const range = lengthRange(style, context.post.platform);
   const floor = Math.round(range[0] * LENGTH_TOLERANCE);
   let shortReason = "";
+  let builtAs: string = drafted.output.built_as;
   const editedWords = wordCount(text);
   if (editedWords < floor) {
     const removed = spans.filter(span => span.applied).map(span => span.text);
@@ -167,7 +171,7 @@ async function writeVariant(context: Context, shared: string, writer: string, an
     canned ||= expanded.canned;
     shortReason = clip(expanded.output.short_reason, 300);
     const longer = clip(expanded.output.post, 10000);
-    if (wordCount(longer) > editedWords) text = longer;
+    if (wordCount(longer) > editedWords) { text = longer; builtAs = expanded.output.built_as; }
   }
 
   // A rewrite or the expansion can bring the first person back in; one more pass on what is left, so a company post never says "I".
@@ -183,7 +187,9 @@ async function writeVariant(context: Context, shared: string, writer: string, an
   if (words < floor) {
     draft = { ...draft, length_note: clip(`${words} words, below the ${range[0]} to ${range[1]} your brand asks for. ${shortReason || "The material for this angle does not carry more without filler."}`, 400) };
   }
-  return { angle, draft, spans, text, canned };
+  const { form: _planned, ...unlabelled } = angle;
+  const form = formHeld(angle.form, text, builtAs);
+  return { angle: form ? { ...unlabelled, form } : unlabelled, draft, spans, text, canned };
 }
 
 export async function writeVariants(context: Context): Promise<{ angles: Angle[]; variants: NewVariant[]; canned: boolean }> {
@@ -207,10 +213,15 @@ export async function writeVariants(context: Context): Promise<{ angles: Angle[]
     if (index > 0 && !proposed.canned) await pause(DRAFT_STAGGER_MS * index);
     return writeVariant(context, shared, writer, angle, selection.kept, items);
   }));
-  const failure = settled.find(item => item.status === "rejected");
-  if (failure) throw (failure as PromiseRejectedResult).reason;
-  const written = settled.map(item => (item as PromiseFulfilledResult<NewVariant>).value);
-  const setNote = written.length < VARIANT_COUNT
+  const written = settled.flatMap(item => (item.status === "fulfilled" ? [item.value] : []));
+  const failures = settled.flatMap(item => (item.status === "rejected" ? [item.reason as unknown] : []));
+  const stopped = failures.find(error => error instanceof StaleRun);
+  if (stopped || written.length === 0) throw stopped ?? failures[0];
+  for (const error of failures) logFailure("writing a variant", { step: "generate", postId: post.id }, error);
+  const capped = failures.some(error => error instanceof AppError && error.code === "spend_cap_reached");
+  const setNote = failures.length
+    ? `Kely finished ${written.length} of the ${selection.kept.length} variants it started; the ${failures.length === 1 ? "other" : "others"} ${capped ? "stopped at the studio's spending cap" : "could not be written. Write again for a fuller set"}.`
+    : written.length < VARIANT_COUNT
     ? `Kely found material for ${written.length === 1 ? "one distinct post" : `${written.length} distinct posts`}; a ${written.length === 1 ? "second" : "third"} would have repeated ${written.length === 1 ? "it" : "them"}. More detail in the answers gives more choice.`
     : "";
   const variants = setNote ? written.map(variant => ({ ...variant, draft: { ...variant.draft, set_note: setNote } })) : written;
