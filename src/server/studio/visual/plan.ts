@@ -11,21 +11,25 @@ const numberOut = z.object({ archetype: z.enum(["number"]), eyebrow: text, value
 const quoteOut = z.object({ archetype: z.enum(["quote"]), eyebrow: text, quote: text, attribution: text }).strict();
 const listOut = z.object({ archetype: z.enum(["list"]), title: text, items: z.array(text), icons: z.array(z.enum(SLIDE_ICONS)) }).strict();
 const ctaOut = z.object({ archetype: z.enum(["cta"]), eyebrow: text, headline: text, body: text, action: text }).strict();
-const imageOut = z.object({ archetype: z.enum(["image"]), photo: text, eyebrow: text, headline: text, caption: text }).strict();
+const imageOut = z.object({ archetype: z.enum(["image"]), photo: text, picture: text, eyebrow: text, headline: text, caption: text }).strict();
 
 const textSlides = [coverOut, numberOut, quoteOut, listOut, ctaOut] as const;
 const planOutput = (withImages: boolean) => z.object({
   format: z.enum(["single", "carousel"]),
   motif: z.enum(SLIDE_MOTIFS),
-  illustration: text,
   slides: z.array(withImages ? z.union([...textSlides, imageOut]) : z.union(textSlides)),
 }).strict();
 
-type PlannedSlide = z.infer<typeof coverOut> | z.infer<typeof numberOut> | z.infer<typeof quoteOut> | z.infer<typeof listOut> | z.infer<typeof ctaOut> | z.infer<typeof imageOut>;
-export type PlanOutput = { format: "single" | "carousel"; motif: (typeof SLIDE_MOTIFS)[number]; illustration: string; slides: PlannedSlide[] };
+/** The photo ref with which the planner asks for a new illustration instead of a listed picture. */
+export const NEW_PICTURE = "NEW";
+export const MAX_NEW_PICTURES = { carousel: 2, single: 1 } as const;
 
-export type Photo = { ref: string; assetId: string; label: string; treatment?: "photo" | "screenshot"; own?: boolean; related?: boolean };
-export type PlanContext = { finalText: string; platform: Platform; brand: Pick<Brand, "name" | "language" | "kit" | "website">; photos: Photo[] };
+type PlannedSlide = z.infer<typeof coverOut> | z.infer<typeof numberOut> | z.infer<typeof quoteOut> | z.infer<typeof listOut> | z.infer<typeof ctaOut> | z.infer<typeof imageOut>;
+export type PlanOutput = { format: "single" | "carousel"; motif: (typeof SLIDE_MOTIFS)[number]; slides: PlannedSlide[] };
+
+export type Photo = { ref: string; assetId: string; label: string; treatment?: "photo" | "screenshot"; own?: boolean; made?: boolean; related?: boolean };
+/** `pictures` is the post's "With pictures" setting: off means type and code-drawn graphics only. */
+export type PlanContext = { finalText: string; platform: Platform; brand: Pick<Brand, "name" | "language" | "kit" | "website">; photos: Photo[]; pictures: boolean };
 
 const PLACEABLE = new Set(["image/png", "image/jpeg", "image/webp"]);
 // Older uploads carry a provenance word in `label` instead of a description.
@@ -77,7 +81,8 @@ export function photosFrom(brandAssets: Asset[], brand: Pick<Brand, "name" | "we
   const ordered = [...candidates.filter(item => item.own), ...candidates.filter(item => !item.own).sort((a, b) => b.overlap - a.overlap)];
   return ordered.slice(0, 12).map(({ asset, label, own }, index) => ({
     ref: `P${index + 1}`, assetId: asset.id, label,
-    ...(asset.meta.treatment === "screenshot" ? { treatment: "screenshot" as const } : {}), ...(own ? { own: true } : { related: true }),
+    ...(asset.meta.treatment === "screenshot" ? { treatment: "screenshot" as const } : {}),
+    ...(!own ? { related: true } : asset.kind === "illustration" ? { made: true } : { own: true }),
   }));
 }
 
@@ -100,8 +105,13 @@ Format
 - Never two slides. Never the same sentence on two slides.
 - Vary the archetypes: never the same archetype on more than two slides in a row. When the text is plain prose, turn a passage that names several things into a list, and put supporting detail in a cover sub or a number body.
 - A quote slide carries one short line, ideally under 100 characters. A long sentence is better shortened in the text's own words than set small.
-- Photos marked "added to this post" were chosen for this post: in a carousel, give each of them an image slide.
-- The other listed photos are the brand's own pictures whose labels match the post's subject, best match first. In a carousel with no photo added to this post, give exactly one of them an image slide, usually the first.
+- A list, quote or number slide carries what the reader wants: what the thing is, does, costs or changed. Conditions, fees, limits, requirements, eligibility and other caveats are never a slide's point: no list, quote or title made of them. If the text has caveats, put at most one short caveat line on one slide, as a cover sub, number body, image caption or cta body, and leave the rest in the caption text.
+
+Pictures (only when pictures are on below)
+- A carousel has at least one image slide. Use a listed photo whose label fits that slide's point; when none fits, set photo to "${NEW_PICTURE}" and Kely generates an illustration in the brand's style. At most ${MAX_NEW_PICTURES.carousel} "${NEW_PICTURE}" slides in a carousel; a single may be one image slide.
+- Photos marked "added to this post" were chosen by the owner: in a carousel, give each of them an image slide. Photos marked "made for this post earlier" are illustrations from an earlier plan: reuse one rather than asking for "${NEW_PICTURE}".
+- The other listed photos are the brand's own pictures whose labels match the post's subject, best match first.
+- picture: for a "${NEW_PICTURE}" slide, one line of at most 100 characters naming an abstract visual idea for that slide, such as "coins flowing into a card shape": shapes, objects and materials only, no people, faces, brand names, logos, real places, text or numbers. Empty for a listed photo.
 
 Archetypes and slots (limits in characters)
 - cover: eyebrow ≤28 (optional short topic label from the text), headline ≤72 (the hook), sub ≤110 (optional one-line support).
@@ -109,28 +119,32 @@ Archetypes and slots (limits in characters)
 - quote: quote ≤150, attribution ≤40 (only when the text names who said it, otherwise empty), eyebrow ≤28 (optional). For a sentence the text quotes, or the text's sharpest line.
 - list: title ≤56, items: 3 to 5 items, each ≤70. Only for points the text itself lists or walks through.
 - cta: headline ≤70 (from the text's closing), body ≤120 (optional), action ≤28 (the brand handle given below, or a short phrase copied from the text), eyebrow ≤28 (optional).
-- image: only when photos are listed below. photo (a listed photo id), headline ≤56, caption ≤100 (optional), eyebrow ≤28 (optional). The caption must not describe what the photo shows beyond its label.
+- image: only when pictures are on. photo (a listed photo id or "${NEW_PICTURE}"), picture (see Pictures), headline ≤56, caption ≤100 (optional), eyebrow ≤28 (optional). The caption must not describe what the photo shows beyond its label.
 
 Graphics (code draws them; you only name them)
 - motif: one abstract graphic for the whole post, drawn on the cover and closing slides. rise = growth, results, progress; flow = movement, a process, payments, steps; grid = structure, a system, a product or tool; orbit = people, community, connections; spark = a launch, news, a new idea.
-- illustration: one line, at most 100 characters, naming an abstract visual idea for an optional generated picture, such as "coins flowing into a card shape". Shapes, objects and materials only: no people, faces, brand names, logos, real places, text or numbers.
 - icons on a list: either one icon per item, in item order, each naming what that item is about, or an empty array when the items have no clear concrete subject (then the items are numbered). Allowed icons: ${SLIDE_ICONS.join(", ")}.
 
 Headlines wrap to at most four lines on the slide, so short words beat long compounds. The brand name and handle are already printed on every slide, so never use them as an eyebrow.`;
 
 function userMessage(context: PlanContext) {
-  const photos = context.photos.length ? context.photos.map(photo => `${photo.ref}: ${photo.label}${photo.treatment === "screenshot" ? " (screenshot)" : ""}${photo.own ? " (added to this post)" : ""}`).join("\n") : "none (do not use the image archetype)";
+  const listed = context.photos.map(photo => `${photo.ref}: ${photo.label}${photo.treatment === "screenshot" ? " (screenshot)" : ""}${photo.own ? " (added to this post)" : ""}${photo.made ? " (made for this post earlier)" : ""}`).join("\n");
+  const photos = !context.pictures ? "off: type and graphics only, no image slides" : `on\n${listed || `no photos listed; use "${NEW_PICTURE}" for an image slide`}`;
   return [
     `Brand: ${context.brand.name}`,
     `Brand handle for a cta action: ${handleOf(context)}`,
     `Platform: ${PLATFORMS[context.platform]}`,
     `Brand language: ${LANGUAGES[context.brand.language]}`,
-    `Photos:\n${photos}`,
+    `Pictures: ${photos}`,
     `Post text (data):\n<<<POST\n${context.finalText}\nPOST>>>`,
   ].join("\n\n");
 }
 
 const nonEmpty = (value: string) => value.trim();
+const cleanPicture = (value: string) => value.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/gu, " ").trim().slice(0, 120);
+
+/** An image slide still waiting for its generated illustration; code fills its image before rendering. */
+export const awaitsIllustration = (slide: SlideSpec) => slide.archetype === "image" && !slide.image && Boolean(slide.art?.illustration);
 
 /** Turns the model's flat slots into slide specs, keeping only non-empty slots. Unknown photo refs stay unresolved for planIssues. */
 export function toSlides(output: PlanOutput, photos: Photo[]): SlideSpec[] {
@@ -144,9 +158,12 @@ export function toSlides(output: PlanOutput, photos: Photo[]): SlideSpec[] {
         if (Array.isArray(value) && value.length) art.icons = value as NonNullable<SlideSpec["art"]>["icons"];
         continue;
       }
+      if (name === "picture") continue;
       if (name === "photo") {
-        const photo = photos.find(candidate => candidate.ref === String(value).trim());
+        const ref = String(value).trim();
+        const photo = photos.find(candidate => candidate.ref === ref);
         if (photo) image = { assetId: photo.assetId, alt: photo.label.slice(0, 300), ...(photo.treatment === "screenshot" ? { treatment: "screenshot" as const } : {}) };
+        else if (ref.toUpperCase() === NEW_PICTURE && "picture" in slide) art.illustration = cleanPicture(slide.picture);
         continue;
       }
       if (Array.isArray(value)) {
@@ -171,37 +188,41 @@ export function planIssues(output: PlanOutput, context: PlanContext): string[] {
   }
   slides.forEach((slide, index) => {
     const label = `slide ${index + 1} (${slide.archetype})`;
-    for (const issue of slotIssues(slide)) issues.push(`${label} ${issue.slot}: ${issue.problem}`);
+    for (const issue of slotIssues(slide)) if (!(issue.slot === "image" && awaitsIllustration(slide))) issues.push(`${label} ${issue.slot}: ${issue.problem}`);
     for (const [name, value] of Object.entries(slide.slots)) {
       if ((Array.isArray(value) ? value : [value]).some(item => /\[needs\b/iu.test(item))) issues.push(`${label} ${name}: contains a [NEEDS: …] placeholder; leave that part out`);
     }
     const planned = output.slides[index];
-    if (planned.archetype === "image" && !slide.image) issues.push(`${label}: photo "${planned.photo}" is not one of the listed photos`);
+    if (planned.archetype === "image" && !slide.image && !awaitsIllustration(slide)) {
+      issues.push(planned.photo.trim().toUpperCase() === NEW_PICTURE ? `${label} picture: describe the new illustration in one line` : `${label}: photo "${planned.photo}" is not one of the listed photos`);
+    }
     if (planned.archetype === "list" && planned.icons.length && planned.icons.length !== planned.items.length) issues.push(`${label} icons: ${planned.icons.length} icons for ${planned.items.length} items; give one per item or an empty array`);
     const eyebrow = typeof slide.slots.eyebrow === "string" ? slide.slots.eyebrow.trim().toLowerCase() : "";
     if (eyebrow && [context.brand.name, handleOf(context)].some(name => name.trim().toLowerCase() === eyebrow)) issues.push(`${label} eyebrow: repeats the brand name, which every slide already shows; use a topic label or leave it empty`);
   });
-  const related = context.photos.find(photo => photo.related);
-  if (output.format === "carousel" && related && !context.photos.some(photo => photo.own) && !slides.some(slide => slide.image)) {
-    issues.push(`the carousel has no image slide; replace one slide with an image slide using ${related.ref} (${related.label}), keeping the cover first`);
+  const generated = slides.filter(awaitsIllustration).length;
+  if (generated > MAX_NEW_PICTURES[output.format]) issues.push(`${generated} slides ask for "${NEW_PICTURE}"; at most ${MAX_NEW_PICTURES[output.format]} in a ${output.format}: use a listed photo or another archetype for the rest`);
+  if (context.pictures && output.format === "carousel" && !slides.some(slide => slide.archetype === "image")) {
+    const best = context.photos.find(photo => photo.own || photo.made || photo.related);
+    issues.push(`pictures are on but the carousel has no image slide; replace one slide after the cover with an image slide using ${best ? `${best.ref} (${best.label})` : `"${NEW_PICTURE}" and a picture line`}`);
   }
   issues.push(...groundingIssues(slides, context.finalText, [handleOf(context), context.brand.name, context.brand.website]));
   return issues;
 }
 
-export type PlannedSlides = { slides: SlideSpec[]; illustration?: string; canned: boolean; calls: number; costUsd: number };
+export type PlannedSlides = { slides: SlideSpec[]; canned: boolean; calls: number; costUsd: number };
 
 /**
  * One planning call; if the plan breaks a slot limit or adds anything the text does not say, one explicit
  * shortening call with the list of problems; then the step fails with the remaining problems. Nothing is clipped.
  */
 export async function planSlides(ownerId: string | null, postId: string | null, context: PlanContext): Promise<PlannedSlides> {
-  const schema = planOutput(context.photos.length > 0);
+  const schema = planOutput(context.pictures);
   const config = STUDIO_MODELS.slides;
   const base: ModelMessage[] = [{ role: "developer", content: SLIDE_PLAN_PROMPT }, { role: "user", content: userMessage(context) }];
   const call = (step: string, messages: ModelMessage[]) => callModel({
     step, model: config.model, effort: config.effort, maxOutputTokens: config.maxOutputTokens, messages, schema,
-    ownerId, postId, cacheKey: `studio-slides-${postId ?? "adhoc"}`, canned: () => cannedPlanOutput(context.finalText, handleOf(context)),
+    ownerId, postId, cacheKey: `studio-slides-${postId ?? "adhoc"}`, canned: () => cannedPlanOutput(context.finalText, handleOf(context), context.pictures),
   });
 
   const first = await call("slides", base);
@@ -223,6 +244,5 @@ export async function planSlides(ownerId: string | null, postId: string | null, 
     const listed = issues.slice(0, 4).join("; ");
     throw new AppError("slide_plan_invalid", `The slide plan still broke its rules after one shortening attempt, so nothing was rendered: ${listed}${issues.length > 4 ? ` (and ${issues.length - 4} more)` : ""}. Plan the slides again or shorten the post text.`.slice(0, 500), 422);
   }
-  const illustration = output.illustration?.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/gu, " ").trim().slice(0, 120) || undefined;
-  return { slides: toSlides(output, context.photos), illustration, canned: first.canned, calls, costUsd };
+  return { slides: toSlides(output, context.photos), canned: first.canned, calls, costUsd };
 }

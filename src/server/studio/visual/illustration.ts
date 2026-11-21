@@ -1,5 +1,5 @@
 import sharp from "sharp";
-import { illustrationRequestSchema, type BrandKit, type IllustrationQuote, type LookId, type PostResponse, type SlideMotif } from "../../../shared/studio";
+import { illustrationRequestSchema, type Asset, type Brand, type BrandKit, type IllustrationQuote, type LookId, type PostResponse, type SlideMotif } from "../../../shared/studio";
 import { AppError, requireCondition } from "../../errors";
 import type { StudioUser } from "../background";
 import { prepareImage } from "../brand/images";
@@ -49,9 +49,10 @@ export async function cannedIllustration(kit: Pick<BrandKit, "colors"> | null, s
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="1024" viewBox="0 0 1536 1024">
 <rect width="1536" height="1024" fill="${surface}"/>${stripes}
 <circle cx="1120" cy="420" r="260" fill="${accent}"/><rect x="260" y="560" width="520" height="300" rx="48" fill="${background}"/>
-<rect x="80" y="80" width="1376" height="150" rx="20" fill="${background}" opacity="0.92"/>
-<text x="120" y="150" font-family="Helvetica, Arial, sans-serif" font-size="54" font-weight="700" fill="${text}">${escape(CANNED)} illustration placeholder</text>
-<text x="120" y="205" font-family="Helvetica, Arial, sans-serif" font-size="30" fill="${text}">No image model was called. Subject: ${escape(cleanSubject(subject).slice(0, 70))}</text>
+<rect x="248" y="402" width="1040" height="220" rx="24" fill="${background}" opacity="0.94"/>
+<text x="768" y="490" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="54" font-weight="700" fill="${text}">${escape(CANNED)} illustration placeholder</text>
+<text x="768" y="545" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="28" fill="${text}">No image model was called.</text>
+<text x="768" y="590" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="28" fill="${text}">${escape(cleanSubject(subject).slice(0, 64))}</text>
 </svg>`;
   return sharp(Buffer.from(svg)).png().toBuffer();
 }
@@ -61,7 +62,8 @@ async function context(user: StudioUser, postId: string) {
   const brand = await requireBrand(user.id, post.brandId);
   const look = post.slides?.look ?? brand.kit?.look ?? "editorial";
   const motif = post.slides?.slides.find(slide => slide.art?.motif)?.art?.motif ?? "grid";
-  return { post, brand, look, subject: post.slides?.illustration ?? MOTIF_SUBJECT[motif] };
+  const planned = post.slides?.slides.find(slide => slide.art?.illustration)?.art?.illustration ?? post.slides?.illustration;
+  return { post, brand, look, subject: planned ?? MOTIF_SUBJECT[motif] };
 }
 
 /** GET posts/:id/illustration: the price shown before the button, from the same reservation the call will make. */
@@ -69,6 +71,21 @@ export async function illustrationQuote(user: StudioUser, postId: string): Promi
   const { brand, look, subject } = await context(user, postId);
   const quote = imageQuote(illustrationPrompt(brand.kit, look, "x".repeat(120)));
   return { quote: { ...quote, subject } };
+}
+
+/**
+ * One illustration through the spend guard (a labelled placeholder unless image calls are live), stored as a
+ * post-scoped asset the planner and renderer treat like a photo.
+ */
+export async function createIllustration(ownerId: string, postId: string, brand: Pick<Brand, "kit">, look: LookId, subject: string, step = "illustration"): Promise<{ asset: Asset; costUsd: number; canned: boolean }> {
+  const clean = cleanSubject(subject) || MOTIF_SUBJECT.grid;
+  const result = await callImageModel({ step, prompt: illustrationPrompt(brand.kit, look, clean), ownerId, postId, canned: () => cannedIllustration(brand.kit, clean) });
+  const prepared = await prepareImage(result.bytes, "photo").catch(() => { throw new AppError("model_invalid_output", "The illustration could not be read as an image."); });
+  const asset = await createAsset(ownerId, {
+    postId, kind: "illustration", contentType: prepared.contentType, bytes: prepared.bytes,
+    meta: { width: prepared.width, height: prepared.height, label: clean, ...(result.canned ? { canned: true } : {}) },
+  });
+  return { asset, costUsd: result.costUsd, canned: result.canned };
 }
 
 const inFlight = new Set<string>();
@@ -88,12 +105,8 @@ export async function generateIllustration(user: StudioUser, postId: string, inp
   requireCondition(quote.worstCaseUsd <= request.acceptUsd + 1e-9, "price_changed", `The price is now up to $${quote.worstCaseUsd.toFixed(2)}; check it and ask again.`, 409);
   inFlight.add(postId);
   try {
-    const result = await callImageModel({ step: "illustration", prompt, ownerId: user.id, postId, canned: () => cannedIllustration(brand.kit, subject) });
-    const prepared = await prepareImage(result.bytes, "photo").catch(() => { throw new AppError("model_invalid_output", "The illustration could not be read as an image."); });
-    const asset = await createAsset(user.id, {
-      postId, kind: "illustration", contentType: prepared.contentType, bytes: prepared.bytes,
-      meta: { width: prepared.width, height: prepared.height, label: subject, ...(result.canned ? { canned: true } : {}) },
-    });
+    const result = await createIllustration(user.id, postId, brand, look, subject);
+    const asset = result.asset;
     await appendEvent(user.id, { postId, type: "illustration_generated", payload: { assetId: asset.id, canned: result.canned, costUsd: result.costUsd, look } });
   } finally {
     inFlight.delete(postId);

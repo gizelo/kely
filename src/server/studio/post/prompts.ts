@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { clicheCategorySchema, LANGUAGES, PLATFORMS, questionPurposeSchema, type Angle, type BrandStyle, type Language, type Platform } from "../../../shared/studio";
+import { angleFormSchema, clicheCategorySchema, LANGUAGES, PLATFORMS, questionPurposeSchema, type Angle, type BrandStyle, type AngleForm, type Language, type Platform, type PostJob } from "../../../shared/studio";
 import type { ModelMessage } from "../openai";
 import { speaker } from "./style";
 
@@ -7,11 +7,11 @@ import { speaker } from "./style";
 // model stays simple, and handlers trim and bound every value before storing it.
 
 export const questionsOutputSchema = z.object({
-  questions: z.array(z.object({ question: z.string(), purpose: questionPurposeSchema, use: z.string() }).strict()).min(3).max(4),
+  questions: z.array(z.object({ question: z.string(), purpose: questionPurposeSchema, use: z.string(), options: z.array(z.string()) }).strict()).min(3).max(3),
 }).strict();
 
 export const anglesOutputSchema = z.object({
-  angles: z.array(z.object({ idea: z.string(), hook: z.string(), ref_id: z.string(), ref_quote: z.string(), takeaway: z.string(), missing: z.string() }).strict()).min(8).max(10),
+  angles: z.array(z.object({ idea: z.string(), hook: z.string(), ref_id: z.string(), ref_quote: z.string(), takeaway: z.string(), missing: z.string(), form: angleFormSchema }).strict()).min(8).max(10),
 }).strict();
 
 export const filterOutputSchema = z.object({
@@ -75,32 +75,30 @@ const NATIVE_HINT: Record<Language, string> = {
 
 // ---------- Interview questions ----------
 
-export function questionsPrompt(language: Language, style: BrandStyle): Prompt {
+export function questionsPrompt(language: Language, style: BrandStyle, job: PostJob): Prompt {
   const addressee = style.person === "founder"
     ? "addressed to the founder"
     : "addressed to the person answering for the company. They may be the owner or someone on the team: do not call them the founder and do not assume they founded the company; ask about \"you\", \"your team\" or the company by name";
   return {
     developer: [
-      `# Your task: prepare a short interview with ${speaker(style)}`,
+      `# Your task: ask ${speaker(style)} the three questions this post needs`,
       "",
-      "A writer will turn the answers into the post. The writer may only use the facts above and these answers, so your questions decide whether the post has real substance or ends up as a summary of the website.",
+      `You are the brand's social media writer and designer. A writer will turn the facts above and three answers into a ${job} post. Find what is missing for the best possible post of this kind, and ask for exactly that: the three things you cannot work out yourself from the facts, the brief and the idea.`,
       "",
-      "Write 3 or 4 questions, each with a different purpose. Between them they should draw out:",
-      "- what_happened: one specific moment, customer, decision or event behind the idea for this post;",
-      "- result: what changed because of it, for whom;",
-      "- number: one real figure that belongs to this story (a count, a duration, an amount, a date, a percentage);",
-      "- what_went_wrong: what was harder than expected, failed first, or surprised them.",
+      "What to ask about: the substance only, meaning what exactly is new, how it works, who it is for, what happened, a real figure, a result, what to do next. Never ask about visuals, images, format, length, tone or wording; you decide those.",
+      "Never ask what the facts or the brief already answer. If the idea is short or vague (a few words, such as \"card feature\"), the first question pins down what exactly the post is about.",
       "",
-      "Good questions here:",
-      "- ask for one thing each, and can be answered from memory in two to four sentences;",
-      "- are about this company and the idea for this post, using its names and details (\"The site says X. When did you first ...?\");",
-      "- build on the facts and the brief above instead of asking for what they already say;",
-      "- invite a story or an example rather than a yes or no.",
+      "Each question:",
+      "- asks for one thing, concretely, and can be answered from memory in one or two sentences by a busy owner;",
+      "- uses the company's own names and details from the facts;",
+      "- is no essay prompt: never \"what best captures\", \"what real number best describes\", \"how would you describe\" or questions with several parts;",
+      "- gets a purpose: subject (what exactly the post is about), detail (a concrete detail of it: what it includes, how it works), who_for (who it is for or who asked for it), what_happened (one moment or event), result (what changed, for whom), number (one real figure), what_went_wrong (what was harder than expected), next_step (what readers should do or where to get it). Pick the purposes the gap calls for; the three need not cover any fixed set.",
+      "- options: two to four short answers the owner can tap, only when the plausible answers are few and known from the facts (for example which of the products the site lists the post is about, or who it is for among the audiences the brief names). Never options that guess at facts such as numbers, dates, events or results; then give an empty list. Write options in the same language as the question, each under 60 characters.",
       "",
-      `Write the questions in ${LANGUAGES[language]}, ${addressee}. Use the form of address natural for a business conversation in that language.`,
-      "For each question also give its purpose and, in one English sentence, what the writer will do with the answer.",
+      `Write the questions in ${LANGUAGES[language]}, the language the owner used for the idea, ${addressee}. Use the form of address natural for a business conversation in that language.`,
+      "For each question also give, in one English sentence, what the writer will do with the answer.",
     ].join("\n"),
-    user: "Write the interview questions for this post.",
+    user: "Write the three questions for this post.",
   };
 }
 
@@ -119,6 +117,8 @@ export function anglesPrompt(language: Language, hasInterview: boolean): Prompt 
       "Give that item's ID in ref_id and copy, word for word, the part of the item the angle depends on into ref_quote. Copy only the part this angle needs, not the whole item.",
       "",
       "Make the angles differ from each other. Vary the material item, what the reader takes away, and the way in: a moment, a number, a mistake, an opinion, a customer's situation, a detail from behind the scenes, a comparison of before and after.",
+      "Give each angle the form its post would be built in, and use at least four different forms across the list:",
+      ...Object.entries(FORMS).map(([form, meaning]) => `- ${form}: ${meaning}`),
       "",
       `A strong hook is one sentence in ${LANGUAGES[language]} that names something concrete from the material (a thing, a number, a place, a person, a moment) and makes the reader want the second line. A plain statement often works best; a hook does not need to be a question or a surprising claim.`,
       "",
@@ -147,6 +147,15 @@ export function filterPrompt(angles: Pick<Angle, "id" | "idea" | "hook" | "ref_i
   };
 }
 
+export const FORMS: Record<AngleForm, string> = {
+  story: "one moment told in order: what happened, then what it led to",
+  steps: "how it works or how to do it, in a few short steps",
+  result_first: "the outcome or the number first, then how it came about",
+  problem_solution: "the situation people are in, then what changes for them",
+  detail_zoom: "one concrete detail examined closely: what it is, why it matters",
+  opinion: "a view the material states, and the reason behind it",
+};
+
 // ---------- Drafts ----------
 
 export function writerDeveloper(platform: Platform, language: Language, hasExamples: boolean, style: BrandStyle): string {
@@ -169,6 +178,7 @@ export function writerDeveloper(platform: Platform, language: Language, hasExamp
     "- You may rephrase the material, but not strengthen or extend it. \"Finished 2nd\" stays 2nd; \"we explain the options\" does not become \"we always find the perfect solution\".",
     "- Never invent a fact, number, customer, name or quote. When the post needs a detail the material does not contain, write a visible placeholder in square brackets, in English, exactly in this form: [NEEDS: what is missing], for example [NEEDS: how many patients a week] or [NEEDS: launch date]. A placeholder is better than a vague sentence that hides the gap; the brand owner fills it in.",
     "- Follow the brand constraints and the brief.",
+    "- Legal, eligibility, verification and fee caveats take at most one sentence in the whole post, at the end, and are never repeated in another paragraph. Keep only the caveats the claims in this post need (fees and limits if the post mentions topping up, verification if it mentions opening an account); drop the rest. A brand constraint of this kind counts toward that one sentence.",
     "",
     "## Voice",
     "Follow the style settings above exactly: person, form of address, emoji, hashtags and length. They win over the example posts and over the brief's description of the voice on those points.",
@@ -193,7 +203,10 @@ function reservedLines(reserved: Reserved[], heading: string): string[] {
     : `  - from ${item.refId}: "${item.quote}", the base of angle ${item.angleId}.`)];
 }
 
-export function draftPrompt(writer: string, angle: Angle, reserved: Reserved[]): Prompt {
+/** The other posts of the set, so this one leads with something else and is built differently. */
+export type Sibling = { angleId: string; hook: string; form: AngleForm | undefined };
+
+export function draftPrompt(writer: string, angle: Angle, reserved: Reserved[], siblings: Sibling[] = []): Prompt {
   return {
     developer: writer,
     user: [
@@ -204,12 +217,14 @@ export function draftPrompt(writer: string, angle: Angle, reserved: Reserved[]):
       `Reader takeaway: ${angle.takeaway}`,
       angle.missing ? `Known gap in the material: ${angle.missing}` : "Known gap in the material: none noted.",
       "Open with the hook or a sharper version of it.",
+      ...(angle.form ? [`Build it as ${angle.form}: ${FORMS[angle.form]}.`] : []),
       "",
       "## This post is one of three the brand owner will choose between",
-      "The other two are written on different angles at the same time. For the choice to be real, each post must tell its own story from its own material.",
+      "The other two are written on different angles at the same time. For the choice to be real, each post must tell its own story from its own material, lead with something else and be built differently.",
+      ...siblings.map(sibling => `- Angle ${sibling.angleId} opens with "${sibling.hook}"${sibling.form ? ` and is built as ${sibling.form}` : ""}; do not open or build this post the same way.`),
       `- Build the body on ${angle.ref_id}. You may add one or two supporting details from other items that are not reserved below, briefly and only where they serve this angle.`,
       ...reservedLines(reserved, "- Reserved for the other posts; do not retell, summarise or reuse their details, numbers, examples or quotes:"),
-      "- A brand constraint may still need a short clause in every post; say it in your own words for this post, in at most one sentence.",
+      "- A brand constraint may still need a short clause in every post: say it in your own words, in the one closing caveat sentence at most.",
       "",
       "Return:",
       "- post: the full post text, ready to paste.",
@@ -268,7 +283,7 @@ export function critiquePrompt(angleId: string, draft: string): Prompt {
       "A statement of fact (a number, date, name, result, quality, availability, comparison, quote or customer) that the facts (F...) and interview answers (I...) above do not support. A rephrasing that keeps the meaning is supported; a claim that is stronger, broader or more specific than the material is not. [NEEDS: ...] placeholders are deliberate gaps; never flag them.",
       "",
       "## Problem 3: off style",
-      "A span that breaks the style settings above: the wrong person (for example \"I\" or \"my\" when the posts speak as the company, or the company voice claiming someone's private life, such as \"we saw a friend\" or \"our friend\"), the wrong form of address, or emoji or hashtags where the settings allow none. Words inside a quotation the material attributes to a named person are not off style. Report these with type cliche and category off_style.",
+      "A span that breaks the style settings above: the wrong person (for example \"I\" or \"my\" when the posts speak as the company, or the company voice claiming someone's private life, such as \"we saw a friend\" or \"our friend\"), the wrong form of address, emoji or hashtags where the settings allow none, or legal, eligibility or fee caveats beyond one sentence or repeated across paragraphs (flag the extra caveat sentences). Words inside a quotation the material attributes to a named person are not off style. Report these with type cliche and category off_style.",
       "",
       "## How to report a span",
       "- text: copied character for character from the draft, as short as possible while still containing the problem (a phrase, at most one sentence).",

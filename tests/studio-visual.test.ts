@@ -14,6 +14,7 @@ const context: PlanContext = {
   platform: "linkedin",
   brand: { name: "Kely", language: "en", website: "https://kely.example", kit: null },
   photos: [],
+  pictures: false,
 };
 
 const brand: RenderBrand = {
@@ -29,7 +30,6 @@ test("a slide plan over a slot limit or with a number the text does not contain 
   const plan: PlanOutput = {
     format: "carousel",
     motif: "grid",
-    illustration: "",
     slides: [
       { archetype: "cover", eyebrow: "", headline: "Kely had 24,000 lines of code and guarded a ten dollar API budget very carefully", sub: "" },
       { archetype: "number", eyebrow: "", value: "38k", context: "", label: "lines of code", value2: "", context2: "", label2: "", body: "" },
@@ -44,7 +44,6 @@ test("a slide plan over a slot limit or with a number the text does not contain 
   const fixed: PlanOutput = {
     format: "carousel",
     motif: "grid",
-    illustration: "",
     slides: [
       { archetype: "cover", eyebrow: "", headline: "Kely guarded a $10 API budget", sub: "" },
       { archetype: "number", eyebrow: "", value: "24k", context: "", label: "lines of code", value2: "", context2: "", label2: "", body: "" },
@@ -112,4 +111,18 @@ test("the planner is offered the post's own images, then only brand images whose
   assert.deepEqual(photosFrom(brandAssets, brand, [], text).map(photo => [photo.assetId, Boolean(photo.related)]), [["card", true]]);
   const own = [asset("shot", "photo", { label: "App screen", treatment: "screenshot" }, "p")];
   assert.deepEqual(photosFrom(brandAssets, brand, own, text).map(photo => [photo.assetId, photo.treatment ?? "photo", Boolean(photo.own)]), [["shot", "screenshot", true], ["card", "photo", false]]);
+});
+
+test("with pictures on, a carousel needs one image slide and may ask for at most two new illustrations", () => {
+  const on: PlanContext = { ...context, pictures: true };
+  const cover = { archetype: "cover" as const, eyebrow: "", headline: "Kely guarded a $10 API budget", sub: "" };
+  const quote = { archetype: "quote" as const, eyebrow: "", quote: "It had nothing to say.", attribution: "" };
+  const picture = (headline: string) => ({ archetype: "image" as const, photo: "NEW", picture: "a small lamp on an empty desk", eyebrow: "", headline, caption: "" });
+  const without: PlanOutput = { format: "carousel", motif: "grid", slides: [cover, quote, { ...quote, quote: "Kely had very little to say." }] };
+  assert.ok(planIssues(without, on).some(issue => issue.includes("no image slide")));
+  assert.deepEqual(planIssues(without, context), []);
+  const one: PlanOutput = { format: "carousel", motif: "grid", slides: [cover, picture("It had nothing to say."), quote] };
+  assert.deepEqual(planIssues(one, on), []);
+  const three: PlanOutput = { format: "carousel", motif: "grid", slides: [cover, picture("One"), picture("Two"), picture("Three")] };
+  assert.ok(planIssues(three, on).some(issue => issue.includes("at most 2")));
 });

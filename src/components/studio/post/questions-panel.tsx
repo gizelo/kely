@@ -28,6 +28,10 @@ function Interview({ post, busy, update }: PostPanelProps) {
   const draftFor = (id: string): Draft => drafts[id] ?? { answer: "", skipped: false };
   const answeredCount = post.questions.filter(question => !draftFor(question.id).skipped && draftFor(question.id).answer.trim()).length;
   const allSkipped = post.questions.every(question => draftFor(question.id).skipped);
+  // Questions from before required answers keep their skip control and the old rule for writing.
+  const required = post.questions.some(question => question.required);
+  const missing = post.questions.filter(question => question.required && !draftFor(question.id).answer.trim()).length;
+  const ready = required ? missing === 0 : answeredCount > 0 || allSkipped;
   const allAnswers = () => post.questions.map(question => toAnswer(question.id, draftFor(question.id)));
 
   async function persist(questionId: string, draft: Draft) {
@@ -59,7 +63,7 @@ function Interview({ post, busy, update }: PostPanelProps) {
     return (
       <section className="studio-card" aria-labelledby="questions-title">
         <h2 id="questions-title">Interview</h2>
-        <p className="studio-muted">Kely asks you three or four short questions about this post. Your answers are the material it writes from; it does not invent facts.</p>
+        <p className="studio-muted">Kely asks you three short questions about what it cannot know from your site. Your answers are the material it writes from; it does not invent facts.</p>
         {canAsk && (
           <div className="studio-actions">
             <button className="button primary" disabled={busy} onClick={() => void update(() => studioApi.prepareQuestions(post.id))}>{busy ? "Preparing questions…" : failedAt ? "Prepare the questions again" : "Start the interview"}</button>
@@ -87,13 +91,24 @@ function Interview({ post, busy, update }: PostPanelProps) {
             value={draft.answer}
             disabled={!editable}
             maxLength={3000}
-            placeholder="Two to four sentences from memory are enough."
+            placeholder={question.required ? "A sentence or two is enough." : "Two to four sentences from memory are enough."}
             onChange={event => change(question.id, { answer: event.target.value, skipped: false })}
             onBlur={() => void persist(question.id, draft)}
           />
         )}
+        {question.options && question.options.length > 0 && !draft.skipped && editable && (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }} role="group" aria-label="Quick answers">
+            {question.options.map(option => {
+              const chosen = draft.answer.trim() === option;
+              return (
+                <button key={option} type="button" aria-pressed={chosen} onClick={() => change(question.id, { answer: option, skipped: false }, true)}
+                  style={{ padding: "6px 12px", border: "1px solid var(--outline)", borderRadius: 999, background: chosen ? "var(--ink)" : "var(--white)", color: chosen ? "var(--white)" : "var(--ink)", font: "inherit", fontSize: 13, cursor: "pointer" }}>{option}</button>
+              );
+            })}
+          </div>
+        )}
         <div className={styles.questionFoot}>
-          {!draft.skipped && editable && <button className={styles.link} onClick={() => change(question.id, { answer: draft.answer, skipped: true }, true)}>I don’t know this one</button>}
+          {!draft.skipped && editable && !question.required && <button className={styles.link} onClick={() => change(question.id, { answer: draft.answer, skipped: true }, true)}>I don’t know this one</button>}
           <span aria-live="polite">{state === "saving" ? "Saving…" : state === "saved" ? "Saved" : state === "failed" ? "Not saved; it will be sent again when you write the variants." : ""}</span>
         </div>
       </div>
@@ -117,17 +132,17 @@ function Interview({ post, busy, update }: PostPanelProps) {
   return (
     <section className="studio-card" aria-labelledby="questions-title">
       <h2 id="questions-title">Interview</h2>
-      <p className="studio-muted">Answers save as you go. If you don’t know one, skip it: the drafts will mark the gap instead of guessing.</p>
+      <p className="studio-muted">{required ? "Answers save as you go. All three are needed: they are what makes the post yours rather than a summary of your site." : "Answers save as you go. If you don’t know one, skip it: the drafts will mark the gap instead of guessing."}</p>
       {questions}
       <div className="studio-actions">
         {canGenerate && (
-          <button className="button primary" disabled={busy || (answeredCount === 0 && !allSkipped)} onClick={() => void update(async () => {
+          <button className="button primary" disabled={busy || !ready} onClick={() => void update(async () => {
             await queue.current;
             await studioApi.saveAnswers(post.id, { answers: allAnswers() });
             return studioApi.generate(post.id);
           })}>Write three variants</button>
         )}
-        <span className="studio-muted">{answeredCount === 0 && !allSkipped ? "Answer or skip the questions to continue." : status}</span>
+        <span className="studio-muted">{ready ? status : required ? `Answer ${missing === 1 ? "the last question" : `${missing} more questions`} to continue.` : "Answer or skip the questions to continue."}</span>
         {post.status === "questions_ready" && (
           <button className={styles.link} style={{ marginLeft: "auto" }} disabled={busy} onClick={() => {
             if (window.confirm("Ask a new set of questions? Your current answers will be cleared.")) void update(() => studioApi.prepareQuestions(post.id));

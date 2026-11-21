@@ -1,4 +1,4 @@
-import { brandStyle, type AnswersRequest, type ChooseRequest, type GenerateRequest, type PostResponse, type PostStatus, type QuestionsRequest, type TextRequest } from "../../../shared/studio";
+import { brandStyle, type Post, type Question, type AnswersRequest, type ChooseRequest, type GenerateRequest, type PostResponse, type PostStatus, type QuestionsRequest, type TextRequest } from "../../../shared/studio";
 import { AppError } from "../../errors";
 import { failPostStep, runPostStepInBackground, startableFrom, type StudioUser } from "../background";
 import { appendEvent, getVariant, listVariants, postView, replaceVariants, requireBrand, requirePost, updatePost } from "../store";
@@ -8,6 +8,12 @@ import { normalisedEditDistance, variantOverlap } from "./measure";
 import { writeQuestions, writeVariants } from "./pipeline";
 import { placeholdersIn } from "./spans";
 import { styleViolations, wordCount } from "./style";
+
+/** Required questions still without a non-empty answer; posts from before required questions have none. */
+export function unansweredRequired(post: Pick<Post, "questions" | "answers">): Question[] {
+  const byQuestion = new Map(post.answers.map(answer => [answer.questionId, answer]));
+  return post.questions.filter(question => question.required && !answered(byQuestion.get(question.id)));
+}
 
 const AFTER_QUESTIONS: PostStatus[] = ["questions_ready", "variants_ready", "text_final", "ready"];
 
@@ -32,6 +38,8 @@ export async function saveAnswers(user: StudioUser, postId: string, input: Answe
   const post = await requirePost(user.id, postId);
   const from = startableFrom(post, AFTER_QUESTIONS, "generate");
   if (!knownQuestionIds(post, input.answers)) throw new AppError("invalid_input", "Answer only the questions asked for this post.", 400);
+  const required = new Set(post.questions.filter(question => question.required).map(question => question.id));
+  if (input.answers.some(answer => answer.skipped && required.has(answer.questionId))) throw new AppError("answer_required", "These questions cannot be skipped; a short answer is enough.", 400);
   const merged = new Map(post.answers.map(answer => [answer.questionId, answer]));
   for (const answer of input.answers) merged.set(answer.questionId, answer.skipped ? { questionId: answer.questionId, answer: "", skipped: true } : { questionId: answer.questionId, answer: answer.answer });
   const answers = post.questions.flatMap(question => merged.get(question.id) ?? []);
@@ -48,6 +56,8 @@ export async function saveAnswers(user: StudioUser, postId: string, input: Answe
 export async function generateVariants(user: StudioUser, postId: string, _input: GenerateRequest): Promise<PostResponse> {
   const post = await requirePost(user.id, postId);
   const from = startableFrom(post, AFTER_QUESTIONS, "generate");
+  const missing = unansweredRequired(post);
+  if (missing.length) throw new AppError("answers_required", `Answer ${missing.length === 1 ? "the last question" : `all ${post.questions.filter(question => question.required).length} questions`} first; a sentence or two is enough.`, 409);
   const previous = await listVariants(user.id, postId);
   await updatePost(user.id, postId, { status: "generating", error: null, chosenVariantId: null, finalText: null, slides: null }, from);
   if (previous.length) {
@@ -87,7 +97,13 @@ export async function chooseVariant(user: StudioUser, postId: string, input: Cho
   const post = await requirePost(user.id, postId);
   const variant = await getVariant(user.id, postId, input.variantId);
   if (!variant) throw new AppError("not_found", "That item does not exist.", 404);
-  await updatePost(user.id, postId, { chosenVariantId: variant.id, finalText: variant.text, slides: null, status: "text_final" }, ["variants_ready", "text_final", "ready"]);
+  if (post.chosenVariantId === variant.id && input.withPictures !== undefined) {
+    if (post.slides) throw new AppError("invalid_state", "The slides are already designed; plan them again to change the pictures.", 409);
+    await updatePost(user.id, postId, { withPictures: input.withPictures }, ["text_final", "failed"]);
+    await appendEvent(user.id, { postId, type: "with_pictures_changed", payload: { withPictures: input.withPictures } });
+    return { post: await postView(user.id, postId) };
+  }
+  await updatePost(user.id, postId, { chosenVariantId: variant.id, finalText: variant.text, slides: null, status: "text_final", ...(input.withPictures !== undefined ? { withPictures: input.withPictures } : {}) }, ["variants_ready", "text_final", "ready"]);
   await appendEvent(user.id, {
     postId, type: "variant_chosen",
     payload: { variantId: variant.id, angleId: variant.angle.id, refId: variant.angle.ref_id, position: variant.position, previousVariantId: post.chosenVariantId },

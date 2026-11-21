@@ -4,7 +4,8 @@ import type { Asset, Brand, ExportQuery, LookId, PostResponse, RenderRequest, Sl
 import { AppError } from "../../errors";
 import { runPostStepInBackground, startableFrom, type StudioUser } from "../background";
 import { appendEvent, createAsset, listAssets, postView, readAssetBytes, requireBrand, requirePost, updatePost } from "../store";
-import { photosFrom, placeableImages, planSlides } from "./plan";
+import { createIllustration } from "./illustration";
+import { awaitsIllustration, MAX_NEW_PICTURES, photosFrom, placeableImages, planSlides } from "./plan";
 import { renderSlideSet, SLIDE_HEIGHT, SLIDE_WIDTH, type Resource } from "./renderer";
 import { renderBrand } from "./tokens";
 
@@ -69,28 +70,60 @@ export async function renderSlides(user: StudioUser, postId: string, input: Rend
     const postAssets = await listAssets(user.id, { postId });
     let slides: SlideSpec[];
     let canned = false;
-    let illustration = current?.illustration;
+    let renderAssets = postAssets;
     if (replan) {
-      const planned = await planSlides(user.id, postId, { finalText, platform: post.platform, brand, photos: photosFrom(brandAssets, brand, postAssets, finalText) });
-      slides = planned.slides;
+      const photos = post.withPictures ? photosFrom(brandAssets, brand, postAssets, finalText) : [];
+      const planned = await planSlides(user.id, postId, { finalText, platform: post.platform, brand, photos, pictures: post.withPictures });
+      const filled = await fillIllustrations(user.id, postId, brand, look, planned.slides);
+      slides = filled.slides;
       canned = planned.canned;
-      illustration = planned.illustration;
-      await appendEvent(user.id, { postId, type: "slides_planned", payload: { count: slides.length, archetypes: slides.map(slide => slide.archetype), calls: planned.calls, canned } });
+      if (filled.made) renderAssets = await listAssets(user.id, { postId });
+      await appendEvent(user.id, {
+        postId, type: "slides_planned",
+        payload: { count: slides.length, archetypes: slides.map(slide => slide.archetype), calls: planned.calls, canned, withPictures: post.withPictures, illustrations: filled.made, illustrationsDropped: filled.dropped, illustrationUsd: filled.costUsd },
+      });
     } else {
       slides = edited ?? current!.slides;
     }
-    const rendered = await renderForPost(user.id, postId, brand, brandAssets, postAssets, slides, look, finalText);
+    const rendered = await renderForPost(user.id, postId, brand, brandAssets, renderAssets, slides, look, finalText);
     if (rendered.blocked.length) throw new AppError("render_blocked_request", "The slide page tried to load something that is not a local file, so the render was stopped.", 500);
     const assetIds: string[] = [];
     for (const [index, bytes] of rendered.pngs.entries()) {
       const asset = await createAsset(user.id, { postId, kind: "slide", contentType: "image/png", bytes, meta: { index, width: SLIDE_WIDTH, height: SLIDE_HEIGHT, ...(post.canned || canned ? { canned: true } : {}) } });
       assetIds.push(asset.id);
     }
-    await updatePost(user.id, postId, { slides: { look, slides, assetIds, checks: rendered.checks, ...(illustration ? { illustration } : {}) }, canned: post.canned || canned, status: "ready" }, ["rendering"]);
+    await updatePost(user.id, postId, { slides: { look, slides, assetIds, checks: rendered.checks }, canned: post.canned || canned, status: "ready" }, ["rendering"]);
     const errors = rendered.checks.flat().filter(check => check.severity === "error").length;
     await appendEvent(user.id, { postId, type: edited ? "slide_text_edited" : "slides_rendered", payload: { reason, count: slides.length, look, milliseconds: rendered.milliseconds, errors, canned: post.canned || canned } });
   });
   return { post: await postView(user.id, postId) };
+}
+
+/**
+ * Makes the illustrations the plan asked for, within the per-post cap. An image slide whose illustration fails is
+ * dropped while the carousel keeps at least three slides; otherwise the step fails. Nothing is retried.
+ */
+async function fillIllustrations(ownerId: string, postId: string, brand: Brand, look: LookId, planned: SlideSpec[]) {
+  const cap = planned.length === 1 ? MAX_NEW_PICTURES.single : MAX_NEW_PICTURES.carousel;
+  const slides: SlideSpec[] = [];
+  let made = 0;
+  let dropped = 0;
+  let costUsd = 0;
+  for (const slide of planned) {
+    if (!awaitsIllustration(slide)) { slides.push(slide); continue; }
+    const subject = slide.art!.illustration!;
+    try {
+      if (made >= cap) throw new AppError("illustration_cap", "Too many generated pictures for one post.", 422);
+      const result = await createIllustration(ownerId, postId, brand, look, subject, "slide_illustration");
+      made++;
+      costUsd += result.costUsd;
+      slides.push({ ...slide, image: { assetId: result.asset.id, alt: subject } });
+    } catch (error) {
+      if (planned.length - dropped - 1 < 3) throw error;
+      dropped++;
+    }
+  }
+  return { slides, made, dropped, costUsd };
 }
 
 export type ExportFile = { bytes: Buffer; contentType: string; filename: string };

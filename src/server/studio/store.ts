@@ -105,7 +105,7 @@ function postFromRow(row: Row): Post {
   return postSchema.parse({
     id: row.id, brandId: row.brand_id, platform: row.platform, job: row.job, idea: row.idea, status: row.status,
     questions: row.questions, answers: row.answers, angles: row.angles, chosenVariantId: row.chosen_variant_id,
-    finalText: row.final_text, slides: row.slides, error: row.error, canned: row.canned,
+    finalText: row.final_text, slides: row.slides, error: row.error, canned: row.canned, withPictures: row.with_pictures ?? true,
     createdAt: iso(row.created_at), updatedAt: iso(row.updated_at),
   });
 }
@@ -141,7 +141,7 @@ export async function requirePost(ownerId: string, postId: string): Promise<Post
 
 export type PostPatch = Partial<{
   status: PostStatus; questions: Question[]; answers: Answer[]; angles: Angle[]; chosenVariantId: string | null;
-  finalText: string | null; slides: SlidePlan | null; error: StepError | null; canned: boolean;
+  finalText: string | null; slides: SlidePlan | null; error: StepError | null; canned: boolean; withPictures: boolean;
 }>;
 
 const postColumns = {
@@ -154,8 +154,9 @@ const postColumns = {
   slides: (value: unknown) => (value === null ? null : JSON.stringify(slidePlanSchema.parse(value))),
   error: (value: unknown) => (value === null ? null : JSON.stringify(stepErrorSchema.parse(value))),
   canned: (value: unknown) => value,
+  withPictures: (value: unknown) => Boolean(value),
 } as const;
-const postColumnNames = { chosenVariantId: "chosen_variant_id", finalText: "final_text" };
+const postColumnNames = { chosenVariantId: "chosen_variant_id", finalText: "final_text", withPictures: "with_pictures" };
 
 /** Applies the patch only while the post is in one of `from`; otherwise throws invalid_state (or not_found for another owner's row). */
 export async function updatePost(ownerId: string, postId: string, patch: PostPatch, from?: readonly PostStatus[]): Promise<Post> {

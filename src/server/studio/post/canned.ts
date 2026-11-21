@@ -1,4 +1,4 @@
-import { questionPurposeSchema, type Angle, type Answer, type Post } from "../../../shared/studio";
+import { angleFormSchema, type Angle, type Answer, type Post } from "../../../shared/studio";
 import type { MaterialItem } from "./material";
 import type { anglesOutputSchema, critiqueOutputSchema, draftOutputSchema, filterOutputSchema, questionsOutputSchema, rewriteOutputSchema } from "./prompts";
 import type { z } from "zod";
@@ -12,10 +12,11 @@ const CLICHE = "In today's fast-paced world";
 
 export function cannedQuestions(post: Pick<Post, "idea">): z.input<typeof questionsOutputSchema> {
   return {
-    questions: questionPurposeSchema.options.map(purpose => ({
+    questions: (["subject", "detail", "result"] as const).map(purpose => ({
       question: `${CANNED} Question drawing out "${purpose.replaceAll("_", " ")}" for: ${post.idea.slice(0, 200)}`,
       purpose,
       use: `${CANNED} The writer would use this answer as ${purpose.replaceAll("_", " ")} material.`,
+      options: purpose === "subject" ? [`${CANNED} Option A`, `${CANNED} Option B`] : [],
     })),
   };
 }
@@ -32,6 +33,7 @@ export function cannedAngles(items: MaterialItem[], idea: string): z.input<typeo
         ref_quote: item.text.slice(0, 200),
         takeaway: `${CANNED} Takeaway ${index + 1}.`,
         missing: index % 3 === 0 ? `${CANNED} a real number` : "",
+        form: angleFormSchema.options[index % angleFormSchema.options.length],
       };
     }),
   };
