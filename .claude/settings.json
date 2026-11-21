@@ -12,5 +12,22 @@
         ]
       }
     ]
+  },
+  "permissions": {
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.local)",
+      "Read(./.env.*.local)"
+    ],
+    "allow": [
+      "Bash(./node_modules/.bin/tsc --noEmit)",
+      "Bash(node --import tsx --test *)",
+      "Bash(.claude/skills/verify-change/scripts/verify.sh *)",
+      "Bash(.claude/skills/run-studio/scripts/status.sh)",
+      "Bash(.claude/skills/local-db/scripts/sql.sh *)",
+      "Bash(.claude/skills/local-db/scripts/migrate-local.sh *)",
+      "Bash(.claude/skills/check-spend/scripts/spend.sh *)",
+      "Bash(docker compose up -d postgres)"
+    ]
   }
 }

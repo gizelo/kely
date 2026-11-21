@@ -88,6 +88,8 @@ No skill uses `allowed-tools`, because it would pre-approve tools and widen what
 
 ## 4. Permission proposal (Robert decides, not applied)
 
+> **Applied 2026-11-21, reduced by Robert's choice:** the `allow` list below and a `deny` on reading `.env`, `.env.local` and `.env.*.local` (`.env.example` stays readable). The `ask` rules, the git denies and the OS sandbox were left out as more caution than this project needs.
+
 Merge this into `.claude/settings.json`; the `hooks` block stays as it is. Project allow rules take effect after workspace trust, while deny and ask rules apply at once. Robert can also put the allow part into his personal `.claude/settings.local.json` instead.
 
 ```json
