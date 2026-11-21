@@ -7,7 +7,7 @@ import { answered, materialItems } from "./material";
 import { normalisedEditDistance, variantOverlap } from "./measure";
 import { writeQuestions, writeVariants } from "./pipeline";
 import { placeholdersIn } from "./spans";
-import { styleViolations } from "./style";
+import { styleViolations, wordCount } from "./style";
 
 const AFTER_QUESTIONS: PostStatus[] = ["questions_ready", "variants_ready", "text_final", "ready"];
 
@@ -71,6 +71,8 @@ export async function generateVariants(user: StudioUser, postId: string, _input:
         placeholders: variants.map(variant => placeholdersIn(variant.text).length),
         style,
         offStyleLeft: variants.map(variant => styleViolations(variant.text, style, brand.language).length),
+        words: variants.map(variant => wordCount(variant.text)),
+        belowLength: variants.filter(variant => variant.draft.length_note).length,
       },
     });
   });

@@ -186,3 +186,77 @@ All are additive.
 - The decorative call is the model's judgement; a stylised product render on a plain gradient could be hidden. The owner can show it again.
 - The image token factor for GPT-6 is an assumption. The real usage settled at about 250 tokens per 512 px image, well under the 768 bound.
 - Only the home page's images are collected, so only those are described.
+
+## Round 2: fallback model, company re-voicing, length floor (2026-11-21)
+
+### 1. Fallback for `gpt-6-luna`
+
+- Every luna step (`questions`, `filter`, `vision`) has `fallback: "gpt-6.1-terra"` in `STUDIO_MODELS` (`openai.ts`).
+- `callModel` runs the call once. If the provider cannot serve the model, `withFallback` repeats the step once on the fallback. That covers HTTP 5xx, a 429 that is not a quota or billing error, and no response (timeout or network). The switch is logged with `console.warn`, giving step, models and status, with no bodies.
+- No fallback on any other 4xx, on a refusal, on bad output, or on a quota 429.
+- Each attempt keeps its own `studio_spend` row: the failed luna row ($0 for an HTTP error, worst case for no response) and a terra row whose `model` is the model that answered. Its note says `fallback for gpt-6-luna (HTTP 503)`.
+- Tests (`tests/studio-post.test.ts`): a 503 on luna is answered by terra, with the note; a 400 is not retried.
+- Not checked live: luna answered every call in this round, so the switch itself has run only in the unit test.
+
+### 2. Company voice and personal anecdotes
+
+**Before** (Robert's walkthrough brand Girex, `person: company`, answer Q1: "I watched a friend sell USDT through P2P three times in one week just to pay for groceries."):
+
+> We saw a friend sell USDT through P2P three times in one week just to pay for groceries.
+
+**Fix** (`post/style.ts`, the style block of the shared context):
+
+- With `person: "company"`, an answer is re-voiced by kind:
+  - what the company did, decided, built, saw in its work or measured becomes "we" or the brand name;
+  - what the person lived privately (a friend, family, their own week) is "not the company's experience: a company has no friends or family". It is kept as something the team came across, or as a situation people face, "never more specific than the answer". The prompt gives two worked examples for the USDT case and names "we saw a friend" and "our friend" as wrong.
+  - people are customers, users, clients or patients only where the answer says so, and a customer, name or number is never invented.
+- The critic's `off_style` and the rewrite's `off_style` rule name the same case.
+- **Net:** the deterministic guard also flags, in company voice, sentences where "our"/"we <verb> a" is followed by a friend or family word (en/de/ru, outside quotations). They go to the rewrite like first-person sentences. "We help you pay a friend" is not flagged.
+
+**After** (new post on the same brand, same idea and the same four answers copied over, `person: company`, variant 1):
+
+> Someone close to our team sold USDT through P2P three times in one week to pay for groceries.
+
+With `person: founder`, the same answer stays the founder's own: "I watched a friend sell USDT through P2P three times in one week to pay for groceries." / "A friend of mine sold USDT through P2P three times in one week just to pay for groceries."
+
+### 3. Length floor
+
+**Before** (same walkthrough post, variant 3, `length: medium`, LinkedIn 120–220 words), 32 words:
+
+> Identity verification comes first in the Girex card experience. / Verification is required before financial access, and the card has its own separate balance. / Top-up fees and limits apply. / Learn more at https://girex.io/
+
+**Fix** (`post/pipeline.ts`, `post/prompts.ts` `expandPrompt`):
+
+- The style block now gives the range as a target: "Reach the lower bound with concrete detail from the material; if the material honestly cannot carry it, stay shorter rather than add filler." The old "shorter is fine" is gone.
+- After the critique and rewrite, a variant under 90% of the lower bound (108 words for medium on LinkedIn) gets **one** expand call (terra, same cached writer prefix).
+  - The call develops the angle's item and the unreserved material. It must not bring back what the editor removed (the removed spans are listed) or add filler, and it reports in `short_reason` what is missing when the material cannot carry the length.
+  - The check runs after the editor's cuts, because in the first run three drafts that started at 121–131 words fell to 83–113 after the cuts.
+- The style net then runs on the expanded text.
+- If the post is still under 90%, the variant gets `draft.length_note`, for example: "59 words, below the 120 to 220 your brand asks for. The unreserved answers give the training duration and show result, but not enough additional preparation details to reach 120 words without repetition."
+- The `variants_generated` event records `words` per variant and `belowLength`.
+- **For the card** (design session, not built here): when `variant.draft.length_note` is set, show it on the variant card as a quiet note under the variant label, for example "Shorter than your Medium length: <length_note>". Nothing to show when it is absent.
+
+**After** (variant word counts after the final runs):
+
+| Brand, voice | Variant words (draft → final) | Length note |
+|---|---|---|
+| Girex, company, first run (expansion still before the critique) | 131 → 105, 121 → 121, 125 → 113 | 2 of 3, generic reason |
+| Girex, founder, first run | 138 → 134, 130 → 118, 121 → 83 | 2 of 3 |
+| Chocolatin Labs (dog kennel, 4 short answers), company, final order | 103 → 92, 69 → 59, 105 → 89 | 3 of 3, each with a specific reason |
+| Chocolatin Labs, founder, final order | 120 → 82, 95 → 79, 78 → 67 | 3 of 3, each with a specific reason |
+
+On the thin kennel material, the expansion did not pad: the posts stayed short and each says why ("The available answers give one preparation incident and the show result, but no further detail about how Bacione responded to applause after the local show."). In company voice the kennel posts say "we took Bacione to two local shows", which is true of a kennel.
+
+### Spend
+
+- The four live variant sets (2 brands × 2 voices) cost **USD 0.2324**, 10 of the calls being expansions.
+- The interview was copied from earlier posts, so there were no question calls.
+- Total studio spend went from $0.7416 to $1.0155 during the round, with other sessions spending too.
+- Run through a one-off script in my scratchpad against `kely_revival`, not through the dev server on 3130. The test brands' styles were restored afterwards.
+
+### Still weak
+
+- The expansion is not critiqued again. The deterministic style net runs on it, but an unsupported claim or a restatement added there is not caught. One kennel variant gained a near-repeat: "For us, it was a reminder that training at home in silence had not prepared Bacione for applause."
+- Thin material now produces honest short posts with a note. Most variants on four short answers end up below the floor, so the real fix is better interview answers.
+- `short_reason` is in English, like the rest of the studio UI.
+- The friend/family net covers common words in en/de/ru only; the prompt rule carries the rest.

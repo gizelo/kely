@@ -27,6 +27,10 @@ export const draftOutputSchema = z.object({
   post: z.string(), used_refs: z.array(z.string()), placeholders: z.array(z.string()), voice_note: z.string(),
 }).strict();
 
+export const expandOutputSchema = z.object({
+  post: z.string(), used_refs: z.array(z.string()), placeholders: z.array(z.string()), voice_note: z.string(), short_reason: z.string(),
+}).strict();
+
 export const critiqueOutputSchema = z.object({
   spans: z.array(z.object({
     text: z.string(),
@@ -216,6 +220,29 @@ export function draftPrompt(writer: string, angle: Angle, reserved: Reserved[]):
   };
 }
 
+// ---------- Expansion (a draft below the brand's length setting, once) ----------
+
+// `writer` must be the draft step's developer message, byte for byte, so the call shares the draft's cached prefix.
+export function expandPrompt(writer: string, angle: Angle, post: string, words: number, range: [number, number], reserved: Reserved[], removed: string[]): Prompt {
+  return {
+    developer: writer,
+    user: [
+      `This call: your post on angle ${angle.id}, after the editor's fixes, has ${words} words; the brand's length setting is ${range[0]} to ${range[1]} words.`,
+      `Rewrite it to at least ${range[0]} words by developing ${angle.ref_id} and the unreserved items further: what exactly happened, what it looked like, what it led to, the numbers and names the material gives.`,
+      "Add only what the material contains. No filler, no restating the same point, no general statements about the industry, no invented details; a [NEEDS: ...] placeholder is fine where a detail is missing. Keep the angle, the hook and the voice.",
+      ...reservedLines(reserved, "Still reserved for the other two posts; do not bring it in:"),
+      ...(removed.length ? ["The editor removed or replaced these spans as clichés, unsupported claims or off-style wording; do not bring them back in any form:", ...removed.map(text => `  - "${text}"`)] : []),
+      `If the material honestly cannot carry ${range[0]} words, return the longest truthful version and say in short_reason, in one English sentence for the brand owner, what is missing (for example "The answers give one moment and no result, so there is not enough for 120 words."). Otherwise short_reason is empty.`,
+      "",
+      "<<<POST",
+      post,
+      "POST>>>",
+      "",
+      "Return the same fields as for a draft (post, used_refs, placeholders, voice_note) plus short_reason.",
+    ].join("\n"),
+  };
+}
+
 // ---------- Critique (a different model from the writer; flags spans only) ----------
 
 export function critiquePrompt(angleId: string, draft: string): Prompt {
@@ -241,7 +268,7 @@ export function critiquePrompt(angleId: string, draft: string): Prompt {
       "A statement of fact (a number, date, name, result, quality, availability, comparison, quote or customer) that the facts (F...) and interview answers (I...) above do not support. A rephrasing that keeps the meaning is supported; a claim that is stronger, broader or more specific than the material is not. [NEEDS: ...] placeholders are deliberate gaps; never flag them.",
       "",
       "## Problem 3: off style",
-      "A span that breaks the style settings above: the wrong person (for example \"I\" or \"my\" when the posts speak as the company), the wrong form of address, or emoji or hashtags where the settings allow none. Words inside a quotation the material attributes to a named person are not off style. Report these with type cliche and category off_style.",
+      "A span that breaks the style settings above: the wrong person (for example \"I\" or \"my\" when the posts speak as the company, or the company voice claiming someone's private life, such as \"we saw a friend\" or \"our friend\"), the wrong form of address, or emoji or hashtags where the settings allow none. Words inside a quotation the material attributes to a named person are not off style. Report these with type cliche and category off_style.",
       "",
       "## How to report a span",
       "- text: copied character for character from the draft, as short as possible while still containing the problem (a phrase, at most one sentence).",
@@ -265,7 +292,7 @@ export function rewritePrompt(writer: string, angleId: string, draft: string, sp
       "An editor flagged spans in your draft below. For each flagged span, return one replacement that fixes the stated problem and fits the surrounding sentence, so that the post still reads naturally when the span is swapped for your replacement:",
       "- cliché: say the same thing concretely with a detail from the material, or return an empty replacement if the sentence works without the span.",
       "- unsupported: replace it with what the material actually supports, or with a [NEEDS: ...] placeholder for the missing fact, or return an empty replacement to remove it.",
-      "- off_style: say the same thing as the style settings above require (for example \"I\" becomes \"we\" or the brand name, with the verbs agreeing), keeping the meaning and the material it rests on.",
+      "- off_style: say the same thing as the style settings above require (for example \"I\" becomes \"we\" or the brand name, with the verbs agreeing; a private anecdote becomes something the team came across or a situation people face, no more specific than the answer), keeping the meaning and the material it rests on.",
       "Everything outside the spans stays exactly as it is. Keep the language of the draft and the voice the style settings set. Return one replacement per span ID.",
       ...reservedLines(reserved, "This post is one of three; a replacement must not bring in material reserved for the other two:"),
       "",

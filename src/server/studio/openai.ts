@@ -5,18 +5,19 @@ import { costMicros, IMAGE_INPUT_TOKENS_UPPER_BOUND, imageCostMicros, imageWorst
 import { failSpend, markSpendUnknown, reserveSpend, settleSpend } from "./spend";
 
 export type Effort = "low" | "medium" | "high";
-export type StepConfig = { model: Model; effort: Effort; maxOutputTokens: number };
+/** `fallback` answers the step instead when `model` is unavailable (see withFallback). */
+export type StepConfig = { model: Model; effort: Effort; maxOutputTokens: number; fallback?: Model };
 
 export const STUDIO_MODELS = {
   brief: { model: "gpt-6.1-terra", effort: "medium", maxOutputTokens: 8_000 },
-  questions: { model: "gpt-6-luna", effort: "low", maxOutputTokens: 4_000 },
+  questions: { model: "gpt-6-luna", effort: "low", maxOutputTokens: 4_000, fallback: "gpt-6.1-terra" },
   angles: { model: "gpt-6.1-terra", effort: "medium", maxOutputTokens: 16_000 },
-  filter: { model: "gpt-6-luna", effort: "low", maxOutputTokens: 8_000 },
+  filter: { model: "gpt-6-luna", effort: "low", maxOutputTokens: 8_000, fallback: "gpt-6.1-terra" },
   draft: { model: "gpt-6.1-terra", effort: "medium", maxOutputTokens: 12_000 },
   critique: { model: "gpt-6.2-sol", effort: "medium", maxOutputTokens: 12_000 },
   rewrite: { model: "gpt-6.1-terra", effort: "medium", maxOutputTokens: 8_000 },
   slides: { model: "gpt-6.1-terra", effort: "medium", maxOutputTokens: 8_000 },
-  vision: { model: "gpt-6-luna", effort: "low", maxOutputTokens: 4_000 },
+  vision: { model: "gpt-6-luna", effort: "low", maxOutputTokens: 4_000, fallback: "gpt-6.1-terra" },
 } satisfies Record<string, StepConfig>;
 
 /** An image is sent inline as a data URL; `low` detail fits it into 512×512, which bounds its tokens (see IMAGE_INPUT_TOKENS_UPPER_BOUND). */
@@ -41,6 +42,9 @@ export type ModelCall<S extends z.ZodType> = {
   schemaName?: string;
   effort: Effort;
   maxOutputTokens: number;
+  fallback?: Model;
+  /** Added to the spend record's note. */
+  note?: string;
   ownerId: string | null;
   postId?: string | null;
   brandId?: string | null;
@@ -101,6 +105,34 @@ function modelError(code: string, message: string) {
   return new AppError(code, message, 502);
 }
 
+/** The provider could not serve the model right now (5xx, overloaded 429, no response); another model may. */
+export class ModelUnavailable extends AppError {
+  constructor(message: string, public httpStatus: number | null) {
+    super(httpStatus === null ? "model_no_response" : "model_http_error", message, 502);
+  }
+}
+
+// A 429 for an exhausted quota or billing limit fails on every model of the account, so it is not an outage.
+export function providerUnavailable(status: number, body: string): boolean {
+  if (status >= 500) return true;
+  if (status !== 429) return false;
+  return !/insufficient_quota|billing/iu.test(body);
+}
+
+/**
+ * Runs the call once; if the model is unavailable and the step names a fallback, runs it once more on the fallback.
+ * Request errors (4xx), refusals and bad output never switch models. Each attempt has its own spend record.
+ */
+export async function withFallback<T>(call: ModelCall<z.ZodType>, attempt: (call: ModelCall<z.ZodType>) => Promise<T>): Promise<T> {
+  try {
+    return await attempt(call);
+  } catch (error) {
+    if (!(error instanceof ModelUnavailable) || !call.fallback || call.fallback === call.model) throw error;
+    console.warn("Studio model unavailable; repeating the step once on the fallback model.", { step: call.step, model: call.model, fallback: call.fallback, httpStatus: error.httpStatus });
+    return attempt({ ...call, model: call.fallback, fallback: undefined, note: `fallback for ${call.model} (${error.httpStatus === null ? "no response" : `HTTP ${error.httpStatus}`})` });
+  }
+}
+
 type RawResponse = {
   id?: unknown;
   status?: unknown;
@@ -111,8 +143,12 @@ type RawResponse = {
 
 const count = (value: unknown) => (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0);
 
-// One attempt per call: a failed call is never retried here, the user restarts the step.
+// No retries on the same model; an unavailable model with a fallback gets one more attempt there (withFallback).
 export async function callModel<S extends z.ZodType>(call: ModelCall<S>): Promise<ModelResult<z.output<S>>> {
+  return withFallback(call, attempt => callOnce(attempt as ModelCall<S>));
+}
+
+async function callOnce<S extends z.ZodType>(call: ModelCall<S>): Promise<ModelResult<z.output<S>>> {
   const body = buildRequest(call);
   if (!studioLive()) {
     return { output: call.schema.parse(call.canned()), canned: true, spendId: null, usage: null, costUsd: 0, responseId: null };
@@ -134,7 +170,7 @@ export async function callModel<S extends z.ZodType>(call: ModelCall<S>): Promis
     });
   } catch (error) {
     await markSpendUnknown(spendId, { httpStatus: null, note: `No response (${(error as Error).name}); worst case kept because the request may have been billed.` });
-    throw modelError("model_no_response", "The model did not respond. Nothing was retried; start the step again when ready.");
+    throw new ModelUnavailable("The model did not respond. Start the step again when ready.", null);
   }
 
   const requestId = response.headers.get("x-request-id");
@@ -145,7 +181,9 @@ export async function callModel<S extends z.ZodType>(call: ModelCall<S>): Promis
   }
   if (!response.ok) {
     await failSpend(spendId, { httpStatus: response.status, note: `${requestId ?? "no request id"}: ${raw.slice(0, 1500)}` });
-    throw modelError("model_http_error", `The model provider returned HTTP ${response.status}. Nothing was retried.`);
+    const message = `The model provider returned HTTP ${response.status}.`;
+    if (providerUnavailable(response.status, raw)) throw new ModelUnavailable(message, response.status);
+    throw modelError("model_http_error", `${message} Nothing was retried.`);
   }
 
   let parsed: RawResponse;
@@ -172,7 +210,7 @@ export async function callModel<S extends z.ZodType>(call: ModelCall<S>): Promis
   const unpriced = Object.keys(rawUsage.input_tokens_details ?? {}).filter(key => !["cached_tokens", "cache_write_tokens"].includes(key));
   await settleSpend(spendId, {
     usage, costMicros: cost, httpStatus: response.status, responseId,
-    note: [parsed.incomplete_details ? `incomplete: ${JSON.stringify(parsed.incomplete_details)}` : "", unpriced.length ? `unpriced input detail keys: ${unpriced.join(",")}` : ""].filter(Boolean).join("; "),
+    note: [call.note ?? "", parsed.incomplete_details ? `incomplete: ${JSON.stringify(parsed.incomplete_details)}` : "", unpriced.length ? `unpriced input detail keys: ${unpriced.join(",")}` : ""].filter(Boolean).join("; "),
   });
 
   const parts = (parsed.output ?? []).filter(item => item?.type === "message").flatMap(item => item.content ?? []);
