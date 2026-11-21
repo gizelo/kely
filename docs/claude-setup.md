@@ -63,7 +63,7 @@ What I did not move: the studio contract is not imported into CLAUDE.md with `@`
 | `.claude/settings.json` | Only the SessionStart hook below. No permissions. | Friction 1 |
 | `.claude/hooks/node24-path.sh` | Appends `export PATH="<newest nvm v24>/bin:$PATH"` to `$CLAUDE_ENV_FILE`. Never blocks: exits 0 and does nothing without nvm Node 24. Runs in milliseconds. | Friction 1 |
 | `.claude/skills/run-studio/` | `status.sh` reports who holds 3130 and whether it is LIVE or canned (from the launcher's arguments), whether Postgres is up, and pending migrations. SKILL.md gives the modes, flags, costs and the test-account rule. | Friction 4 |
-| `.claude/skills/verify-change/` | `verify.sh` runs tsc and unit tests on Node 24, with `--integration` optional, and prints only the summary lines. SKILL.md describes the two walkthrough patterns and what to report. | Friction 6 |
+| `.claude/skills/verify-change/` | `verify.sh` runs tsc and unit tests on Node 24 and prints only the summary lines. `--integration` adds the studio integration suites, which make their own throwaway database, and reports the September suites as skipped. `--integration-all` also migrates `kely_fixture_test` and runs the September suites against it. SKILL.md describes the two walkthrough patterns and what to report. | Friction 6 |
 | `.claude/skills/local-db/` | `sql.sh` runs read-only psql against `kely_revival` or `kely_fixture`. `migrate-local.sh [--check]` applies migrations to `kely_revival` only, with the URL fixed in the script. | Friction 2, 3 |
 | `.claude/skills/check-spend/` | `spend.sh [--cap N] [--owner email]`: totals computed the way the guard computes them, then per day and model, then the last 10 calls. | Friction 4 |
 | `.claude/skills/session-brief/` | Brief template: task, why, owned paths, spend authorisation, done means, report. Standing rules are not repeated, since CLAUDE.md loads in every session. | Friction 5 |
@@ -78,7 +78,12 @@ No skill uses `allowed-tools`, because it would pre-approve tools and widen what
 - `migrate-local.sh --check`: "all applied" for `kely_revival`. A `kely_fixture` argument was refused. The exact `migrate.ts` invocation it uses ran as a no-op on `kely_revival` ("Kely schema is ready").
 - `spend.sh`: committed $1.1484 of 279 calls, $5.85 left under 7. The owner filter works, and an injection-shaped `--owner` was refused.
 - `status.sh`: detected Robert's running server as LIVE (pid 14849, launched with `studio-dev.mjs --live`).
-- `verify.sh`: tsc clean, 234/234 unit tests passing, about 12 s.
+- `verify.sh` (re-run 2026-11-21 after a fix):
+  - default: tsc clean, 235/235 unit tests passing;
+  - `--integration`: also 12/12 studio integration tests, and the 14 September files reported as skipped, in about 14 s;
+  - `--integration-all`: September suites 45/46 in about 2 min 40 s.
+  - The first version ran every integration file without `KELY_DATABASE_URL`, so the 14 September files failed their `kely_fixture_test` guard before any test ran.
+  - The one remaining failure, `cloud-foundation.test.ts` "cloud import preserves exposure…", is a defect in that test: it builds its schema from migrations 011 and 018 only, while `reconcilePrivateStorage` now also queries `brand_material`. It is documented in the skill. No database was left behind.
 - Hook: with a temporary `CLAUDE_ENV_FILE` it wrote the export line, and sourcing it gave `node v24.13.1`. Without `CLAUDE_ENV_FILE` it exits 0 and does nothing. Not yet seen in a real session start, because hooks load when a session starts. The first new session should show `node -v` = v24 in Bash.
 
 ## 4. Permission proposal (Robert decides, not applied)
@@ -128,7 +133,7 @@ Merge this into `.claude/settings.json`; the `hooks` block stays as it is. Proje
 | ask `studio-dev.mjs --live` | Starting a live server asks. | `preview_start studio-live` goes through the app, not Bash, so it is not covered. The spend guard remains the hard stop. |
 | ask `node --env-file=.env.local *` | Any script that loads the key (live evals, live harnesses) asks. | A script can still read the key without this flag; the guard and the review are the backstop. |
 | allow `tsc --noEmit` | Type check without a prompt. | None: reads code, writes nothing (`noEmit`). |
-| allow `verify.sh *` | tsc and tests without a prompt. | Tests run repository code. Integration tests write to the `*_test` databases. |
+| allow `verify.sh *` | tsc and tests without a prompt. | Tests run repository code. Integration tests create and drop `kely_studio_test_*` databases, and `--integration-all` applies pending migrations to `kely_fixture_test`. |
 | allow `status.sh` | Reads ports, processes, Docker and migration state. | None. |
 | allow `sql.sh *` | Read-only SQL on `kely_revival` and `kely_fixture`. | Read-only is a session default: a statement written to switch it off on purpose would get through. Rows contain test users' emails. |
 | allow `migrate-local.sh *` | Applies pending migrations to local `kely_revival` without a prompt, as the hard rules already allow. | A bad migration changes local data. It runs in one transaction and cannot reach the cloud, because the URL is fixed. |

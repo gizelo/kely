@@ -8,9 +8,12 @@ description: Verify a Kely code change before reporting it done - type check, un
 1. Type check and unit tests on Node 24 (about 12 s):
 
    ```bash
-   .claude/skills/verify-change/scripts/verify.sh                # tsc + tests/*.test.ts
-   .claude/skills/verify-change/scripts/verify.sh --integration  # also tests/integration, needs local Postgres
+   .claude/skills/verify-change/scripts/verify.sh                    # tsc + tests/*.test.ts
+   .claude/skills/verify-change/scripts/verify.sh --integration      # + studio integration suites (~15 s, local Postgres)
+   .claude/skills/verify-change/scripts/verify.sh --integration-all  # + September suites on kely_fixture_test (~3 min)
    ```
+
+   The studio suites create and drop their own `kely_studio_test_*` database. `--integration` skips the September suites and says so. `--integration-all` first applies pending migrations to `kely_fixture_test`, the database those suites require. One September test fails on a healthy tree as of 2026-11-21: "cloud import preserves exposure…" in `cloud-foundation.test.ts` builds its schema from migrations 011 and 018 only, while `reconcilePrivateStorage` now also queries `brand_material`. That is a defect in the test, not a regression. Any other failure is real.
 
    One file: `node --import tsx --test tests/<name>.test.ts`.
 
