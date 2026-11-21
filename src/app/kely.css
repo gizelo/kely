@@ -479,3 +479,5 @@ a.s-src { text-decoration: underline; text-underline-offset: 3px; }
 /* Room under the last content so nothing sits under the floating action bar at the end of the page. */
 .s-page:has(.k-actionbar-dock) { padding-bottom: 120px; }
 @media (max-width: 760px) { .s-page:has(.k-actionbar-dock) { padding-bottom: 220px; } }
+/* One slide gets a comfortable size instead of a third of the column. */
+.k-slides-grid.is-single { grid-template-columns: minmax(0, 400px); }

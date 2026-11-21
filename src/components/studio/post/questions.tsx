@@ -139,9 +139,9 @@ export function Questions({ post, update, revising, onDone }: { post: PostVM; up
           ))}
         </div>
       )}
-      <label className="k-visually-hidden" htmlFor={`a-${question.id}`}>Your answer</label>
+      <label className="caption muted" id={`a-label-${question.id}`} htmlFor={`a-${question.id}`} style={{ marginBottom: -10 }}>Your answer</label>
       <textarea ref={field} className="k-textarea" id={`a-${question.id}`} maxLength={3000} value={draft} placeholder={options.length ? "Tap a suggestion or write your own. A sentence or two is enough." : "A sentence or two is enough."}
-        aria-labelledby={`q-${question.id}`} aria-invalid={error ? true : undefined} aria-describedby={error ? "answer-error" : undefined}
+        aria-labelledby={`q-${question.id} a-label-${question.id}`} aria-invalid={error ? true : undefined} aria-describedby={error ? "answer-error" : undefined}
         onChange={event => { setDrafts(current => ({ ...current, [question.id]: event.target.value })); setSkipped(current => ({ ...current, [question.id]: false })); setError(""); }}
         onBlur={() => keepDraft(question.id)}
         onKeyDown={event => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void next(); }} />

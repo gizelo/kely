@@ -151,3 +151,14 @@ Also: the brand page's "Your published posts" section (server by the `brand-voic
 **Review.** `studio-reviewer` on the phase-2 diff found no scoping, spend-guard or run-id gaps. Fixed from its findings: a failed redraw could have been retried into a ready post with the old slides; the kind of post could be changed after the questions without asking them again; the interrupted sweep ignored "keep ready" and left `progress` set; the swap prompt carried model-written questions in its instructions (now data in the user message); two parallel swaps could both apply; a failed single rewrite sent the owner to the questions.
 
 **Not built, and why.** Selective slide redraw (needs a mapping from text lines to slide slots that the planner does not keep), claim positions in the text and slide fix choices (both need new planner and writer output), name and language from the site (the analysis would have to rename a brand the owner may already have named), the narrow view on the wire (pages already send only the narrow view; the JSON API still returns the full one).
+
+## Landing: real output (22 November 2026)
+
+The hero's "Real output" block now shows a real Kely run, unchanged: the full text of the chosen version, its source and the cover slide.
+
+- Account `kely-landing-20261122-mwqujmnw@kely.test`, brand "Kely" (`5266c626-ec8a-4188-8d51-7cf2c2e83db0`) built from seven pasted facts, no site; voice company, medium, no emoji, no hashtags; colours `#2B1F17` / `#3A2B20` / `#FFF8EC` / `#F2C14E`, Source Serif 4 and Inter.
+- Post `03126890-fdc6-40d2-a97b-25ec991eb00b`, LinkedIn, idea "Why Kely asks three questions before it writes anything", made 21 November 2026 at 20:16 UTC. Question 2 was asked another way once ("I don't know"); the three given answers went to the three questions. Version 1 of 3 chosen, with pictures; five slides, the second with a generated illustration.
+- In the landing: `src/components/landing/example.ts` holds the six paragraphs (checked word for word against the stored final text), the source "Built on · Your answer 1" with the owner's answer, and `public/landing/kely-cover.png`, the rendered cover PNG as stored.
+- Cost USD 0.115 including one illustration.
+
+Also fixed: a post with one slide shows it at up to 400 px wide on the edit screen instead of a third of the column; the answer field on the questions screen has a visible "Your answer" label, and its accessible name is the question plus that label. Clicking the field's top edge and clicking the label both focus the field. The single-slide layout was not seen on a real single-slide post. Screenshots: `output/studio/ui/landing-real-output-1400.png`, `-390.png`, `questions-answer-label-1400.png`.
