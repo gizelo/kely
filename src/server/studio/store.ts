@@ -3,9 +3,10 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { PoolClient } from "pg";
 import { pool, transaction } from "../db";
+import { studioAssetRoot } from "./env";
 import { AppError } from "../errors";
 import {
-  angleSchema, answerSchema, assetMetaSchema, brandBriefSchema, brandExampleSchema, brandFactSchema, brandKitSchema, brandSchema,
+  angleSchema, answerSchema, assetMetaSchema, assetSchema, brandBriefSchema, brandExampleSchema, brandFactSchema, brandKitSchema, brandSchema,
   critiqueSpanSchema, draftSchema, eventSchema, postSchema, questionSchema, slidePlanSchema, stepErrorSchema, variantSchema,
   type Angle, type Answer, type Asset, type AssetContentType, type AssetKind, type AssetMeta, type Brand, type BrandBrief,
   type BrandExample, type BrandFact, type BrandKit, type BrandStatus, type CritiqueSpan, type Draft, type Language, type Platform,
@@ -305,16 +306,13 @@ const EXTENSIONS: Record<AssetContentType, string> = {
 };
 const STORAGE_KEY = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.(png|jpg|webp|svg|pdf|zip|txt)$/u;
 
-export function studioAssetRoot() {
-  return path.resolve(process.env.KELY_STUDIO_ASSET_ROOT ?? ".local/studio-assets");
-}
+const assetRoot = () => path.resolve(studioAssetRoot());
 
 function assetFromRow(row: Row): Asset {
-  return {
-    id: row.id as string, postId: (row.post_id as string | null) ?? null, brandId: (row.brand_id as string | null) ?? null,
-    kind: row.kind as AssetKind, contentType: row.content_type as AssetContentType, sizeBytes: Number(row.size_bytes),
-    meta: assetMetaSchema.parse(row.meta), url: `/api/studio/assets/${row.id}`, createdAt: iso(row.created_at),
-  };
+  return assetSchema.parse({
+    id: row.id, postId: row.post_id ?? null, brandId: row.brand_id ?? null, kind: row.kind, contentType: row.content_type,
+    sizeBytes: Number(row.size_bytes), meta: row.meta, url: `/api/studio/assets/${row.id}`, createdAt: iso(row.created_at),
+  });
 }
 
 export type NewAsset = { postId?: string | null; brandId?: string | null; kind: AssetKind; contentType: AssetContentType; bytes: Buffer; meta?: AssetMeta };
@@ -326,7 +324,7 @@ export async function createAsset(ownerId: string, input: NewAsset): Promise<Ass
   if (input.brandId) await requireBrand(ownerId, input.brandId);
   const id = randomUUID();
   const storageKey = `${id}.${EXTENSIONS[input.contentType]}`;
-  const root = studioAssetRoot();
+  const root = assetRoot();
   await mkdir(root, { recursive: true, mode: 0o700 });
   await writeFile(path.join(root, storageKey), input.bytes, { flag: "wx", mode: 0o600 });
   const { rows: [row] } = await pool.query(
@@ -341,6 +339,12 @@ export async function listAssets(ownerId: string, scope: { postId: string } | { 
     ? await pool.query("SELECT * FROM studio_asset WHERE owner_id=$1 AND post_id=$2 ORDER BY created_at, id", [ownerId, scope.postId])
     : await pool.query("SELECT * FROM studio_asset WHERE owner_id=$1 AND brand_id=$2 ORDER BY created_at, id", [ownerId, scope.brandId]);
   return rows.map(assetFromRow);
+}
+
+/** Bytes of every image the owner uploaded, hidden ones included. */
+export async function uploadedBytes(ownerId: string): Promise<number> {
+  const { rows: [row] } = await pool.query<{ total: string }>("SELECT coalesce(sum(size_bytes),0)::text AS total FROM studio_asset WHERE owner_id=$1 AND meta->>'source'='upload'", [ownerId]);
+  return Number(row.total);
 }
 
 /** Merges into the asset's meta; the stored bytes never change. */
@@ -363,7 +367,7 @@ export async function readAssetBytes(ownerId: string, assetId: string): Promise<
   if (!row) throw notFound();
   const key = row.storage_key as string;
   if (!STORAGE_KEY.test(key)) throw new Error("Invalid studio storage key.");
-  const bytes = await readFile(path.join(studioAssetRoot(), key));
+  const bytes = await readFile(path.join(assetRoot(), key));
   if (bytes.byteLength !== Number(row.size_bytes) || createHash("sha256").update(bytes).digest("hex") !== row.sha256) throw new Error("A studio asset does not match its record.");
   return { asset: assetFromRow(row), bytes };
 }

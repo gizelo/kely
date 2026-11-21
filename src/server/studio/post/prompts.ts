@@ -6,8 +6,13 @@ import { speaker } from "./style";
 // Model output shapes. Strings carry no length limits here: the strict JSON schema sent to the
 // model stays simple, and handlers trim and bound every value before storing it.
 
+/** A tappable answer the model says comes from the material; code keeps it only if `source_text` is really there. */
+const sourcedOption = z.object({ label: z.string(), source: z.string(), source_text: z.string() }).strict();
+export type SourcedOption = z.infer<typeof sourcedOption>;
+
 export const questionsOutputSchema = z.object({
-  questions: z.array(z.object({ question: z.string(), purpose: questionPurposeSchema, use: z.string(), options: z.array(z.string()) }).strict()).min(3).max(3),
+  subject_candidates: z.array(sourcedOption),
+  questions: z.array(z.object({ question: z.string(), purpose: questionPurposeSchema, use: z.string(), owner_only: z.string(), options: z.array(sourcedOption) }).strict()).min(3).max(3),
 }).strict();
 
 export const anglesOutputSchema = z.object({
@@ -23,12 +28,14 @@ export const filterOutputSchema = z.object({
   }).strict()),
 }).strict();
 
+const builtAs = z.enum([...angleFormSchema.options, "other"]);
+
 export const draftOutputSchema = z.object({
-  post: z.string(), used_refs: z.array(z.string()), placeholders: z.array(z.string()), voice_note: z.string(),
+  post: z.string(), used_refs: z.array(z.string()), placeholders: z.array(z.string()), voice_note: z.string(), built_as: builtAs,
 }).strict();
 
 export const expandOutputSchema = z.object({
-  post: z.string(), used_refs: z.array(z.string()), placeholders: z.array(z.string()), voice_note: z.string(), short_reason: z.string(),
+  post: z.string(), used_refs: z.array(z.string()), placeholders: z.array(z.string()), voice_note: z.string(), short_reason: z.string(), built_as: builtAs,
 }).strict();
 
 export const critiqueOutputSchema = z.object({
@@ -79,26 +86,34 @@ export function questionsPrompt(language: Language, style: BrandStyle, job: Post
   const addressee = style.person === "founder"
     ? "addressed to the founder"
     : "addressed to the person answering for the company. They may be the owner or someone on the team: do not call them the founder and do not assume they founded the company; ask about \"you\", \"your team\" or the company by name";
+  const name = LANGUAGES[language];
   return {
     developer: [
       `# Your task: ask ${speaker(style)} the three questions this post needs`,
       "",
-      `You are the brand's social media writer and designer. A writer will turn the facts above and three answers into a ${job} post. Find what is missing for the best possible post of this kind, and ask for exactly that: the three things you cannot work out yourself from the facts, the brief and the idea.`,
+      `You are the brand's social media writer and designer. A writer will turn the facts above and three answers into a ${job} post. Find what is missing for the best possible post of this kind, and ask for exactly that: three things only the owner knows, without which the post would be weaker.`,
       "",
-      "What to ask about: the substance only, meaning what exactly is new, how it works, who it is for, what happened, a real figure, a result, what to do next. Never ask about visuals, images, format, length, tone or wording; you decide those.",
-      "Never ask what the facts or the brief already answer. If the idea is short or vague (a few words, such as \"card feature\"), the first question pins down what exactly the post is about.",
+      "## Step 1: what could this post be about?",
+      "List in subject_candidates the named products, features, offers, services, events or litters in the facts (or in the idea) that this post could plausibly be about. For an idea about a card feature, that is each card ability the facts name (for example top-up from a balance, phone payments, blocking the card). For each candidate give:",
+      `- label: a short name for it in ${name}, under 60 characters;`,
+      "- source: the ID of the fact it comes from (F1, F2, ...), or \"idea\";",
+      "- source_text: the words of that fact's claim or quote (or of the idea) that name it, copied exactly, in their original language.",
+      "Leave the list empty if the facts name nothing the post could be about. Never add a candidate the facts and the idea do not name.",
       "",
-      "Each question:",
-      "- asks for one thing, concretely, and can be answered from memory in one or two sentences by a busy owner;",
-      "- uses the company's own names and details from the facts;",
-      "- is no essay prompt: never \"what best captures\", \"what real number best describes\", \"how would you describe\" or questions with several parts;",
-      "- gets a purpose: subject (what exactly the post is about), detail (a concrete detail of it: what it includes, how it works), who_for (who it is for or who asked for it), what_happened (one moment or event), result (what changed, for whom), number (one real figure), what_went_wrong (what was harder than expected), next_step (what readers should do or where to get it). Pick the purposes the gap calls for; the three need not cover any fixed set.",
-      "- options: two to four short answers the owner can tap, only when the plausible answers are few and known from the facts (for example which of the products the site lists the post is about, or who it is for among the audiences the brief names). Never options that guess at facts such as numbers, dates, events or results; then give an empty list. Write options in the same language as the question, each under 60 characters.",
+      "## Step 2: the three questions",
+      "- If there are two or more candidates and the idea does not already say which one it means, the first question names them and asks which one this post is about or what is new about it (purpose subject), and its options are those candidates.",
+      "- Ask only what a writer cannot answer alone from the facts, the brief, the idea or common sense. \"Where can users find it?\" (in the app), \"What does the company do?\" or \"Who is it for?\" when the brief says so are wasted questions. Good material is a reason, one moment, a real figure, who asked for it, what changed for someone, what is different from before.",
+      "- The substance only. Never ask about visuals, images, format, length, tone or wording; you decide those.",
+      "- One thing per question, concrete, answerable from memory in one or two sentences by a busy owner. Name the thing you ask about: \"What has happened so far?\" is too vague; \"When were the puppies born, and how many?\" is concrete. No essay prompts: never \"what best captures\", \"what real number best describes\", \"how would you describe\", and no questions with several parts.",
+      "- Use the company's own names from the facts, so the owner sees you know the business.",
+      "- purpose: subject (what exactly the post is about), detail (a concrete detail of it), who_for (who asked for it or who it is for, when the brief does not say), what_happened (one moment or event), result (what changed, for whom), number (one real figure), what_went_wrong (what was harder than expected), next_step (only for something new or time-bound the facts do not give, such as a price, a date, a reservation rule; never when the facts already name how to get in touch, book or buy).",
+      "- owner_only: one English sentence on why only the owner can answer this and what the post loses without it. If you cannot say, a writer could answer it alone: replace the question.",
+      "- options: two to four tappable answers when the plausible answers are few and named in the facts or the idea, in the same form as subject_candidates (label, source, source_text). Never options that guess at numbers, dates, events, reasons or results; then an empty list. The owner can always type a free answer too.",
       "",
-      `Write the questions in ${LANGUAGES[language]}, the language the owner used for the idea, ${addressee}. Use the form of address natural for a business conversation in that language.`,
+      `Write the questions and the labels in ${name}, the language the owner used for the idea, ${addressee}. Use the form of address natural for a business conversation in that language.`,
       "For each question also give, in one English sentence, what the writer will do with the answer.",
     ].join("\n"),
-    user: "Write the three questions for this post.",
+    user: "List the candidates, then write the three questions for this post.",
   };
 }
 
@@ -222,7 +237,7 @@ export function draftPrompt(writer: string, angle: Angle, reserved: Reserved[], 
       "## This post is one of three the brand owner will choose between",
       "The other two are written on different angles at the same time. For the choice to be real, each post must tell its own story from its own material, lead with something else and be built differently.",
       ...siblings.map(sibling => `- Angle ${sibling.angleId} opens with "${sibling.hook}"${sibling.form ? ` and is built as ${sibling.form}` : ""}; do not open or build this post the same way.`),
-      `- Build the body on ${angle.ref_id}. You may add one or two supporting details from other items that are not reserved below, briefly and only where they serve this angle.`,
+      `- Build the body on ${angle.ref_id}. You may add one or two supporting details from other items that are not reserved below, briefly, only where they serve this angle and only if they are about the same subject as the idea; never company history or other products as filler.`,
       ...reservedLines(reserved, "- Reserved for the other posts; do not retell, summarise or reuse their details, numbers, examples or quotes:"),
       "- A brand constraint may still need a short clause in every post: say it in your own words, in the one closing caveat sentence at most.",
       "",
@@ -231,6 +246,7 @@ export function draftPrompt(writer: string, angle: Angle, reserved: Reserved[], 
       "- used_refs: IDs of the material items the post uses.",
       "- placeholders: every [NEEDS: ...] placeholder exactly as it appears in the post (empty list if none).",
       "- voice_note: one English sentence on which voice you followed and why.",
+      "- built_as: the form you actually built the post in (story, steps, result_first, problem_solution, detail_zoom, opinion), or other.",
     ].join("\n"),
   };
 }
@@ -244,7 +260,8 @@ export function expandPrompt(writer: string, angle: Angle, post: string, words: 
     user: [
       `This call: your post on angle ${angle.id}, after the editor's fixes, has ${words} words; the brand's length setting is ${range[0]} to ${range[1]} words.`,
       `Rewrite it to at least ${range[0]} words by developing ${angle.ref_id} and the unreserved items further: what exactly happened, what it looked like, what it led to, the numbers and names the material gives.`,
-      "Add only what the material contains. No filler, no restating the same point, no general statements about the industry, no invented details; a [NEEDS: ...] placeholder is fine where a detail is missing. Keep the angle, the hook and the voice.",
+      "Add only what the material contains about this post's subject: the idea, the interview answers and the facts about the same product, offer or event. Never reach for company history, other products or background facts to fill the length. No filler, no restating the same point, no general statements about the industry, no invented details; a [NEEDS: ...] placeholder is fine where a detail is missing. Keep the angle, the hook, the form and the voice.",
+      "A short, on-subject post is the right result when the material is thin; the owner is told it is short.",
       ...reservedLines(reserved, "Still reserved for the other two posts; do not bring it in:"),
       ...(removed.length ? ["The editor removed or replaced these spans as clichés, unsupported claims or off-style wording; do not bring them back in any form:", ...removed.map(text => `  - "${text}"`)] : []),
       `If the material honestly cannot carry ${range[0]} words, return the longest truthful version and say in short_reason, in one English sentence for the brand owner, what is missing (for example "The answers give one moment and no result, so there is not enough for 120 words."). Otherwise short_reason is empty.`,
@@ -253,7 +270,7 @@ export function expandPrompt(writer: string, angle: Angle, post: string, words: 
       post,
       "POST>>>",
       "",
-      "Return the same fields as for a draft (post, used_refs, placeholders, voice_note) plus short_reason.",
+      "Return the same fields as for a draft (post, used_refs, placeholders, voice_note, built_as) plus short_reason.",
     ].join("\n"),
   };
 }

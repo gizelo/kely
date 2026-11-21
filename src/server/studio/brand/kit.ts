@@ -1,6 +1,7 @@
 import type { BrandKit, Language, LookId } from "../../../shared/studio";
+import { contrast, luminance, mix, toHex, type Rgb } from "../media/color";
 
-/** Families the visuals area ships (scripts/spike/visual/fonts); every one covers Latin Extended and Cyrillic. */
+/** Families the owner can pick; each must have a file in `FONT_FACES` (visual/fonts.ts) covering Latin Extended and Cyrillic. */
 export const STUDIO_FONTS = ["Inter", "Manrope", "Montserrat", "Golos Text", "Source Serif 4", "Unbounded"] as const;
 export type StudioFont = (typeof STUDIO_FONTS)[number];
 
@@ -39,8 +40,6 @@ export function mapFont(stack: string, role: "heading" | "body"): { font: Studio
 
 // ---------- Colour ----------
 
-export type Rgb = [number, number, number];
-
 export function parseCssColour(value: string): { rgb: Rgb; alpha: number } | null {
   const hex = value.trim().match(/^#([0-9a-f]{6})$/iu)?.[1];
   if (hex) return { rgb: [0, 2, 4].map(index => parseInt(hex.slice(index, index + 2), 16)) as Rgb, alpha: 1 };
@@ -52,17 +51,7 @@ export function parseCssColour(value: string): { rgb: Rgb; alpha: number } | nul
   return rgb.every(channel => Number.isFinite(channel) && channel >= 0 && channel <= 255) && Number.isFinite(alpha) ? { rgb, alpha } : null;
 }
 
-export const toHex = (rgb: Rgb) => `#${rgb.map(channel => Math.round(channel).toString(16).padStart(2, "0")).join("").toUpperCase()}`;
-
-function luminance([r, g, b]: Rgb) {
-  const channel = (value: number) => { const s = value / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
-  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
-}
-
-export function contrast(a: Rgb, b: Rgb) {
-  const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-  return (high + 0.05) / (low + 0.05);
-}
+const upperHex = (rgb: Rgb) => toHex(rgb).toUpperCase();
 
 function hsl([r, g, b]: Rgb) {
   const [rn, gn, bn] = [r / 255, g / 255, b / 255];
@@ -74,7 +63,6 @@ function hsl([r, g, b]: Rgb) {
 }
 
 const distance = (a: Rgb, b: Rgb) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-const mix = (a: Rgb, b: Rgb, t: number): Rgb => [0, 1, 2].map(index => a[index] + (b[index] - a[index]) * t) as Rgb;
 const chromatic = (rgb: Rgb) => { const { saturation, lightness } = hsl(rgb); return saturation >= 0.3 && lightness >= 0.18 && lightness <= 0.82; };
 
 export type StyleProbe = {
@@ -91,7 +79,7 @@ function opaque(entries: [string, number][]) {
   for (const [value, weight] of entries) {
     const parsed = parseCssColour(value);
     if (!parsed || parsed.alpha < 0.9 || !(weight > 0)) continue;
-    const key = toHex(parsed.rgb);
+    const key = upperHex(parsed.rgb);
     const current = merged.get(key);
     merged.set(key, { rgb: parsed.rgb, weight: (current?.weight ?? 0) + weight });
   }
@@ -133,7 +121,7 @@ export function paletteFromProbe(probe: StyleProbe | null): Palette {
     return sameSide && distance(item.rgb, background) >= 15 && distance(item.rgb, background) <= 90 && contrast(item.rgb, text) >= 4.5;
   })?.rgb ?? (dark ? mix(background, WHITE, 0.07) : mix(background, accent, 0.08));
 
-  return { background: toHex(background), surface: toHex(surface), text: toHex(text), accent: toHex(accent), fromSite: backgrounds.length > 0 || texts.length > 0 };
+  return { background: upperHex(background), surface: upperHex(surface), text: upperHex(text), accent: upperHex(accent), fromSite: backgrounds.length > 0 || texts.length > 0 };
 }
 
 export function pickLook(palette: BrandKit["colors"]): LookId {

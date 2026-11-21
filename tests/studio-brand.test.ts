@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import sharp from "sharp";
-import { cleanLabel, prepareImage } from "../src/server/studio/brand/images";
+import { cleanLabel, prepareImage } from "../src/server/studio/media/images";
 import { shareImage } from "../src/server/studio/brand/site";
 import { browserRequestAllowed, publicAddresses, siteUrl } from "../src/server/studio/brand/net";
 import { verifyFacts } from "../src/server/studio/brand/quotes";

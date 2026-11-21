@@ -1,7 +1,7 @@
-import { brandStyle, type Post, type Question, type AnswersRequest, type ChooseRequest, type GenerateRequest, type PostResponse, type PostStatus, type QuestionsRequest, type TextRequest } from "../../../shared/studio";
+import { brandStyle, type Post, type Question, type AnswersRequest, type ChooseRequest, type CreatePostRequest, type GenerateRequest, type PostResponse, type PostStatus, type QuestionsRequest, type TextRequest } from "../../../shared/studio";
 import { AppError } from "../../errors";
 import { failPostStep, newRunId, runPostStepInBackground, startableFrom, type StudioUser } from "../background";
-import { appendEvent, getVariant, listVariants, postView, replaceVariants, requireBrand, requirePost, updatePost } from "../store";
+import { appendEvent, createPost, getVariant, listVariants, postView, replaceVariants, requireBrand, requirePost, updatePost } from "../store";
 import { knownQuestionIds } from "./canned";
 import { answered, materialItems } from "./material";
 import { normalisedEditDistance, variantOverlap } from "./measure";
@@ -9,13 +9,22 @@ import { writeQuestions, writeVariants } from "./pipeline";
 import { placeholdersIn } from "./spans";
 import { styleViolations, wordCount } from "./style";
 
-/** Required questions still without a non-empty answer; posts from before required questions have none. */
+/** Required questions still without a non-empty answer; questions without the `required` flag never block. */
 export function unansweredRequired(post: Pick<Post, "questions" | "answers">): Question[] {
   const byQuestion = new Map(post.answers.map(answer => [answer.questionId, answer]));
   return post.questions.filter(question => question.required && !answered(byQuestion.get(question.id)));
 }
 
 const AFTER_QUESTIONS: PostStatus[] = ["questions_ready", "variants_ready", "text_final", "ready"];
+
+/** POST /api/studio/posts. Posts are made only for a brand the owner has confirmed. */
+export async function startPost(user: StudioUser, input: CreatePostRequest): Promise<PostResponse> {
+  const brand = await requireBrand(user.id, input.brandId);
+  if (brand.status !== "ready") throw new AppError("brand_not_ready", "Confirm the brand before creating posts for it.", 409);
+  const post = await createPost(user.id, input);
+  await appendEvent(user.id, { postId: post.id, brandId: post.brandId, type: "post_created", payload: { job: post.job, platform: post.platform } });
+  return { post: await postView(user.id, post.id) };
+}
 
 /**
  * POST /api/studio/posts/:id/questions. Runs inside the request: draft (or questions_ready, to ask again) → questions_ready.
@@ -36,7 +45,7 @@ export async function prepareQuestions(user: StudioUser, postId: string, _input:
 /** POST /api/studio/posts/:id/answers. Stores the founder's answers without changing the status; allowed once questions exist. */
 export async function saveAnswers(user: StudioUser, postId: string, input: AnswersRequest): Promise<PostResponse> {
   const post = await requirePost(user.id, postId);
-  const from = startableFrom(post, AFTER_QUESTIONS, "generate");
+  const from = startableFrom(post, AFTER_QUESTIONS, ["generate", "render"]);
   if (!knownQuestionIds(post, input.answers)) throw new AppError("invalid_input", "Answer only the questions asked for this post.", 400);
   const required = new Set(post.questions.filter(question => question.required).map(question => question.id));
   if (input.answers.some(answer => answer.skipped && required.has(answer.questionId))) throw new AppError("answer_required", "These questions cannot be skipped; a short answer is enough.", 400);
@@ -55,7 +64,7 @@ export async function saveAnswers(user: StudioUser, postId: string, input: Answe
  */
 export async function generateVariants(user: StudioUser, postId: string, _input: GenerateRequest): Promise<PostResponse> {
   const post = await requirePost(user.id, postId);
-  const from = startableFrom(post, AFTER_QUESTIONS, "generate");
+  const from = startableFrom(post, AFTER_QUESTIONS, ["generate", "render"]);
   const missing = unansweredRequired(post);
   if (missing.length) throw new AppError("answers_required", `Answer ${missing.length === 1 ? "the last question" : `all ${post.questions.filter(question => question.required).length} questions`} first; a sentence or two is enough.`, 409);
   const previous = await listVariants(user.id, postId);
@@ -91,7 +100,7 @@ export async function generateVariants(user: StudioUser, postId: string, _input:
 }
 
 /**
- * POST /api/studio/posts/:id/choose. variants_ready | text_final | ready → text_final.
+ * POST /api/studio/posts/:id/choose. variants_ready | text_final | ready | failed(render) → text_final.
  * The chosen variant's text becomes the final text; earlier slides are cleared because they no longer match.
  */
 export async function chooseVariant(user: StudioUser, postId: string, input: ChooseRequest): Promise<PostResponse> {
@@ -104,7 +113,8 @@ export async function chooseVariant(user: StudioUser, postId: string, input: Cho
     await appendEvent(user.id, { postId, type: "with_pictures_changed", payload: { withPictures: input.withPictures } });
     return { post: await postView(user.id, postId) };
   }
-  await updatePost(user.id, postId, { chosenVariantId: variant.id, finalText: variant.text, slides: null, status: "text_final", ...(input.withPictures !== undefined ? { withPictures: input.withPictures } : {}) }, ["variants_ready", "text_final", "ready"]);
+  const from = startableFrom(post, ["variants_ready", "text_final", "ready"], "render");
+  await updatePost(user.id, postId, { chosenVariantId: variant.id, finalText: variant.text, slides: null, error: null, status: "text_final", ...(input.withPictures !== undefined ? { withPictures: input.withPictures } : {}) }, from);
   await appendEvent(user.id, {
     postId, type: "variant_chosen",
     payload: { variantId: variant.id, angleId: variant.angle.id, refId: variant.angle.ref_id, position: variant.position, previousVariantId: post.chosenVariantId },
@@ -112,12 +122,13 @@ export async function chooseVariant(user: StudioUser, postId: string, input: Cho
   return { post: await postView(user.id, postId) };
 }
 
-/** PATCH /api/studio/posts/:id/text. text_final | ready → text_final with the edited text; slides are cleared. */
+/** PATCH /api/studio/posts/:id/text. text_final | ready | failed(render) → text_final with the edited text; slides are cleared. */
 export async function updateFinalText(user: StudioUser, postId: string, input: TextRequest): Promise<PostResponse> {
   const post = await requirePost(user.id, postId);
   if (!post.chosenVariantId) throw new AppError("invalid_state", "Choose a variant before editing the text.", 409);
+  const from = startableFrom(post, ["text_final", "ready"], "render");
   const variant = await getVariant(user.id, postId, post.chosenVariantId);
-  await updatePost(user.id, postId, { finalText: input.text, slides: null, status: "text_final" }, ["text_final", "ready"]);
+  await updatePost(user.id, postId, { finalText: input.text, slides: null, error: null, status: "text_final" }, from);
   await appendEvent(user.id, {
     postId, type: "text_edited",
     payload: {

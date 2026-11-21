@@ -1,8 +1,8 @@
 import sharp from "sharp";
-import { type Asset, type IllustrationRequest, type Brand, type BrandKit, type IllustrationQuote, type LookId, type PostResponse, type SlideMotif } from "../../../shared/studio";
+import { POST_IN_PROGRESS, type Asset, type IllustrationRequest, type Brand, type BrandKit, type IllustrationQuote, type LookId, type PostResponse, type SlideMotif } from "../../../shared/studio";
 import { AppError, requireCondition } from "../../errors";
 import type { StudioUser } from "../background";
-import { prepareImage } from "../brand/images";
+import { oneLine, prepareImage } from "../media/images";
 import { callImageModel, imageQuote } from "../openai";
 import { appendEvent, createAsset, postView, requireBrand, requirePost } from "../store";
 import { CANNED } from "./canned";
@@ -22,7 +22,7 @@ const MOTIF_SUBJECT: Record<SlideMotif, string> = {
   spark: "an abstract burst of light from one point",
 };
 
-const cleanSubject = (value: string) => value.replace(/[\p{Cc}\p{Cf}"<>{}[\]]/gu, " ").replace(/\s+/gu, " ").trim().slice(0, 120);
+const cleanSubject = (value: string) => oneLine(value.replace(/["<>{}[\]]/gu, " ")).slice(0, 120);
 
 /**
  * The whole prompt is written here from the brand kit; the only free text is the planner's one-line subject (or the
@@ -96,7 +96,7 @@ const inFlight = new Set<string>();
  */
 export async function generateIllustration(user: StudioUser, postId: string, request: IllustrationRequest): Promise<PostResponse> {
   const { post, brand, look, subject: proposed } = await context(user, postId);
-  requireCondition(post.finalText && !["generating", "rendering"].includes(post.status), "invalid_state", "Finish the text before adding an illustration.", 409);
+  requireCondition(post.finalText && !POST_IN_PROGRESS.includes(post.status), "invalid_state", "Finish the text before adding an illustration.", 409);
   requireCondition(!inFlight.has(postId), "busy", "An illustration for this post is already being made.", 409);
   const subject = cleanSubject(request.subject ?? proposed) || proposed;
   const prompt = illustrationPrompt(brand.kit, look, subject);

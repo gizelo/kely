@@ -146,7 +146,7 @@ export const questionSchema = z.object({
   use: required(400),
   /** Short answers the owner can tap instead of typing; only where the plausible answers are few and known. */
   options: z.array(required(80)).max(4).optional(),
-  /** Must be answered before variants can be written; questions from before this field can still be skipped. */
+  /** Must be answered before variants can be written; optional because stored questions may lack it, and those can be skipped. */
   required: z.boolean().optional(),
 }).strict();
 export type Question = z.infer<typeof questionSchema>;
@@ -326,7 +326,7 @@ export const slideSpecSchema = z.object({
   archetype: archetypeIdSchema,
   slots: z.record(z.string().regex(/^[a-z][a-z0-9]{0,19}$/u), z.union([line(400), z.array(line(400)).max(8)])),
   image: z.object({ assetId: id, alt: line(300), focus: line(40).optional(), treatment: imageTreatmentSchema.optional() }).strict().optional(),
-  /** Enumerated graphic choices; absent on plans made before graphics existed, which then get a motif from the post id. */
+  /** Enumerated graphic choices; optional because stored plans may lack them, and those get a motif from the post id. */
   art: z.object({
     motif: slideMotifSchema.optional(),
     icons: z.array(slideIconSchema).max(5).optional(),
@@ -373,7 +373,7 @@ export const assetMetaSchema = z.object({
   format: z.enum(["png", "zip", "pdf", "caption"]).optional(),
   canned: z.boolean().optional(),
   label: line(200).optional(),
-  /** For brand images: "site" were collected from the brand's website during analysis. */
+  /** For brand images and logos: "site" were collected from the brand's website during analysis, "upload" came from the owner. */
   source: z.enum(["site", "upload"]).optional(),
   /** Where a site image was found. */
   url: publicUrl.optional(),
@@ -434,6 +434,9 @@ export const spendSummarySchema = z.object({
   }).strict()).max(50),
 }).strict();
 export type SpendSummary = z.infer<typeof spendSummarySchema>;
+
+/** What `GET spend` shows an owner: their own spend, and only whether the shared cap still has room. */
+export type OwnerSpend = Pick<SpendSummary, "live" | "capUsd" | "ownerUsd" | "recent"> & { capReached: boolean };
 
 // ---------- Views ----------
 
@@ -567,6 +570,6 @@ export type BrandResponse = { brand: Brand };
 export type BrandListResponse = { brands: Brand[] };
 export type PostResponse = { post: PostView };
 export type PostListResponse = { posts: Post[] };
-export type SpendResponse = { spend: SpendSummary };
+export type SpendResponse = { spend: OwnerSpend };
 export type AssetResponse = { asset: Asset };
 export type ApiErrorBody = { error: { code: string; message: string } };

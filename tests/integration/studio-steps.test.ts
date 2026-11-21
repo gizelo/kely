@@ -18,6 +18,7 @@ let store: typeof import("../../src/server/studio/store");
 let background: typeof import("../../src/server/studio/background");
 let openai: typeof import("../../src/server/studio/openai");
 let api: typeof import("../../src/server/studio/api");
+let postHandlers: typeof import("../../src/server/studio/post/handlers");
 let auth: typeof import("../../src/server/auth");
 let db: typeof import("../../src/server/db");
 
@@ -32,6 +33,7 @@ before(async () => {
   background = await import("../../src/server/studio/background");
   openai = await import("../../src/server/studio/openai");
   api = await import("../../src/server/studio/api");
+  postHandlers = await import("../../src/server/studio/post/handlers");
   auth = await import("../../src/server/auth");
 });
 
@@ -119,6 +121,25 @@ test("steps left running by a stopped process fail on the next start; steps of t
   const failed = await store.requirePost(owner, stopped.id);
   assert.deepEqual([failed.status, failed.error?.step, failed.error?.code], ["failed", "render", "interrupted"]);
   assert.equal((await store.requirePost(owner, running.id)).status, "generating");
+});
+
+test("after a failed render the owner can edit the text or choose another variant; after a failed generation they cannot", async () => {
+  const owner = await user();
+  const viewer = { id: owner, name: "Studio test", email: `${owner}@studio.example.test` };
+  const post = await postFor(owner);
+  const [first, second] = await store.replaceVariants(owner, post.id, [variant, { ...variant, text: "Other text" }]);
+  const renderFailed = { status: "failed" as const, error: { step: "render" as const, code: "slide_plan_invalid", message: "Shorten the post text." }, chosenVariantId: first.id, finalText: first.text };
+
+  await store.updatePost(owner, post.id, renderFailed);
+  const edited = (await postHandlers.updateFinalText(viewer, post.id, { text: "Shorter text" })).post;
+  assert.deepEqual([edited.status, edited.finalText, edited.error], ["text_final", "Shorter text", null]);
+
+  await store.updatePost(owner, post.id, renderFailed);
+  const chosen = (await postHandlers.chooseVariant(viewer, post.id, { variantId: second.id })).post;
+  assert.deepEqual([chosen.status, chosen.chosenVariantId, chosen.error], ["text_final", second.id, null]);
+
+  await store.updatePost(owner, post.id, { ...renderFailed, error: { step: "generate", code: "step_failed", message: "Failed." } });
+  await assert.rejects(postHandlers.updateFinalText(viewer, post.id, { text: "Shorter text" }), (error: { code?: string }) => error.code === "invalid_state");
 });
 
 // ---------- Model calls and spend ----------

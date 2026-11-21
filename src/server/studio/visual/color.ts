@@ -1,6 +1,5 @@
 import type { BrandKit } from "../../../shared/studio";
-
-export type Rgb = [number, number, number];
+import { contrast, luminance, mix, toHex, type Rgb } from "../media/color";
 
 export function parseColor(value: string): Rgb {
   const hex = value.trim().replace("#", "");
@@ -10,22 +9,6 @@ export function parseColor(value: string): Rgb {
   throw new Error("Unsupported colour.");
 }
 
-const toHex = (rgb: Rgb) => `#${rgb.map(c => Math.round(c).toString(16).padStart(2, "0")).join("")}`;
-
-export function luminance([r, g, b]: Rgb): number {
-  const channel = (c: number) => {
-    const s = c / 255;
-    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-  };
-  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
-}
-
-export function contrast(a: Rgb, b: Rgb): number {
-  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-  return (hi + 0.05) / (lo + 0.05);
-}
-
-const mix = (a: Rgb, b: Rgb, t: number): Rgb => [0, 1, 2].map(i => a[i] + (b[i] - a[i]) * t) as Rgb;
 
 /** Moves `color` toward `toward` in small steps until it reaches `target` contrast against `bg`. */
 function reach(color: Rgb, bg: Rgb, toward: Rgb, target: number): Rgb {

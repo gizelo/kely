@@ -1,4 +1,4 @@
-import type { Angle } from "../../../shared/studio";
+import type { Angle, AngleForm } from "../../../shared/studio";
 
 export const VARIANT_COUNT = 3;
 
@@ -54,4 +54,16 @@ export function selectAngles(angles: Angle[], purposeOf: (refId: string) => stri
   }
   const marked = angles.map(angle => notes.has(angle.id) ? { ...angle, kept: true, keep_note: notes.get(angle.id)! } : { ...angle, kept: false });
   return { angles: marked, kept: chosen.map(angle => marked.find(item => item.id === angle.id)!) };
+}
+
+const STEP_LINE = /^\s*(?:\d+[.)]|[-•–—]\s|(?:step|schritt|шаг)\s*\d)/iu;
+
+/**
+ * The form a finished post may be labelled with: `steps` needs at least three step lines in the text, any other form
+ * the writer's own report that it built the post that way. Otherwise the post loses the label.
+ */
+export function formHeld(form: AngleForm | undefined, text: string, builtAs: string): AngleForm | undefined {
+  if (!form) return undefined;
+  if (form === "steps") return text.split("\n").filter(line => STEP_LINE.test(line)).length >= 3 ? form : undefined;
+  return builtAs === form ? form : undefined;
 }

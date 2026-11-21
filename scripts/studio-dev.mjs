@@ -2,8 +2,10 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const args = process.argv.slice(2);
-if (args.some((arg) => arg !== "--live")) throw new Error("Only --live is supported.");
+if (args.some((arg) => arg !== "--live" && arg !== "--images")) throw new Error("Only --live and --images are supported.");
 const live = args.includes("--live");
+const images = args.includes("--images");
+if (images && !live) throw new Error("--images needs --live: image calls are paid and only run beside live text calls.");
 
 // Next does not overwrite variables that are already set, so these win over .env.local.
 const environment = {
@@ -14,6 +16,7 @@ const environment = {
   KELY_LIVE_ENABLED: "false",
   KELY_STUDIO_SIGNUP: "true",
   KELY_STUDIO_LIVE: live ? "true" : "false",
+  KELY_STUDIO_IMAGES_LIVE: images ? "true" : "false",
   NEXT_TELEMETRY_DISABLED: "1",
   WATCHPACK_POLLING: "1000",
 };
@@ -29,4 +32,4 @@ function stop() {
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
 next.on("exit", (code) => { process.exitCode = stopping ? 0 : code ?? 1; });
-console.log(`Kely Studio: http://localhost:3130/studio (database kely_revival, sign-up on, live model calls ${live ? "ON, spend capped by KELY_STUDIO_SPEND_CAP_USD (default $7)" : "OFF, canned output only"}).`);
+console.log(`Kely Studio: http://localhost:3130/studio (database kely_revival, sign-up on, live model calls ${live ? "ON, spend capped by KELY_STUDIO_SPEND_CAP_USD (default $7)" : "OFF, canned output only"}, generated illustrations ${images ? "LIVE (about $0.035 each)" : "placeholders"}).`);

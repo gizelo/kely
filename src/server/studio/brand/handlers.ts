@@ -1,9 +1,10 @@
-import type { AnalyzeBrandRequest, Asset, AssetResponse, Brand, BrandResponse, UpdateAssetRequest } from "../../../shared/studio";
+import type { AnalyzeBrandRequest, Asset, AssetResponse, Brand, BrandResponse, BrandStatus, UpdateAssetRequest, UpdateBrandRequest } from "../../../shared/studio";
 import { AppError, requireCondition } from "../../errors";
 import { newRunId, runBrandStepInBackground, startableFrom, type StudioUser } from "../background";
 import { appendEvent, brandView, createAsset, getAsset, listAssets, requireBrand, updateAssetMeta, updateBrand } from "../store";
 import { runAnalysis, withStyle } from "./analyze";
-import { MAX_UPLOAD_BYTES, prepareImage, type ImagePurpose } from "./images";
+import { assertUploadRoom, MAX_UPLOAD_BYTES, oneLine, prepareImage, type ImagePurpose } from "../media/images";
+import { readForm } from "../request";
 
 /**
  * POST /api/studio/brands/:id/analyze. Moves the brand to `analyzing` and returns at once; the analysis reads the
@@ -18,23 +19,22 @@ export async function analyzeBrand(user: StudioUser, brandId: string, input: Ana
   return { brand: await brandView(user.id, brandId) };
 }
 
-const LIMITS: Record<ImagePurpose, number> = { logo: 5, photo: 12 };
-const ENVELOPE = 64 * 1024;
-
-async function boundedBody(request: Request, limit: number) {
-  requireCondition((Number(request.headers.get("content-length")) || 0) <= limit, "body_too_large", "Images can be at most 10 MB.", 413);
-  const reader = request.body?.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  while (reader) {
-    const chunk = await reader.read();
-    if (chunk.done) break;
-    total += chunk.value.byteLength;
-    if (total > limit) { await reader.cancel(); throw new AppError("body_too_large", "Images can be at most 10 MB.", 413); }
-    chunks.push(chunk.value);
-  }
-  return Buffer.concat(chunks);
+/**
+ * PATCH /api/studio/brands/:id. Name, website, language, facts and examples can change while the brand is being set up;
+ * the brief and kit only after an analysis, and `confirm` moves a reviewed brand to ready.
+ */
+export async function updateBrandDetails(user: StudioUser, brandId: string, input: UpdateBrandRequest): Promise<BrandResponse> {
+  const current = await requireBrand(user.id, brandId);
+  const { confirm, ...patch } = input;
+  const touchesReview = confirm || patch.brief || patch.kit;
+  const from: BrandStatus[] = touchesReview ? ["review", "ready"] : ["draft", "review", "ready", "failed"];
+  if (confirm) requireCondition((patch.brief ?? current.brief) && (patch.kit ?? current.kit), "invalid_state", "Analyse the brand before confirming it.", 409);
+  const brand = await updateBrand(user.id, brandId, { ...patch, ...(confirm ? { status: "ready" as const } : {}) }, from);
+  if (confirm) await appendEvent(user.id, { brandId, type: "brand_confirmed", payload: { canned: brand.canned } });
+  return { brand };
 }
+
+const LIMITS: Record<ImagePurpose, number> = { logo: 5, photo: 12 };
 
 export type BrandAssetResponse = { asset: Asset; brand: Brand };
 
@@ -44,21 +44,17 @@ export type BrandAssetResponse = { asset: Asset; brand: Brand };
  */
 export async function uploadBrandAsset(user: StudioUser, brandId: string, request: Request): Promise<BrandAssetResponse> {
   const brand = await requireBrand(user.id, brandId);
-  const type = request.headers.get("content-type") ?? "";
-  requireCondition(/^multipart\/form-data;\s*boundary=/iu.test(type), "invalid_input", "Send the image as a multipart form.", 415);
-  const raw = await boundedBody(request, MAX_UPLOAD_BYTES + ENVELOPE);
-  const form = await new Response(new Uint8Array(raw), { headers: { "content-type": type } }).formData().catch(() => { throw new AppError("invalid_input", "The upload could not be read."); });
+  const form = await readForm(request, MAX_UPLOAD_BYTES);
   const kind = form.get("kind");
   const file = form.get("file");
   requireCondition(kind === "logo" || kind === "photo", "invalid_input", "Say whether the image is a logo or a photo.");
   requireCondition(file instanceof Blob && file.size > 0, "invalid_input", "Choose an image to upload.");
-  const existing = (await listAssets(user.id, { brandId })).filter(asset => asset.kind === kind && (asset.meta.label === "upload" || asset.meta.source === "upload"));
+  const existing = (await listAssets(user.id, { brandId })).filter(asset => asset.kind === kind && asset.meta.source === "upload");
   requireCondition(existing.length < LIMITS[kind], "too_many_assets", kind === "logo" ? "This brand already has several uploaded logos; the latest one is used." : `A brand can hold up to ${LIMITS.photo} photos.`, 409);
 
   const prepared = await prepareImage(Buffer.from(await file.arrayBuffer()), kind);
-  // Logos keep label "upload", which chooseLogo reads; a photo's label is free for the owner to describe it.
-  const meta = kind === "logo" ? { label: "upload" } : { source: "upload" as const };
-  const asset = await createAsset(user.id, { brandId, kind, contentType: prepared.contentType, bytes: prepared.bytes, meta: { width: prepared.width, height: prepared.height, ...meta } });
+  await assertUploadRoom(user.id, prepared.bytes.length);
+  const asset = await createAsset(user.id, { brandId, kind, contentType: prepared.contentType, bytes: prepared.bytes, meta: { width: prepared.width, height: prepared.height, source: "upload" } });
   let updated = brand;
   if (kind === "logo" && brand.kit) {
     const lightOnly = prepared.contentType !== "image/svg+xml" || !prepared.singleColour;
@@ -75,7 +71,7 @@ export async function updateBrandAsset(user: StudioUser, assetId: string, input:
   const asset = await getAsset(user.id, assetId);
   requireCondition(asset?.brandId && (asset.kind === "photo" || asset.kind === "image"), "not_found", "That item does not exist.", 404);
   const updated = await updateAssetMeta(user.id, assetId, {
-    ...(input.label !== undefined ? { label: input.label.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/gu, " ").trim() || "Image", labelBy: "owner" as const } : {}),
+    ...(input.label !== undefined ? { label: oneLine(input.label) || "Image", labelBy: "owner" as const } : {}),
     ...(input.hidden !== undefined ? { hidden: input.hidden, hiddenBy: "owner" as const, hiddenReason: undefined } : {}),
   });
   await appendEvent(user.id, { brandId: asset.brandId, type: "brand_asset_updated", payload: { assetId, kind: asset.kind, hidden: updated.meta.hidden ?? false, relabelled: input.label !== undefined } });

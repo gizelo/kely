@@ -1,7 +1,8 @@
 import { notFound } from "next/navigation";
 import { z } from "zod";
-import { PostWorkspace } from "@/components/studio/post-workspace";
+import { PostScreen } from "@/components/studio/post/post-screen";
 import { StudioShell } from "@/components/studio/shell";
+import { brandForPost, toPostVM } from "@/components/studio/view";
 import { AppError } from "@/server/errors";
 import { postView, requireBrand } from "@/server/studio/store";
 import { requireStudioUser } from "../../session";
@@ -18,8 +19,8 @@ export default async function StudioPostPage({ params }: { params: Promise<{ id:
   });
   const brand = await requireBrand(user.id, post.brandId);
   return (
-    <StudioShell user={user} current="posts">
-      <PostWorkspace initial={post} brand={brand} />
+    <StudioShell user={user} brand={{ id: brand.id, name: brand.name }} current="posts">
+      <PostScreen initial={toPostVM(post)} brand={brandForPost(brand)} />
     </StudioShell>
   );
 }

@@ -3,7 +3,7 @@ import { after, test } from "node:test";
 import type { Asset, SlideSpec } from "../src/shared/studio";
 import { chartFor } from "../src/server/studio/visual/graphics";
 import { buildPage, type RenderBrand } from "../src/server/studio/visual/markup";
-import { photosFrom, planIssues, type PlanContext, type PlanOutput } from "../src/server/studio/visual/plan";
+import { planSlides, pictureProblems, awaitsIllustration, photosFrom, planIssues, type PlanContext, type PlanOutput } from "../src/server/studio/visual/plan";
 import { closeRenderer, renderSlideSet, withSandboxedPage } from "../src/server/studio/visual/renderer";
 
 after(() => closeRenderer());
@@ -125,4 +125,34 @@ test("with pictures on, a carousel needs one image slide and may ask for at most
   assert.deepEqual(planIssues(one, on), []);
   const three: PlanOutput = { format: "carousel", motif: "grid", slides: [cover, picture("One"), picture("Two"), picture("Three")] };
   assert.ok(planIssues(three, on).some(issue => issue.includes("at most 2")));
+});
+
+test("every font an owner can pick is bundled, so the slides never substitute it", async () => {
+  const { STUDIO_FONTS } = await import("../src/server/studio/brand/kit");
+  const { resolveFont } = await import("../src/server/studio/visual/fonts");
+  assert.deepEqual(STUDIO_FONTS.filter(family => resolveFont(family, "heading").substituted), []);
+});
+
+test("a picture line with a double-meaning or undrawable word is sent back for one rewrite", () => {
+  assert.deepEqual(pictureProblems("two orange prize rosettes on a cream ribbon"), []);
+  const on: PlanContext = { ...context, pictures: true };
+  const cover = { archetype: "cover" as const, eyebrow: "", headline: "Kely guarded a $10 API budget", sub: "" };
+  const quote = { archetype: "quote" as const, eyebrow: "", quote: "It had nothing to say.", attribution: "" };
+  const plan: PlanOutput = { format: "carousel", motif: "grid", slides: [cover, { archetype: "image", photo: "NEW", picture: "A card beside a phone with a simple balance symbol", eyebrow: "", headline: "It had nothing to say.", caption: "" }, quote] };
+  assert.ok(planIssues(plan, on).some(issue => issue.includes('"balance"') && issue.includes('"symbol"')), planIssues(plan, on).join("\n"));
+});
+
+test("planning again with pictures on reuses an illustration made for the post instead of making a new one", async () => {
+  const made = { ref: "P1", assetId: "3f2b8c4e-0000-4000-8000-000000000001", label: "two orange prize rosettes on a cream ribbon", made: true };
+  const text = "One.\n\nTwo things happened.\n\nThree.\n\nFour.\n\nFive.\n\nSix lines in all.";
+  const planned = await planSlides(null, null, { ...context, finalText: text, photos: [made], pictures: true });
+  const image = planned.slides.find(slide => slide.archetype === "image");
+  assert.equal(image?.image?.assetId, made.assetId);
+  assert.equal(planned.slides.filter(awaitsIllustration).length, 0);
+  const plan: PlanOutput = { format: "carousel", motif: "grid", slides: [
+    { archetype: "cover", eyebrow: "", headline: "One.", sub: "" },
+    { archetype: "image", photo: "NEW", picture: "a stack of coins", eyebrow: "", headline: "Two things happened.", caption: "" },
+    { archetype: "quote", eyebrow: "", quote: "Three.", attribution: "" },
+  ] };
+  assert.ok(planIssues(plan, { ...context, finalText: text, photos: [made], pictures: true }).some(issue => issue.includes("made for this post earlier is unused")));
 });

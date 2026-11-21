@@ -1,7 +1,16 @@
 import sharp from "sharp";
 import { AppError } from "../../errors";
+import { uploadedBytes } from "../store";
 
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const MAX_OWNER_UPLOAD_BYTES = 200 * 1024 * 1024;
+
+/** Uploads are re-encoded before they are stored; this bounds what one account keeps, hidden images included. */
+export async function assertUploadRoom(ownerId: string, incoming: number) {
+  if ((await uploadedBytes(ownerId)) + incoming > MAX_OWNER_UPLOAD_BYTES) {
+    throw new AppError("upload_limit", "This account has reached its 200 MB of uploaded images.", 409);
+  }
+}
 const MAX_INPUT_PIXELS = 40_000_000;
 const MAX_SIDE = 12_000;
 const MAX_SVG_BYTES = 300 * 1024;
@@ -160,9 +169,11 @@ export async function prepareImage(bytes: Buffer, purpose: ImagePurpose): Promis
 
 const FILE_NAME = /^(?:[\w-]+\.(?:jpe?g|png|webp|gif|avif|svg)|img[_-]?\d+|dsc[_-]?\d+|image|photo|picture|bild|foto|изображение|фото|untitled)$/iu;
 
+export const oneLine = (text: string) => text.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/gu, " ").trim();
+
 /** Site text used as an image label is untrusted: one short line of plain text, or empty when it only names a file. */
 export function cleanLabel(text: string, max = 100): string {
-  const flat = text.normalize("NFKC").replace(/[\p{Cc}\p{Cf}<>{}]/gu, " ").replace(/\s+/gu, " ").trim();
+  const flat = oneLine(text.normalize("NFKC").replace(/[<>{}]/gu, " "));
   if (!flat || FILE_NAME.test(flat) || !/\p{L}/u.test(flat)) return "";
   if ([...flat].length <= max) return flat;
   const cut = [...flat].slice(0, max).join("");
