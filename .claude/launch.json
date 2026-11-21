@@ -4,13 +4,28 @@
     {
       "name": "studio",
       "runtimeExecutable": "/Users/robertgizelo/.nvm/versions/node/v24.13.1/bin/node",
-      "runtimeArgs": ["scripts/studio-dev.mjs"],
+      "runtimeArgs": [
+        "scripts/studio-dev.mjs"
+      ],
       "port": 3130
     },
     {
       "name": "studio-live",
       "runtimeExecutable": "/Users/robertgizelo/.nvm/versions/node/v24.13.1/bin/node",
-      "runtimeArgs": ["scripts/studio-dev.mjs", "--live"],
+      "runtimeArgs": [
+        "scripts/studio-dev.mjs",
+        "--live"
+      ],
+      "port": 3130
+    },
+    {
+      "name": "studio-live-images",
+      "runtimeExecutable": "/Users/robertgizelo/.nvm/versions/node/v24.13.1/bin/node",
+      "runtimeArgs": [
+        "scripts/studio-dev.mjs",
+        "--live",
+        "--images"
+      ],
       "port": 3130
     }
   ]

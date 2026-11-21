@@ -24,7 +24,7 @@ description: Start, check or reuse the local Kely studio dev server (canned or l
 |---|---|---|
 | Canned | default | $0; every step returns output labelled canned |
 | Live text | `--live` (sets `KELY_STUDIO_LIVE=true`) | Through the spend guard, cap `KELY_STUDIO_SPEND_CAP_USD` (default 7). Brand analysis ≈ $0.016, one set of three variants ≈ $0.05 |
-| Live images | `KELY_STUDIO_IMAGES_LIVE=true node scripts/studio-dev.mjs --live` | ≈ $0.05–0.07 per image; up to $0.73 reserved during a three-image run. Without the flag a labelled placeholder is drawn |
+| Live images | `--live --images` (launch config `studio-live-images`) | Measured $0.035 per image, reserve $0.077; at most two per carousel. Without `--images` a labelled placeholder is drawn |
 
 Live mode reads `OPENAI_API_KEY` from `.env.local` inside Next. Never open that file. Before any live run, name the estimate and wait for "да"; read spend before and after with the `check-spend` skill.
 

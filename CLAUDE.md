@@ -33,7 +33,7 @@ Node must be 24; the login shell defaults to 22, where `pnpm` fails on an auto-i
 node --import tsx --test tests/*.test.ts              # integration tests (tests/integration/) need local Postgres
 docker compose up -d postgres
 node scripts/studio-dev.mjs                           # http://localhost:3130/studio, canned, no model calls
-node scripts/studio-dev.mjs --live                    # real OpenAI text calls; images also need KELY_STUDIO_IMAGES_LIVE=true
+node scripts/studio-dev.mjs --live                    # real OpenAI text calls; add --images for generated illustrations (about $0.035 each)
 node --import tsx scripts/studio-evals.ts             # quality harness, see docs/studio-reports/evals.md
 ```
 
