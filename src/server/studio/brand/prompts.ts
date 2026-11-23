@@ -79,7 +79,7 @@ export function briefMessages(input: { name: string; language: Language; facts: 
         `Write every field in ${language}.`,
         "",
         "- audience: who the brand serves, as specifically as the facts allow, in one or two sentences. If the facts only imply it, say that it is inferred.",
-        "- positioning: 2 to 5 short statements of what the brand offers and how it differs, each ending with the fact ids it rests on, e.g. \"(F2, F5)\".",
+        "- positioning: 2 to 5 short statements, each ending with the fact ids it rests on, e.g. \"(F2, F5)\". The first says in one sentence what the business is and for whom or where (\"A dental practice in Heidelberg for families and anxious patients (F1, F4)\"); it names the kind of business, never just one of its services when the facts show several. The rest say what it offers and how it differs.",
         "- opinions: views the brand itself states, in its own words where possible, each ending with its fact or example ids. An empty list when none are stated. Never invent an opinion.",
         hasExamples
           ? "- voice: how the example posts sound: first person singular or plural, sentence length, formality, how they open and close, use of emoji, hashtags, lists and numbers. Base it only on the examples."

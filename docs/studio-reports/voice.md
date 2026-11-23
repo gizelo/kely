@@ -684,3 +684,20 @@ Each version now tells the whole story: the problem (37 requests lost between ma
 - **F7**: the `siteLanguage` assertions were trimmed to the two that matter (a mis-tagged `en` page in German; French falls back to English). Unit tests cover `identityOrigin` and `ownedIdentity`, and `tests/integration/studio-identity.test.ts` covers F1 and F2.
 - **Found while testing**: `briefOutputSchema.sample` required a non-empty string, while the prompt and the canned brief give `""` when no sentence qualifies. Canned analysis failed, and a live one would have failed on any site without a usable sentence. It is now `z.string().max(300)`.
 - `verify.sh --integration`: tsc clean, unit tests 249/249, studio integration tests 19/19. No live calls.
+
+## Round 8: brand summary and non-overlapping questions (2026-11-23)
+
+- **Summary sentence** (`brand/prompts.ts`, brief `positioning`): the first positioning statement, which the brand screen shows as "In one sentence", must say what the business is and for whom or where, naming the kind of business and never just one of its services when the facts show several.
+  - Before (houseofsmile.de/de/): "Prophylaxe mit dem standardisierten GBT-Protokoll zur Biofilmentfernung."
+  - After, fresh accounts:
+    - House of Smile: "House of Smile ist eine Zahnarztpraxis in Heidelberg, auch für Angstpatienten. (F8, F9)"
+    - kaiten.ru: "Кайтен — российский сервис для управления рабочими процессами компании (F1)."
+- **Questions** (`post/prompts.ts`, no extra model call):
+  - The three questions must ask for three different kinds of material (for example the reason or moment, the concrete change, the result or the person it helped). None may be answered by a natural answer to another, with the 60-instead-of-20-minutes case as the example.
+  - The existing per-question self-check, `owner_only`, now also has to say why a natural answer to the other two would not already give it.
+  - Live sets, all three without an overlapping pair:
+    - House of Smile, "Neue Sprechstunde für Angstpatienten": the reason for it / what is different from a regular appointment / from when it can be booked.
+    - Кайтен, «Как поддержка стала отвечать быстрее»: which change it was (three tappable options from the facts) / what slowed answers down before / by how much the response time changed.
+    - Chocolatin Labs, "New litter announcement": how many puppies / which parents / when born.
+- **Spend**: USD 0.0379 (two site readings 0.0355, three question calls 0.0024).
+- **Checks**: `verify.sh --integration`: tsc clean, unit tests 249/249, studio integration tests 19/19. One studio integration test failed in 2 of about 7 runs and passed when run again. It could not be pinned down in this round; this change touched only prompts. Worth watching while the live server and other sessions share the database.
