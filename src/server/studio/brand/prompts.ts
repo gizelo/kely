@@ -15,6 +15,7 @@ export const briefOutputSchema = z.object({
   opinions: z.array(text(300)).max(8),
   voice: text(600),
   phrases: z.array(text(120)).max(20),
+  sample: z.string().max(300),
   avoid: z.array(text(120)).max(30),
   constraints: z.array(text(400)).max(12),
 }).strict();
@@ -86,6 +87,9 @@ export function briefMessages(input: { name: string; language: Language; facts: 
         hasExamples
           ? "- phrases: up to 10 short phrases (2 to 8 words) the brand actually uses, copied exactly from the example posts. An empty list when none stand out."
           : "- phrases: up to 6 short phrases (2 to 8 words) copied exactly from the fact quotes that sound like the brand. An empty list when none stand out.",
+        hasExamples
+          ? "- sample: one full sentence copied exactly from the example posts that best shows how the brand sounds (a complete sentence with a verb, not a heading or a slogan fragment). An empty string when none qualifies."
+          : "- sample: one full sentence copied exactly from the fact quotes that best shows how the site's copy sounds (a complete sentence with a verb, not a heading, a menu item or a slogan fragment). An empty string when none qualifies.",
         "- avoid: words and phrasings a writer should not use for this brand: generic hype it does not use, and words that would misrepresent it given the facts.",
         "- constraints: rules that keep posts true to the facts, especially limits, disclaimers, things that are not available yet, and claims that must not be made. Each ends with its fact ids. An empty list when the facts impose none.",
       ].join("\n"),

@@ -193,3 +193,8 @@ export const initials = (name: string, email: string) => {
 };
 
 export { linesToFacts, MAX_FACTS } from "../../shared/studio";
+
+/** The stored reason for a failed step, without the catch-all sentence that only repeats what the screen already says. */
+export function errorDetail(error: { code: string; message: string } | null | undefined): string {
+  return !error || error.code === "step_failed" ? "" : error.message;
+}

@@ -32,6 +32,7 @@ export function cannedBrief(name: string, examples: BrandExample[]): BriefOutput
       ? `${CANNED} Placeholder voice note; ${examples.length} example post(s) were supplied but not read by a model.`
       : `${CANNED} No example posts yet, so no house style has been inferred.`,
     phrases: [],
+    sample: "",
     avoid: ["game-changer", "revolutionary"],
     constraints: [`${CANNED} Placeholder constraint: make no claim beyond the facts.`],
   };

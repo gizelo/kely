@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { ModelContentPart } from "../openai";
 
 export const visionOutputSchema = z.object({
-  images: z.array(z.object({ id: z.string(), description: z.string(), decorative: z.boolean(), reason: z.string() }).strict()),
+  images: z.array(z.object({ id: z.string(), description: z.string(), decorative: z.boolean(), reason: z.string(), same_as: z.string() }).strict()),
 }).strict();
 export type VisionOutput = z.infer<typeof visionOutputSchema>;
 

@@ -53,6 +53,8 @@ export const brandBriefSchema = z.object({
   constraints: z.array(required(400)).max(12),
   /** Views the brand states itself, in its own words where possible; never invented. */
   opinions: z.array(required(300)).max(8).optional(),
+  /** One full sentence copied from the example posts or the site that shows how the brand sounds; absent when none qualifies. */
+  sample: required(300).optional(),
   /** What `voice` and `phrases` rest on: example posts, the site's own copy, or nothing yet. */
   voiceBasis: z.enum(["examples", "site", "none"]).optional(),
 }).strict();
@@ -135,6 +137,9 @@ export const brandKitSchema = z.object({
     fonts: z.enum(["site", "default", "user"]),
     logo: z.enum(["site", "upload", "none"]),
     siteFonts: z.object({ heading: line(120), body: line(120) }).strict(),
+    /** Read from the site, or set by the owner; a later reading never replaces an owner's value. Absent on an analysed brand means the owner's. */
+    name: z.enum(["site", "user"]).optional(),
+    language: z.enum(["site", "user"]).optional(),
   }).strict().optional(),
   /** Stored with the kit so it needs no column and survives re-analysis; read it through `brandStyle`. */
   style: brandStyleSchema.optional(),
@@ -547,12 +552,21 @@ export type PostView = z.infer<typeof postViewSchema>;
 
 // ---------- HTTP requests ----------
 
+/** `name` and `language` may be left out: the analysis reads both from the site. Until then the name is a guess from the host. */
 export const createBrandRequestSchema = z.object({
-  name: required(100),
+  name: required(100).optional(),
   website: z.union([publicUrl, z.literal("")]).default(""),
-  language: languageSchema,
+  language: languageSchema.optional(),
   examples: z.array(brandExampleSchema).max(20).default([]),
-}).strict();
+}).strict().transform(input => ({ ...input, name: input.name ?? nameFromHost(input.website), language: input.language ?? "en" as const }));
+
+/** "houseofsmile.de" → "Houseofsmile": a placeholder until the site's own name is read. */
+export function nameFromHost(website: string): string {
+  try {
+    const label = new URL(website).hostname.replace(/^www\./u, "").split(".")[0] ?? "";
+    return (label.charAt(0).toUpperCase() + label.slice(1)).slice(0, 100) || "My brand";
+  } catch { return "My brand"; }
+}
 export type CreateBrandRequest = z.input<typeof createBrandRequestSchema>;
 
 export const updateBrandRequestSchema = z.object({

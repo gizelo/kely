@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { BrandKit, PostTraits } from "../src/shared/studio";
+import type { Brand, BrandBrief, BrandKit, PostTraits } from "../src/shared/studio";
 import sharp from "sharp";
 import { cleanLabel, prepareImage } from "../src/server/studio/media/images";
 import { shareImage } from "../src/server/studio/brand/site";
@@ -52,7 +52,7 @@ test("a picture's description replaces the page-text label, hides decorative pic
   const { describedMeta, needsDescription } = await import("../src/server/studio/brand/vision");
   const site = (labelBy: "site" | "model" | "owner") => ({ id: "a", postId: null, brandId: "b", kind: "image" as const, contentType: "image/jpeg" as const, sizeBytes: 1, url: "/api/studio/assets/a", createdAt: "", meta: { source: "site" as const, labelBy, label: "x" } });
   assert.deepEqual((["site", "model", "owner"] as const).map(by => needsDescription(site(by))), [true, false, false]);
-  const answer = (decorative: boolean) => ({ id: "M1", description: "Two dark blue Girex payment cards", decorative, reason: "Abstract blue gradient." });
+  const answer = (decorative: boolean) => ({ id: "M1", description: "Two dark blue Girex payment cards", decorative, reason: "Abstract blue gradient.", same_as: "" });
   assert.deepEqual(describedMeta({ label: "Your card. You're in control.", labelBy: "site", context: "Your card. You're in control." }, answer(false)), { label: "Two dark blue Girex payment cards", labelBy: "model" });
   assert.equal(describedMeta({ label: "x", labelBy: "site" }, answer(true))?.hiddenBy, "model");
   assert.equal(describedMeta({ label: "x", labelBy: "site", hidden: false, hiddenBy: "owner" }, answer(true))?.hidden, undefined);
@@ -86,4 +86,44 @@ test("published-post traits set the look and illustration style; site colours an
   assert.equal(undone.postStyle, undefined);
   assert.equal(undone.origin?.colors, "default");
   assert.notEqual(undone.colors.background, "#FF5A1F");
+});
+
+test("a brand's language and name come from its site, unless the owner set them", async () => {
+  const { identityOrigin, resolveIdentity, siteLanguage, siteName } = await import("../src/server/studio/brand/identity");
+  const german = "Willkommen in unserer Praxis. Wir sind für Sie da und nehmen uns Zeit für die Beratung und die Behandlung. ".repeat(6);
+  const french = "Bienvenue dans notre cabinet. Nous prenons le temps de vous conseiller et de vous soigner avec attention. ".repeat(6);
+  assert.equal(siteLanguage({ lang: "en" }, german), "de");
+  assert.equal(siteLanguage({ lang: "fr" }, french), "en");
+
+  const identity = { lang: "de", siteName: "", title: "Zahnarzt Heidelberg | House of Smile", logoAlt: "" };
+  assert.equal(siteName(identity, "https://houseofsmile.de/de/"), "House of Smile");
+  assert.equal(siteName({ ...identity, siteName: "Wir sind Ihre Zahnarztpraxis in Heidelberg." }, "https://houseofsmile.de/de/"), "House of Smile");
+  const kaiten = { lang: "ru-RU", siteName: "", title: "Сервис для управления проектами, задачами, командой и бизнесом", logoAlt: "СБЕР" };
+  assert.equal(siteName(kaiten, "https://kaiten.ru/", "Кайтен помогает командам. Попробуйте Кайтен бесплатно. Партнёр: СБЕР."), "Кайтен");
+  assert.equal(siteName(kaiten, "https://kaiten.ru/", ""), "Kaiten");
+
+  const reading = { home: "https://houseofsmile.de/de/", identity, pages: [{ text: german }] };
+  const fresh = { name: "Houseofsmile", website: "https://houseofsmile.de/de/", language: "en" as const, kit: null, brief: null };
+  assert.deepEqual(resolveIdentity(fresh, reading), { name: "House of Smile", language: "de" });
+  assert.deepEqual(identityOrigin({ ...fresh, name: "Acme Dental" }), { name: "user", language: "site" });
+  const analysed = { ...fresh, brief: {} as BrandBrief, kit: { origin: { colors: "site" } } as unknown as BrandKit };
+  assert.deepEqual(identityOrigin(analysed), { name: "user", language: "user" });
+});
+
+test("a PATCH makes a changed name the owner's, and an owner's name stays theirs whatever kit a stale tab sends", async () => {
+  const { ownedIdentity } = await import("../src/server/studio/brand/handlers");
+  const kit = { colors: { background: "#FFFFFF", surface: "#EEEEEE", text: "#111111", accent: "#0758FF" }, fonts: { heading: "Inter", body: "Inter" }, logo: { assetId: null, wordmark: "Kely", lightOnly: false }, handle: "", look: "editorial", origin: { colors: "site", fonts: "site", logo: "none", siteFonts: { heading: "", body: "" }, name: "site", language: "site" } } as BrandKit;
+  const brand = { name: "House of Smile", website: "https://houseofsmile.de/", language: "de", brief: {}, kit } as unknown as Brand;
+  assert.equal(ownedIdentity(brand, { name: "Praxis House of Smile" })?.origin?.name, "user");
+  assert.equal(ownedIdentity(brand, { name: "House of Smile" }), null);
+  const owned = { ...brand, kit: { ...kit, origin: { ...kit.origin!, name: "user" as const } } };
+  assert.equal(ownedIdentity(owned, { kit })?.origin?.name, "user");
+});
+
+test("the voice sample is a full sentence from the brand's own copy, never a heading", async () => {
+  const { voiceSample } = await import("../src/server/studio/brand/analyze");
+  const site = ["Smile Design", "Bei uns nehmen wir uns Zeit für jede Beratung, bevor wir behandeln."];
+  assert.equal(voiceSample("Smile Design", site), null);
+  assert.equal(voiceSample("„Bei uns nehmen wir uns Zeit für jede Beratung, bevor wir behandeln.“", site), "Bei uns nehmen wir uns Zeit für jede Beratung, bevor wir behandeln.");
+  assert.equal(voiceSample("Wir behandeln Angstpatienten mit viel Geduld und Ruhe.", site), null);
 });

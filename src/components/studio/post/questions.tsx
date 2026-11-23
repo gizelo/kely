@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { PLATFORMS, postJobSchema, type Answer, type PostJob } from "../../../shared/studio";
 import { api, messageOf } from "../client";
 import { Button, FieldError, InlineError, KelySays, OwnerSays, Progress } from "../ui";
-import { answerText, firstSentences, isAnswered, type PostVM } from "../view";
+import { answerText, errorDetail, firstSentences, isAnswered, type PostVM } from "../view";
 import type { PostUpdate } from "./post-screen";
 
 /** Before any questions exist: they are normally prepared on the way here; this covers a failed or skipped start. */
@@ -12,7 +12,7 @@ export function QuestionsStart({ post, update }: { post: PostVM; update: PostUpd
   const failed = post.status === "failed" && post.error?.step === "questions";
   return (
     <>
-      {failed && <InlineError title="I couldn't write the questions.">{post.error?.message} Your idea is saved.</InlineError>}
+      {failed && <InlineError title="I couldn't write the questions.">{errorDetail(post.error)} Your idea is saved.</InlineError>}
       <KelySays>{failed ? "Let me try the three questions again." : "I'll ask you three short questions about what isn't on your site."}</KelySays>
       <div>
         <Button variant="primary" busy={update.busy} busyLabel="Thinking of three questions…" onClick={() => void update.run(() => api.prepareQuestions(post.id))}>{failed ? "Ask me again" : "Ask me the questions"}</Button>
@@ -104,7 +104,7 @@ export function Questions({ post, update, revising, onDone }: { post: PostVM; up
     <div className="s-col is-narrow" style={{ paddingTop: 0, width: "100%" }}>
       <div className="s-fold"><span>The idea</span><small>{post.idea}</small></div>
       {post.status === "questions_ready" && !revising && <JobLine post={post} update={update} />}
-      {failedWriting && <InlineError title="Writing stopped.">{post.error?.message} Your answers are saved. Check them and write the three versions again.</InlineError>}
+      {failedWriting && <InlineError title="Writing stopped.">{errorDetail(post.error)} Your answers are saved. Check them and write the three versions again.</InlineError>}
       {revising && <KelySays>Change any answer, then I&apos;ll write three new versions. The current three stay stored.</KelySays>}
       {current >= 2 && !showEarlier ? (
         <div className="s-fold">

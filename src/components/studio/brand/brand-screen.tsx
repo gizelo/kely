@@ -10,7 +10,7 @@ import { Button, CannedStrip, InlineError, KelySays, Note, Toast, WaitPanel } fr
 import { startedAtOf, stagesFor } from "../progress";
 import { usePolling } from "../use-polling";
 import { LOOK_NAMES, PublishedPosts } from "./post-style";
-import { toBrandVM, type AssetVM, type BrandVM } from "../view";
+import { errorDetail, toBrandVM, type AssetVM, type BrandVM } from "../view";
 import { AddFact, brandImages, factCountFromSite, FactList, hostOf, ImageGrid, Logo, plain, styleOf, styleSummary, Swatches, UploadButton, VoiceControls } from "./parts";
 
 type Props = { initial: BrandVM; initialAssets: AssetVM[] };
@@ -87,7 +87,7 @@ function ReadFailed({ brand, onBrand }: { brand: BrandVM; onBrand: (brand: Brand
       <h1 className="s-title">{brand.status === "draft" ? "Which site should I read?" : kept > 0 ? `I need a bit more about ${brand.name}` : "I need a bit more to go on"}</h1>
       {brand.status === "failed" && (stopped && kept > 0
         ? <InlineError title="Reading stopped.">I kept the {kept} fact{kept === 1 ? "" : "s"} I&apos;d found. <button type="button" className="k-link" disabled={busy} onClick={() => void finish()}>Finish reading</button></InlineError>
-        : <InlineError title={host && !kept ? `I couldn't read enough on ${host}.` : "I couldn't finish reading."}>{brand.error?.message ?? "Check the address, or tell me about the product yourself."}</InlineError>)}
+        : <InlineError title={host && !kept ? `I couldn't read enough on ${host}.` : "I couldn't finish reading."}>{errorDetail(brand.error) || "Check the address, or tell me about the product yourself."}</InlineError>)}
       {error && <InlineError title="That didn't start.">{error}</InlineError>}
       {kept > 0 && (
         <section className="s-sheet s-stack" style={{ gap: 10 }} aria-labelledby="kept-title">
@@ -121,7 +121,7 @@ function BrandCheck({ brand, assets }: { brand: BrandVM; assets: AssetVM[] }) {
   const left = (Object.keys(checked) as GuessKey[]).filter(key => !checked[key]).length;
   const sentence = plain(brand.brief?.positioning[0] ?? facts[0]?.claim ?? "");
   const voiceBasis = brand.brief?.voiceBasis;
-  const sample = brand.voiceSample ?? brand.brief?.phrases[0] ?? null;
+  const sample = brand.voiceSample ?? brand.brief?.sample ?? null;
 
   const check = (key: GuessKey) => { setChecked(current => ({ ...current, [key]: true })); setEditing(null); };
 
@@ -287,12 +287,12 @@ function BrandPage({ brand, assets, onBrand, onAssets }: { brand: BrandVM; asset
           {host && <Button size="small" busy={reading} busyLabel="Starting…" onClick={() => void readAgain()}>Read the site again</Button>}
         </span>
       </div>
-      {failedRead && <InlineError title={`I couldn't read ${host || "the site"} this time.`}>{brand.error?.message} Your facts, voice and pictures are as they were. <button type="button" className="k-link" onClick={() => void readAgain()}>Try again</button></InlineError>}
+      {failedRead && <InlineError title={`I couldn't read ${host || "the site"} this time.`}>{errorDetail(brand.error)} Your facts, voice and pictures are as they were. <button type="button" className="k-link" onClick={() => void readAgain()}>Try again</button></InlineError>}
       {error && <InlineError title="That didn't save.">{error}</InlineError>}
 
       <section className="s-sheet s-stack" style={{ gap: 18 }} aria-labelledby="voice-title">
         <h2 id="voice-title" className="s-section-title">How posts sound</h2>
-        {(brand.voiceSample || brand.brief?.phrases[0]) && <p className="post-text" style={{ fontSize: 19, lineHeight: "28px", background: "var(--surface-studio)", borderRadius: "var(--radius-l)", padding: "16px 18px" }}>&ldquo;{brand.voiceSample ?? brand.brief?.phrases[0]}&rdquo;</p>}
+        {(brand.voiceSample ?? brand.brief?.sample) && <p className="post-text" style={{ fontSize: 19, lineHeight: "28px", background: "var(--surface-studio)", borderRadius: "var(--radius-l)", padding: "16px 18px" }}>&ldquo;{brand.voiceSample ?? brand.brief?.sample}&rdquo;</p>}
         <VoiceControls brand={brand} style={style} language={brand.language} disabled={saving}
           onStyle={next => brand.kit && void patch({ kit: { ...brand.kit, style: next } }, "Voice saved. New posts will use it.")}
           onLanguage={next => void patch({ language: next }, "Language saved. New posts will use it.")} />

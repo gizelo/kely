@@ -6,7 +6,7 @@ import { api, PHOTO_TYPES } from "../client";
 import { copyText } from "./export";
 import { startedAtOf, stagesFor } from "../progress";
 import { Button, FieldError, InlineError, KelySays, Segmented, Toast, WaitPanel } from "../ui";
-import { fillGap, gapsIn, wordCount, type PostVM } from "../view";
+import { errorDetail, fillGap, gapsIn, wordCount, type PostVM } from "../view";
 import type { PostUpdate } from "./post-screen";
 import { setLabels, type BrandForPost } from "./variants";
 
@@ -119,7 +119,7 @@ function Slides({ post, brand, update, stale }: { post: PostVM; brand: BrandForP
           since={startedAtOf(post.progress)} stages={stagesFor("render", post.progress, brand.name)}
           leave={drawn ? "The slides you see stay until the new ones are drawn. The text unlocks again then." : "The text unlocks again when the slides are drawn."} />
       )}
-      {failed && <InlineError title="The slides didn't finish.">{post.error?.message} Your text is safe and you can copy it now. <button type="button" className="k-link" disabled={locked} onClick={() => void render({})}>Draw the slides again</button></InlineError>}
+      {failed && <InlineError title="The slides didn't finish.">{errorDetail(post.error)} Your text is safe and you can copy it now. <button type="button" className="k-link" disabled={locked} onClick={() => void render({})}>Draw the slides again</button></InlineError>}
       {!plan && !rendering && !failed && (
         <div className="s-stack">
           <KelySays small>The slides aren&apos;t drawn yet. I&apos;ll lay them out from your text, in {post.withPictures ? "your brand's colours, with pictures from your site" : "your brand's colours, type only"}.</KelySays>
