@@ -4,7 +4,7 @@ import type { Asset, BrandKit, PostStyle, SlideSpec } from "../src/shared/studio
 import { illustrationPrompt } from "../src/server/studio/visual/illustration";
 import { chartFor } from "../src/server/studio/visual/graphics";
 import { buildPage, type RenderBrand } from "../src/server/studio/visual/markup";
-import { planSlides, pictureProblems, awaitsIllustration, photosFrom, planIssues, type PlanContext, type PlanOutput } from "../src/server/studio/visual/plan";
+import { motifForClaim, planSlides, pictureProblems, awaitsIllustration, photosFrom, planIssues, type PlanContext, type PlanOutput } from "../src/server/studio/visual/plan";
 import { closeRenderer, renderSlideSet, withSandboxedPage } from "../src/server/studio/visual/renderer";
 
 after(() => closeRenderer());
@@ -174,4 +174,28 @@ test("the illustration prompt uses the style read from the brand's posts in plac
   assert.match(derived, /Style: hand-drawn illustration/u);
   assert.doesNotMatch(derived, /quiet editorial/u);
   assert.match(illustrationPrompt({ colors }, "editorial", "two prize rosettes"), /Style: quiet editorial still life: soft daylight/u);
+});
+
+test("a growth-chart motif gives way to a neutral one when the slides claim a figure went down", () => {
+  const cover = (headline: string): SlideSpec => ({ archetype: "cover", slots: { headline } });
+  const figures = (value: string, value2: string): SlideSpec => ({ archetype: "number", slots: { value, value2, label: "До", label2: "После" } });
+  assert.equal(motifForClaim("rise", [cover("Сократили среднее время ответа клиенту за два месяца")]), "grid");
+  assert.equal(motifForClaim("rise", [cover("Two months of support"), figures("4 h", "1 h")]), "grid");
+  assert.equal(motifForClaim("rise", [cover("Two months of support"), figures("12%", "31%")]), "rise");
+  assert.equal(motifForClaim("rise", [cover("Response time fell")], ["orbit", "rise"]), "orbit");
+});
+
+test("a site picture is sent back when its description does not match the slide it sits on", () => {
+  const text = "On boards you can set up work stages.\n\nIn task cards you assign owners and deadlines.\n\nWe moved support over in August.";
+  const site = { ref: "P1", assetId: "3f2b8c4e-0000-4000-8000-000000000002", label: "App window with a line chart and task cards", related: true };
+  const on: PlanContext = { ...context, finalText: text, photos: [site], pictures: true };
+  const plan = (headline: string, caption = ""): PlanOutput => ({ format: "carousel", motif: "grid", slides: [
+    { archetype: "cover", eyebrow: "", headline: "We moved support over in August.", sub: "" },
+    { archetype: "image", photo: "P1", picture: "", eyebrow: "", headline, caption },
+    { archetype: "quote", eyebrow: "", quote: "On boards you can set up work stages.", attribution: "" },
+  ] });
+  const mismatch = (headline: string, caption = "") => planIssues(plan(headline, caption), on).some(issue => issue.includes("does not show what this slide's headline says"));
+  assert.equal(mismatch("On boards you can set up work stages."), true);
+  assert.equal(mismatch("On boards you can set up work stages.", "Working with task cards"), true);
+  assert.equal(mismatch("In task cards you assign owners and deadlines."), false);
 });

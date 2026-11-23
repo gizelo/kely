@@ -14,7 +14,7 @@ export async function startFromSite(site: string | null) {
   if (!site) return window.location.assign("/studio");
   const { brands } = await api.listBrands();
   if (brands.length > 0) return window.location.assign("/studio");
-  const { brand } = await api.createBrand({ name: nameFromSite(site), website: site, language: "en", examples: [] });
+  const { brand } = await api.createBrand({ website: site });
   await api.analyzeBrand(brand.id).catch(() => undefined);
   window.location.assign(`/studio/brand/${brand.id}`);
 }

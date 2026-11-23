@@ -6,10 +6,12 @@ import type { StyleProbe } from "./kit";
 import { browserRequestAllowed, ByteBudget, decodeText, OFFLINE_CHROMIUM_ARGS, sameSite, SafeFetcher, siteUrl, Slots, type Resolver } from "./net";
 
 export type SitePage = { url: string; title: string; text: string; via: "static" | "rendered" };
-export type LogoCandidate = { kind: "svg"; svg: string } | { kind: "img"; src: string };
+export type LogoCandidate = { kind: "svg"; svg: string } | { kind: "img"; src: string; alt?: string };
+/** What the home page says about itself: `<html lang>`, `og:site_name`, `<title>` and the logo's alt text. Untrusted text. */
+export type SiteIdentity = { lang: string; siteName: string; title: string; logoAlt: string };
 /** A picture on the home page worth offering for slides: the share image, or a large content image. `srcs` are tried in order. */
 export type ImageCandidate = { srcs: string[]; label: string; via: "og" | "img" | "background" };
-export type SiteReading = { home: string; pages: SitePage[]; probe: StyleProbe | null; logos: LogoCandidate[]; images: ImageCandidate[]; notes: string[] };
+export type SiteReading = { home: string; pages: SitePage[]; probe: StyleProbe | null; logos: LogoCandidate[]; images: ImageCandidate[]; identity: SiteIdentity; notes: string[] };
 
 const MAX_PAGES = 5;
 const PAGE_TEXT_LIMIT = 40_000;
@@ -144,7 +146,7 @@ const PROBE = `((brandName) => {
       candidates.push({ score, kind: "svg", svg: clone.outerHTML.slice(0, 250000) });
     } else {
       const src = el.currentSrc || el.src;
-      if (src) candidates.push({ score, kind: "img", src });
+      if (src) candidates.push({ score, kind: "img", src, alt: (el.getAttribute("alt") || "").slice(0, 200) });
     }
   }
   candidates.sort((a, b) => b.score - a.score);
@@ -193,6 +195,12 @@ const PROBE = `((brandName) => {
     },
     logos: candidates.slice(0, 3).map(({ score, ...rest }) => rest),
     images: pictures.slice(0, 16).map(({ area, ...rest }) => rest),
+    identity: {
+      lang: (document.documentElement.getAttribute("lang") || "").slice(0, 40),
+      siteName: ((document.querySelector('meta[property="og:site_name"], meta[name="og:site_name"], meta[name="application-name"]') || {}).content || "").slice(0, 200),
+      title: (document.title || "").slice(0, 200),
+      logoAlt: "",
+    },
     links,
   };
 })`;
@@ -203,7 +211,7 @@ const SCROLL = `(async () => {
   await new Promise((r) => setTimeout(r, 300));
 })()`;
 
-type Rendered = { url: string; title: string; text: string; probe: StyleProbe; logos: LogoCandidate[]; images: ImageCandidate[]; links: { href: string; nav: boolean }[] };
+type Rendered = { url: string; title: string; text: string; probe: StyleProbe; logos: LogoCandidate[]; images: ImageCandidate[]; identity: SiteIdentity; links: { href: string; nav: boolean }[] };
 
 // Resolved at run time from the project root: the bundler would otherwise rewrite the require and break Playwright's own loading.
 const requireFromRoot = (specifier: string) => process.getBuiltinModule("node:module").createRequire(path.join(process.cwd(), "package.json"))(specifier);
@@ -349,7 +357,7 @@ export async function readSite(website: string, brandName: string, options: { re
  */
 async function readWithinDeadline(start: URL, brandName: string, options: { resolve?: Resolver; render?: boolean }): Promise<SiteReading> {
   const fetcher = new SafeFetcher(options.resolve);
-  const reading: SiteReading = { home: start.href, pages: [], probe: null, logos: [], images: [], notes: [] };
+  const reading: SiteReading = { home: start.href, pages: [], probe: null, logos: [], images: [], identity: { lang: "", siteName: "", title: "", logoAlt: "" }, notes: [] };
   const browser = options.render === false ? null : new SiteBrowser(start, fetcher, reading.notes);
   let expired = false;
   let timer: NodeJS.Timeout | undefined;
@@ -405,6 +413,13 @@ async function collect(start: URL, brandName: string, fetcher: SafeFetcher, brow
     home = new URL(rendered.url);
   }
   reading.home = home.href;
+  const fromStatic = first ? staticIdentity(first.html) : null;
+  reading.identity = {
+    lang: rendered?.identity?.lang || fromStatic?.lang || "",
+    siteName: rendered?.identity?.siteName || fromStatic?.siteName || "",
+    title: rendered?.identity?.title || fromStatic?.title || "",
+    logoAlt: reading.logos.flatMap(logo => (logo.kind === "img" && logo.alt ? [logo.alt] : []))[0] ?? "",
+  };
   const links = [...(first ? staticLinks(first.html) : []), ...(rendered?.links ?? [])];
   const shared = first && !reading.images.some(image => image.via === "og") ? shareImage(first.html, first.url) : null;
   if (shared) reading.images = [{ srcs: [shared], label: "", via: "og" }, ...reading.images];
@@ -425,6 +440,18 @@ async function collect(start: URL, brandName: string, fetcher: SafeFetcher, brow
     if (expired()) break;
     if (page && !pages.some(existing => existing.url === page.url || existing.text === page.text)) pages.push(page);
   }
+}
+
+const decodeEntities = (text: string) => text.replace(/&amp;/gu, "&").replace(/&quot;/gu, '"').replace(/&#0*39;|&apos;/gu, "'").replace(/&lt;/gu, "<").replace(/&gt;/gu, ">").replace(/&nbsp;/gu, " ");
+
+/** `<html lang>`, `og:site_name` and `<title>` from static HTML, for when the home page could not be rendered. */
+export function staticIdentity(html: string): Omit<SiteIdentity, "logoAlt"> {
+  const head = html.slice(0, 512 * 1024);
+  const lang = head.match(/<html\b[^>]*\blang\s*=\s*["']?([A-Za-z-]{2,20})/iu)?.[1] ?? "";
+  const siteNameTag = (head.match(/<meta\b[^>]*>/giu) ?? []).find(tag => /\b(?:property|name)\s*=\s*["']og:site_name["']/iu.test(tag));
+  const siteName = siteNameTag?.match(/\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/iu)?.slice(1).find(Boolean) ?? "";
+  const title = head.match(/<title\b[^>]*>([\s\S]*?)<\/title>/iu)?.[1] ?? "";
+  return { lang, siteName: decodeEntities(siteName).trim().slice(0, 200), title: decodeEntities(title).replace(/\s+/gu, " ").trim().slice(0, 200) };
 }
 
 /** The og:image of a static page, for when the home page could not be rendered. */

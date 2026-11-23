@@ -1,8 +1,10 @@
-import type { AnalyzeBrandRequest, Asset, AssetResponse, Brand, BrandResponse, BrandStatus, UpdateAssetRequest, UpdateBrandRequest } from "../../../shared/studio";
+import type { AnalyzeBrandRequest, Asset, AssetResponse, Brand, BrandKit, BrandResponse, BrandStatus, UpdateAssetRequest, UpdateBrandRequest } from "../../../shared/studio";
 import { AppError, requireCondition } from "../../errors";
 import { newRunId, runBrandStepInBackground, startableFrom, startProgress, type StudioUser } from "../background";
 import { appendEvent, brandView, createAsset, getAsset, listAssets, requireBrand, updateAssetMeta, updateBrand } from "../store";
 import { runAnalysis, withStyle } from "./analyze";
+import { identityOrigin } from "./identity";
+import { buildKit } from "./kit";
 import { assertUploadRoom, MAX_UPLOAD_BYTES, oneLine, prepareImage, type ImagePurpose } from "../media/images";
 import { readForm } from "../request";
 
@@ -22,6 +24,28 @@ export async function analyzeBrand(user: StudioUser, brandId: string, input: Ana
 }
 
 /**
+ * The kit a PATCH stores, or null to leave it. A name or language the owner changes becomes theirs, and one that already
+ * is theirs stays theirs whatever copy of the kit the client sends, so a stale tab cannot hand it back to the site.
+ */
+export function ownedIdentity(current: Brand, patch: Omit<UpdateBrandRequest, "confirm">): BrandKit | null {
+  const owners = identityOrigin(current);
+  const nameChanged = patch.name !== undefined && patch.name !== current.name;
+  const languageChanged = patch.language !== undefined && patch.language !== current.language;
+  if (!patch.kit && !nameChanged && !languageChanged) return null;
+  const fresh = buildKit({ name: current.name, website: current.website, language: current.language, probe: null, logo: null });
+  const kit = patch.kit ?? current.kit ?? fresh;
+  const origin = kit.origin ?? fresh.origin!;
+  return {
+    ...kit,
+    origin: {
+      ...origin,
+      ...(nameChanged || owners.name === "user" ? { name: "user" as const } : current.kit?.origin?.name ? { name: current.kit.origin.name } : {}),
+      ...(languageChanged || owners.language === "user" ? { language: "user" as const } : current.kit?.origin?.language ? { language: current.kit.origin.language } : {}),
+    },
+  };
+}
+
+/**
  * PATCH /api/studio/brands/:id. Name, website, language, facts and examples can change while the brand is being set up;
  * the brief and kit only after an analysis, and `confirm` moves a reviewed brand to ready.
  */
@@ -31,7 +55,8 @@ export async function updateBrandDetails(user: StudioUser, brandId: string, inpu
   const touchesReview = confirm || patch.brief || patch.kit;
   const from: BrandStatus[] = touchesReview ? ["review", "ready"] : ["draft", "review", "ready", "failed"];
   if (confirm) requireCondition((patch.brief ?? current.brief) && (patch.kit ?? current.kit), "invalid_state", "Analyse the brand before confirming it.", 409);
-  const brand = await updateBrand(user.id, brandId, { ...patch, ...(confirm ? { status: "ready" as const } : {}) }, from);
+  const kit = ownedIdentity(current, patch);
+  const brand = await updateBrand(user.id, brandId, { ...patch, ...(kit ? { kit } : {}), ...(confirm ? { status: "ready" as const } : {}) }, from);
   if (confirm) await appendEvent(user.id, { brandId, type: "brand_confirmed", payload: { canned: brand.canned } });
   return { brand };
 }

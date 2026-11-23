@@ -180,3 +180,21 @@ export function cleanLabel(text: string, max = 100): string {
   const space = cut.lastIndexOf(" ");
   return `${(space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:.–—-]+$/u, "")}…`;
 }
+
+/**
+ * A 64-bit difference hash: the image shrunk to 9×8 grey pixels, one bit per neighbour comparison. Two exports of the
+ * same picture (another size, compression or a light edit) land a few bits apart; different pictures land about 32 apart.
+ */
+export async function differenceHash(bytes: Buffer): Promise<bigint> {
+  const pixels = await sharp(bytes, { limitInputPixels: 40_000_000 }).greyscale().resize(9, 8, { fit: "fill" }).raw().toBuffer();
+  let hash = 0n;
+  for (let row = 0; row < 8; row += 1) for (let column = 0; column < 8; column += 1) hash = (hash << 1n) | (pixels[row * 9 + column] > pixels[row * 9 + column + 1] ? 1n : 0n);
+  return hash;
+}
+
+export function hashDistance(a: bigint, b: bigint): number {
+  let bits = a ^ b;
+  let count = 0;
+  while (bits) { count += Number(bits & 1n); bits >>= 1n; }
+  return count;
+}

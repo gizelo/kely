@@ -252,14 +252,14 @@ export function writerDeveloper(platform: Platform, language: Language, hasExamp
   ].join("\n");
 }
 
-/** Material another variant in the same set rests on; the draft must leave it to that variant. */
+/** Material another variant in the same set opens with: usable in this variant's body, never as its opening or main point. */
 export type Reserved = { angleId: string; refId: string; quote: string; wholeItem: boolean };
 
 function reservedLines(reserved: Reserved[], heading: string): string[] {
   if (reserved.length === 0) return [];
   return [heading, ...reserved.map(item => item.wholeItem
-    ? `  - ${item.refId} (the whole item), the base of angle ${item.angleId}.`
-    : `  - from ${item.refId}: "${item.quote}", the base of angle ${item.angleId}.`)];
+    ? `  - ${item.refId}, which angle ${item.angleId} opens with.`
+    : `  - from ${item.refId}: "${item.quote}", which angle ${item.angleId} opens with.`)];
 }
 
 /** The other posts of the set, so this one leads with something else and is built differently. */
@@ -279,10 +279,11 @@ export function draftPrompt(writer: string, angle: Angle, reserved: Reserved[], 
       ...(angle.form ? [`Build it as ${angle.form}: ${FORMS[angle.form]}.`] : []),
       "",
       "## This post is one of three the brand owner will choose between",
-      "The other two are written on different angles at the same time. For the choice to be real, each post must tell its own story from its own material, lead with something else and be built differently.",
+      "The other two are written on different angles at the same time. For the choice to be real, each post must open differently, make a different main point and be built differently. They may still tell the same story: a post that tells the whole of it (what was wrong, what changed, what it gave) from its own way in is the goal; three fragments are not.",
       ...siblings.map(sibling => `- Angle ${sibling.angleId} opens with "${sibling.hook}"${sibling.form ? ` and is built as ${sibling.form}` : ""}; do not open or build this post the same way.`),
-      `- Build the body on ${angle.ref_id}. You may add one or two supporting details from other items that are not reserved below, briefly, only where they serve this angle and only if they are about the same subject as the idea; never company history or other products as filler.`,
-      ...reservedLines(reserved, "- Reserved for the other posts; do not retell, summarise or reuse their details, numbers, examples or quotes:"),
+      `- Open with ${angle.ref_id} and make it the main point: the hook, the first lines and the build come from it.`,
+      "- In the body, use the other interview answers and the facts about the same subject wherever they serve this angle: the reason, the mechanism, the figure, what it led to. Never company history or other products as filler.",
+      ...reservedLines(reserved, "- These open the other two posts. Use them in the body when they help, but do not open with them, lead with them or make them this post's main point:"),
       "- A brand constraint may still need a short clause in every post: say it in your own words, in the one closing caveat sentence at most.",
       "",
       "Return:",
@@ -303,12 +304,12 @@ export function expandPrompt(writer: string, angle: Angle, post: string, words: 
     developer: writer,
     user: [
       `This call: your post on angle ${angle.id}, after the editor's fixes, has ${words} words; the brand's length setting is ${range[0]} to ${range[1]} words.`,
-      `Rewrite it to at least ${range[0]} words by developing ${angle.ref_id} and the unreserved items further: what exactly happened, what it looked like, what it led to, the numbers and names the material gives.`,
+      `Rewrite it to at least ${range[0]} words by developing ${angle.ref_id} and bringing in the other material about the same subject, the other interview answers included: what exactly happened, how it works, what it led to, the numbers and names the material gives.`,
       "Add only what the material contains about this post's subject: the idea, the interview answers and the facts about the same product, offer or event. Never reach for company history, other products or background facts to fill the length. No filler, no restating the same point, no general statements about the industry, no invented details; a [NEEDS: ...] placeholder is fine where a detail is missing. Keep the angle, the hook, the form and the voice.",
       "A short, on-subject post is the right result when the material is thin; the owner is told it is short.",
-      ...reservedLines(reserved, "Still reserved for the other two posts; do not bring it in:"),
+      ...reservedLines(reserved, "These open the other two posts; use them in the body when they help, but keep this post's opening and main point on its own item:"),
       ...(removed.length ? ["The editor removed or replaced these spans as clichés, unsupported claims or off-style wording; do not bring them back in any form:", ...removed.map(text => `  - "${text}"`)] : []),
-      `If the material honestly cannot carry ${range[0]} words, return the longest truthful version and say in short_reason, in one English sentence for the brand owner, what is missing (for example "The answers give one moment and no result, so there is not enough for 120 words."). Otherwise short_reason is empty.`,
+      `If the material honestly cannot carry ${range[0]} words even with every interview answer and fact about this subject used, return the longest truthful version and say in short_reason, in one English sentence for the brand owner, what is missing (for example "The answers give one moment and no result, so there is not enough for 120 words."). Never name as missing something an answer or a fact gives. Otherwise short_reason is empty.`,
       "",
       "<<<POST",
       post,
@@ -370,7 +371,7 @@ export function rewritePrompt(writer: string, angleId: string, draft: string, sp
       "- unsupported: replace it with what the material actually supports, or with a [NEEDS: ...] placeholder for the missing fact, or return an empty replacement to remove it.",
       "- off_style: say the same thing as the style settings above require (for example \"I\" becomes \"we\" or the brand name, with the verbs agreeing; a private anecdote becomes something the team came across or a situation people face, no more specific than the answer), keeping the meaning and the material it rests on.",
       "Everything outside the spans stays exactly as it is. Keep the language of the draft and the voice the style settings set. Return one replacement per span ID.",
-      ...reservedLines(reserved, "This post is one of three; a replacement must not bring in material reserved for the other two:"),
+      ...reservedLines(reserved, "This post is one of three; a replacement must not move its opening or main point onto what the other two open with:"),
       "",
       `Draft for angle ${angleId}:`,
       "<<<DRAFT",

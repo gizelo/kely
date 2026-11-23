@@ -2,6 +2,43 @@
 
 Area: `src/server/studio/visual/`, `src/components/studio/visual/`. Branch `revival/studio`, nothing committed.
 
+# Update 2026-11-23: chart motif follows the claim, and site pictures must match their slide
+
+Two defects showed up in the walkthrough of the Russian post `8507a4f5` (Кайтен):
+
+- the cover about a shorter response time (4 h 10 min → 1 h 25 min) drew `rise`, a row of rising bars;
+- a site image described as an app window with a line chart sat on the slide "На досках можно настраивать этапы работы".
+
+Both are now fixed by rule, in `visual/plan.ts`.
+
+- **Motif against the claim.** `rise` is drawn as rising bars in every look, so it reads as a growth chart.
+  - The prompt says to use `rise` only when the figure the post is about goes up.
+  - As a safety net, `motifForClaim` replaces `rise` with a neutral motif (`grid` when the brand's family allows it, otherwise the first other motif in the family). It does this when `claimsDecrease` finds either of these on the slides:
+    - a before/after pair in one unit that falls;
+    - a reduction verb in Russian, English or German.
+  - A false positive only costs a neutral motif. The other motifs are not charts and are left alone.
+- **Site picture against its slide.** A brand or site image (`related`) placed on an image slide must share a content word with that slide's headline (`describesSlide`); otherwise `planIssues` sends the plan back for its one repair. The repair can move the image, switch to `"NEW"` (within the existing cap of two per carousel) or change the archetype.
+  - Only the headline counts. On the first live run the model passed a whole-slide check by adding a caption, "Работа с карточками задач", that echoed the label.
+  - The "pictures are on but no image slide" hint now prefers the post's own images, and offers a site image only with that headline condition.
+  - The post's own uploads and illustrations are not checked: the owner chose them, or Kely made them for this post.
+- **Live check.** Re-planned two posts and re-rendered them. The sheet is `output/studio/visual/slide-fixes-2026-11-23/sheet.png`, with before and after for each post.
+  - Russian post:
+    - the cover now has `flow`; the model chose it from the new prompt line, so the code fallback was not needed;
+    - the site image is gone; slide 3 is a generated illustration, "paper cards arranged in columns on a cork board".
+  - German post `f5fb7f9e` (the good one):
+    - still `orbit`;
+    - still the brand-green waiting-room chairs, reused rather than generated again;
+    - now 4 slides.
+- **Spend.**
+  - Settled: three `slides` calls at $0.0069, $0.0069 and $0.0073, plus one illustration at $0.0348, for $0.056 in all.
+  - Unsettled: one more `slides` call stays pending at its $0.019 worst case. My first script exited before the background step finished, so the call was never settled. The post was left in `rendering` and returned through the app's own 10-minute interrupt sweep. Whatever that call actually cost is not booked.
+- **Tests and checks.**
+  - `tests/studio-visual.test.ts` has two new tests:
+    - falling figures, or a reduction verb, turn `rise` into a neutral motif while a rise keeps it;
+    - a site image on a slide whose headline does not match is sent back, including when only an echoing caption matches.
+  - `verify.sh --integration` is green.
+- **Not fixed here.** The site image's label ("line chart and cards") does not describe the image well: the page's context is "a team of AI assistants". Label quality belongs to brand vision (`brand/**`).
+
 # Update 2026-11-21 (latest): slides and illustrations follow the style read from past posts
 
 When brand analysis has read the brand's published posts (`kit.postStyle`, from `brand/post-style.ts`), the visual side now uses two of its decisions. Without `postStyle`, prompts, schema and canned output are byte-for-byte what they were.

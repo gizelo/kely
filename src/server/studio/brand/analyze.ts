@@ -5,7 +5,8 @@ import { callModel, STUDIO_MODELS } from "../openai";
 import { heartbeat, logFailure, reportStage } from "../background";
 import { appendEvent, createAsset, listAssets, readAssetBytes, requireBrand, StaleRun, updateBrand } from "../store";
 import { cannedBrief, cannedFacts } from "./canned";
-import { cleanLabel, prepareImage } from "../media/images";
+import { cleanLabel, differenceHash, hashDistance, prepareImage } from "../media/images";
+import { identityOrigin, resolveIdentity } from "./identity";
 import { refreshPostStyle } from "./post-style";
 import { describeSiteImages } from "./vision";
 import { buildKit } from "./kit";
@@ -20,6 +21,11 @@ const MIN_TEXT_FOR_MODEL = 300;
 const MAX_SITE_IMAGES = 6;
 const SITE_IMAGE_BYTES = 6 * 1024 * 1024;
 const MIN_SITE_IMAGE_BYTES = 10 * 1024;
+// Re-encodes of one file land 2–3 bits apart of 64, but two different light slides can land 6 apart, and a skipped
+// picture is never stored. So only near-identical bits at nearly the same proportions are skipped here; other crops of
+// one photo are left to the image description (`same_as`), which hides and keeps.
+const NEAR_DUPLICATE_BITS = 3;
+const NEAR_DUPLICATE_ASPECT = 0.02;
 const SITE_IMAGE_BUDGET_MS = 30_000;
 
 export function numberFacts(site: CandidateFact[], user: BrandFact[]): BrandFact[] {
@@ -89,6 +95,8 @@ function keepOwnerEdits(next: BrandKit, previous: BrandKit | null): BrandKit {
       ...next.origin!,
       colors: previous.origin.colors === "user" ? "user" : next.origin!.colors,
       fonts: previous.origin.fonts === "user" ? "user" : next.origin!.fonts,
+      ...(previous.origin.name ? { name: previous.origin.name } : {}),
+      ...(previous.origin.language ? { language: previous.origin.language } : {}),
     },
   };
 }
@@ -108,9 +116,16 @@ export async function collectSiteImages(ownerId: string, brand: Pick<Brand, "id"
   const existing = (await listAssets(ownerId, { brandId: brand.id })).filter(asset => asset.kind === "image" || asset.kind === "photo" || asset.id === logoAssetId);
   const knownUrls = new Set(existing.flatMap(asset => (asset.meta.url ? [asset.meta.url] : [])));
   const known = new Set<string>();
+  const seen: { hash: bigint; aspect: number }[] = [];
   for (const asset of existing) {
     const stored = await readAssetBytes(ownerId, asset.id).catch(() => null);
-    if (stored) known.add(sha(stored.bytes));
+    if (!stored) continue;
+    known.add(sha(stored.bytes));
+    // Only earlier site pictures: a site picture that resembles an upload or the logo is still the site's own.
+    if (asset.kind === "image" && asset.meta.source === "site" && asset.meta.width && asset.meta.height) {
+      const hash = await differenceHash(stored.bytes).catch(() => null);
+      if (hash !== null) seen.push({ hash, aspect: asset.meta.width / asset.meta.height });
+    }
   }
   let room = MAX_SITE_IMAGES - existing.filter(asset => asset.kind === "image" && asset.meta.source === "site").length;
   const started = Date.now();
@@ -129,8 +144,11 @@ export async function collectSiteImages(ownerId: string, brand: Pick<Brand, "id"
         const prepared = await prepareImage(bytes, "photo").catch(() => null);
         if (!prepared || Math.min(prepared.width, prepared.height) < 250 || Math.max(prepared.width, prepared.height) < 400) break;
         const hash = sha(prepared.bytes);
-        if (known.has(hash)) break;
+        const looks = { hash: await differenceHash(prepared.bytes), aspect: prepared.width / prepared.height };
+        const repeated = seen.some(other => hashDistance(other.hash, looks.hash) <= NEAR_DUPLICATE_BITS && Math.abs(other.aspect - looks.aspect) <= NEAR_DUPLICATE_ASPECT * looks.aspect);
+        if (known.has(hash) || repeated) break;
         known.add(hash);
+        seen.push(looks);
         knownUrls.add(url.href);
         const context = cleanLabel(candidate.label);
         await heartbeat();
@@ -147,6 +165,17 @@ export async function collectSiteImages(ownerId: string, brand: Pick<Brand, "id"
   return stored;
 }
 
+/**
+ * The sentence shown as "how the brand sounds": copied from the sources, and a full sentence rather than a heading,
+ * meaning at least five words, a lower-case word after the first, and sentence-final punctuation.
+ */
+export function voiceSample(sample: string, sources: string[]): string | null {
+  const text = sample.replace(/\s+/gu, " ").trim().replace(/^["“„«]|["”“»]$/gu, "").trim();
+  const words = text.match(/\p{L}+/gu) ?? [];
+  if (words.length < 5 || !/[.!?…]$/u.test(text) || !words.slice(1).some(word => /^\p{Ll}/u.test(word))) return null;
+  return phrasesFoundIn([text], sources).length ? text.slice(0, 300) : null;
+}
+
 export function finishBrief(output: BriefOutput, input: { examples: Brand["examples"]; facts: BrandFact[]; pages: { text: string }[] }): BrandBrief {
   const sources = input.examples.length
     ? input.examples.map(example => example.text)
@@ -156,6 +185,7 @@ export function finishBrief(output: BriefOutput, input: { examples: Brand["examp
     positioning: output.positioning.map(item => item.trim()).filter(Boolean),
     voice: output.voice.trim().slice(0, 600),
     phrases: phrasesFoundIn(output.phrases.map(item => item.trim()), sources),
+    ...(voiceSample(output.sample, sources) ? { sample: voiceSample(output.sample, sources)! } : {}),
     avoid: output.avoid.map(item => item.trim()).filter(Boolean),
     constraints: output.constraints.map(item => item.trim()).filter(Boolean),
     opinions: output.opinions.map(item => item.trim()).filter(Boolean),
@@ -175,7 +205,7 @@ function shortfall(brand: Brand, reading: SiteReading | null, siteError: AppErro
  * site ends in a failed state that asks for material, with whatever was found (kit, a few facts) kept for review.
  */
 export async function runAnalysis(ownerId: string, brandId: string, options: { readSite?: typeof readSite; runId?: string; keepOnShortfall?: boolean } = {}): Promise<void> {
-  const brand = await requireBrand(ownerId, brandId);
+  let brand = await requireBrand(ownerId, brandId);
   const userFacts = brand.facts.filter(fact => fact.source === "user");
   let reading: SiteReading | null = null;
   let siteError: AppError | null = null;
@@ -187,6 +217,12 @@ export async function runAnalysis(ownerId: string, brandId: string, options: { r
     }
     await heartbeat();
   }
+
+  // Settled before any prompt is written, because facts, brief and image descriptions are all in the brand's language.
+  // Kept in memory until the analysis succeeds: a reading too thin to analyse (a bot check, say) must not rename the brand.
+  const original = brand;
+  const owners = identityOrigin(original);
+  brand = { ...brand, ...resolveIdentity(original, reading) };
 
   reportStage("pictures", { pages: reading?.pages.length ?? 0 });
   const logo = await chooseLogo(ownerId, brandId, reading?.logos ?? []);
@@ -238,7 +274,10 @@ export async function runAnalysis(ownerId: string, brandId: string, options: { r
   const summary = { canned, siteImages: siteImages.length, imagesDescribed: described, imageCandidates: reading?.images.length ?? 0, pages: pages.length, rendered: pages.filter(page => page.via === "rendered").length, proposed, verified: siteFacts.length, userFacts: userFacts.length, notes: reading?.notes ?? [] };
   if (facts.length < MIN_FACTS) {
     // A confirmed brand keeps what it had when a re-read finds too little.
-    if (!options.keepOnShortfall) await updateBrand(ownerId, brandId, { facts, kit, canned }, ["analyzing"], options.runId);
+    if (!options.keepOnShortfall) {
+      const unchanged = { ...kit, logo: { ...kit.logo, wordmark: original.kit?.logo.wordmark ?? original.name.slice(0, 60) }, origin: { ...kit.origin!, ...owners } };
+      await updateBrand(ownerId, brandId, { facts, kit: unchanged, canned }, ["analyzing"], options.runId);
+    }
     await appendEvent(ownerId, { brandId, type: "brand_analysis_short", payload: { ...summary, code: siteError?.code ?? "site_too_thin" } });
     throw shortfall(brand, reading, siteError, siteFacts.length);
   }
@@ -254,6 +293,6 @@ export async function runAnalysis(ownerId: string, brandId: string, options: { r
   });
   canned ||= briefResult.canned;
   const brief = finishBrief(briefResult.output, { examples: brand.examples, facts, pages });
-  await updateBrand(ownerId, brandId, { facts, brief, kit, canned, status: "review", progress: null }, ["analyzing"], options.runId);
+  await updateBrand(ownerId, brandId, { name: brand.name, language: brand.language, facts, brief, kit: { ...kit, origin: { ...kit.origin!, ...owners } }, canned, status: "review", progress: null }, ["analyzing"], options.runId);
   await appendEvent(ownerId, { brandId, type: "brand_analyzed", payload: { ...summary, canned, logo: kit.origin?.logo ?? "none" } });
 }

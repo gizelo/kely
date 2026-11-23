@@ -557,3 +557,130 @@ A span rewrite can return a replacement that repeats the words right after the s
 - Traits are coarse. A mixed set gives `shapes: mixed` and all five motifs, so the posts did not narrow the motifs here.
 - The illustration style comes from the posts only after the visual session switches `illustrationPrompt` to `illustrationStyleLine`.
 - Fonts are not read from the posts; they still come from the site.
+
+## Round 6: name and language from the site (2026-11-23)
+
+**Problem.** On a walkthrough with houseofsmile.de/de/ (a German dental practice), the client sent `language: "en"` and a name guessed from the host. The brand became "Houseofsmile", posts in English, and every fact claim and the brief came out in English. "How it sounds" quoted the stray heading "Smile Design", and the same team photo appeared twice.
+
+**What changed.**
+
+- **Creation**: `POST brands` accepts `website` alone; `name` and `language` are optional (`createBrandRequestSchema`). Until the analysis, the name is `nameFromHost(website)` and the language is English.
+  - The onboarding client (`onboarding/account.tsx`, `onboarding/site-step.tsx`) no longer sends `"en"` or the host guess.
+  - The text-only path still sends the name the owner typed.
+- **Analysis** (`brand/identity.ts`, called at the top of `runAnalysis` right after the site reading, before the facts, brief and image prompts):
+  - **Language**: `<html lang>` primary subtag when it names German, Russian or English. Text that is clearly another supported language wins over the tag, because templates leave `lang="en"` on Russian pages (dodopizza.ru does). No tag or an unsupported one is decided from the text, and English is the fallback for anything unsupported (French, say).
+  - **Name**: `og:site_name` (or `application-name`), else the `<title>` segment that spells the host ("Zahnarzt Heidelberg | House of Smile" → "House of Smile"), else the logo's alt text, else the host guess. Generic titles such as "Startseite" or "Home" are skipped.
+  - The site reading gathers these from the rendered page, with the static HTML as fallback (`SiteIdentity` in `site.ts`).
+- **Who decided** (`kit.origin.name`, `kit.origin.language`: `"site"` or `"user"`):
+  - `buildKit` writes `"site"`.
+  - `keepOwnerEdits` carries the previous value. An analysed kit without these fields counts as `"user"`, so Robert's existing brands never change.
+  - A `PATCH brands/:id` that changes the name or language sets `"user"`, creating the default kit first if the brand has none yet. A later reading never overwrites a `"user"` value.
+- **Voice sample**: the brief model returns `sample`, one full sentence copied from the example posts or the fact quotes. `voiceSample()` keeps it only if it occurs in the sources, has at least five words, a lower-case word after the first, and sentence-final punctuation; otherwise it is absent. The brand screen shows `voiceSample` (from example posts) or `brief.sample`, never `phrases[0]`.
+- **Duplicate photos**:
+  - Exact re-encodes are already dropped by sha256. A 64-bit difference hash at ≤6 bits now drops plain re-exports at collection.
+  - The same photo in another crop (og-preview 1200×630 against hero-team 1920×1280: 14–16 bits apart) cannot be told from two different portraits (15 bits) by hashing, so the image-description call now returns `same_as` (an earlier image that is the same photograph). Of each such pair the smaller is hidden with "Same photo as another picture from your site."
+  - It is not deleted: no data is deleted in studio, and the owner can switch it back on.
+
+**Contract changes (additive):**
+
+- `createBrandRequestSchema.name` and `.language` are optional (the output still has both).
+- `nameFromHost` is exported from `src/shared/studio.ts`.
+- `brandKitSchema.origin.name?` and `.language?` are added.
+- `brandBriefSchema.sample?` is added.
+- `visionOutputSchema` items gain `same_as`.
+
+**Live check** (live server on 3130, fresh accounts, API calls exactly as the onboarding client now makes them, no control touched):
+
+| Site | Created as | After analysis | Origin | Sample | Facts |
+|---|---|---|---|---|---|
+| houseofsmile.de/de/ (`identity-de-20261123@kely.test`) | "Houseofsmile", en | **"House of Smile", de** | site / site | „Bei Angstpatienten nehmen wir uns bewusst mehr Zeit und sprechen jeden Schritt ab." | German, e.g. "Die Praxis befindet sich seit März 2020 im vierten Stockwerk der Römerstraße 115 in Heidelberg." |
+| dodopizza.ru (`identity-ru-…`), page says `lang="en"` | "Dodopizza", en | **"Dodo Pizza", ru** | site / site | none | none: the site gave too little text (`site_too_thin`), so no model call |
+| artlebedev.ru (`identity-ru2-…`) | "Artlebedev", en | **"Студия Артемия Лебедева", ru** | site / site | «Вручную отобранный контент — самый лучший, полезный, интересный и применимый на практике.» | Russian, e.g. «Среди направлений работы студии — брендинг, дизайн интерьеров…» |
+
+House of Smile pictures: six site images, labels in German. The team photo appears once on slides: `hero-team` 1920×1280 is kept, and `og-preview` 1200×630 is hidden as the same photo.
+
+**Checks and spend.**
+
+- `.claude/skills/verify-change/scripts/verify.sh --integration`: tsc clean, unit tests 246/246, studio integration tests 17/17.
+- New tests:
+  - language from tag, from text, mis-tagged `en` with German text, French → English;
+  - name from title, `og:site_name` and host;
+  - a `"user"` value is kept and an analysed brand without the fields is untouched;
+  - the voice sample rejects a heading and an invented sentence.
+- Spend (check-spend): $2.0076 → $2.0436 committed, **USD 0.036** for the three readings (0.0165 + 0.0195; the thin Dodo Pizza reading made no model call).
+
+**Still weak.**
+
+- A Russian or German owner who signs up with no website gets English until they change it; there is nothing to read the language from.
+- Duplicate photos are caught only when the vision call runs, so not in canned mode; a crop of a photo already described in an earlier analysis is not compared again.
+- The language from text knows only German, Russian and English function words.
+
+### Addendum: kaiten.ru was named "СБЕР"
+
+- **Cause**: kaiten.ru has no `og:site_name`, and its `<title>` is a description ("Сервис для управления проектами, задачами, командой и бизнесом"). The rule fell through to the logo's alt text, and the first logo on the page was the partner's: "СБЕР". The wrong name then leaked into the brief ("Данных об аудитории Сбера не предоставлено").
+- **Fix** (`siteName` in `brand/identity.ts`):
+  - A candidate that spells the host wins. Candidates, in order: `og:site_name`, a title segment, the logo's alt text, and the name the page text uses most. They are compared through a spelling skeleton (Cyrillic transliterated, y/j/i and c/k folded), so "Кайтен" meets `kaiten`.
+  - Without such a candidate, the order is `og:site_name`, then a title segment of at most four words (a longer one describes the business), then the logo's alt text only when the title contains it, else the host guess.
+  - The name is settled before the facts and brief prompts, as before.
+- **Live**: a fresh account with kaiten.ru gave **"Кайтен"** (ru). Its facts read "Кайтен — российский сервис для управления рабочими процессами компании.", and the brief does not mention Сбер. houseofsmile.de/de/, read again, is still **"House of Smile"** (de).
+- **Tests**: the kaiten case (alt "СБЕР", descriptive title, "Кайтен" in the text → "Кайтен"; no text → "Kaiten" from the host) was added to the identity test.
+- **Spend for the name and language work in all**: USD 0.069 (four readings: 0.0165, 0.0195, 0.0229, 0.0102). `verify.sh --integration`: tsc clean, unit tests 248/248, studio integration tests 17/17.
+
+## Round 7: versions may use all the material, only the opening is reserved (2026-11-23)
+
+**Problem.** Each version could use only its own answer: the `Reserved` rule told a draft not to retell, summarise or reuse anything another version rested on. With three answers and three versions, everything but the version's own answer was off limits. On a live Russian post (Кайтен, LinkedIn, 120–220 words) the three versions came out at 55, 32 and 47 words. Their length notes claimed missing material that the other answers held ("no further unreserved details about the transition or how the team achieved it").
+
+**Change** (`post/prompts.ts`; the contract note in `docs/studio-architecture.md` updated):
+
+- **Draft**: "Open with <own item> and make it the main point: the hook, the first lines and the build come from it." The other interview answers and the facts about the same subject are supporting material in the body (the reason, the mechanism, the figure, what it led to). The other versions' bases are listed as "These open the other two posts. Use them in the body when they help, but do not open with them, lead with them or make them this post's main point." The goal is stated as a post that tells the whole story from its own way in, not three fragments. The opening, main point and form must differ from the sibling versions, which are named with their hooks and forms as before.
+- **Expansion**: develops the own item and brings in the other material about the same subject, other answers included. `short_reason` may name a gap only when every interview answer and fact about the subject is already used, and never names as missing something an answer gives.
+- **Span rewrite**: a replacement must not move the opening or main point onto what the other versions open with. Borrowed material is no longer cut back out.
+- **Unchanged**: the critic, angle filter and selection had no cross-version rule. The filter's `duplicate` compares angles (their idea and base), not post bodies, so nothing downstream removes shared material.
+
+**Before and after** (new posts on the same brands with the same idea, questions and answers copied over, generated by the current code through `generateVariants`; the original posts were left alone because one was being rendered in another session's walkthrough):
+
+| Post | Length setting | Before (words) | After (words) | Length notes after |
+|---|---|---|---|---|
+| Кайтен, ru, LinkedIn (`8507a4f5` → `e588b777`) | 120–220 (floor 108) | 55 · 32 · 47, all three with a "missing material" note | **114 · 128 · 117** | none |
+| House of Smile, de, Instagram (`f5fb7f9e` → `0a817f06`) | 60–140 (floor 54) | 83 · 64 · 77 (already in range) | **96 · 108 · 96** | none |
+
+Openings after (all different):
+
+- Кайтен V1 «За два месяца мы сократили среднее время ответа клиенту с 4 часов 10 минут до 1 часа 25 минут.»
+- Кайтен V2 «В июле мы нашли 37 обращений, на которые никто не ответил больше суток.»
+- Кайтен V3 «В нашей поддержке карточка краснеет через 30 минут без ответа.»
+- House of Smile V1 „Mehr als zehn Jahre ohne Zahnarztbesuch: Das haben uns im Frühjahr drei Patientinnen erzählt."
+- House of Smile V2 „60 statt 20 Minuten: So viel Zeit nehmen wir uns für Ihren ersten Termin in unserer Angstpatienten-Sprechstunde."
+- House of Smile V3 „Unsere Praxis liegt im vierten Stock der Römerstraße 115 in Heidelberg."
+
+Each version now tells the whole story: the problem (37 requests lost between mail and two chats), the change (cards with a 30-minute red timer), and the result (4 h 10 min → 1 h 25 min). Each says it from its own way in.
+
+**Facts check (my reading).**
+
+- Every figure is from the answers. The one derived statement is in Кайтен V3: «Разница составила 2 часа 45 минут: среднее время ответа сократилось примерно на две трети». The arithmetic is correct (250 → 85 minutes, −66%) but not stated in the material.
+- Кайтен V1 ends with a mild generalisation, «Наш опыт показывает: когда обращения без ответа видны всей смене, команда поддержки может отвечать быстрее».
+
+**What this costs in distinctness.** Overlap between versions rose, as expected once they share the story: trigram Jaccard 0.20 (Кайтен and House of Smile alike). Кайтен has 4 identical sentences across versions (for example «Мы сравнили все обращения за август и октябрь.»), House of Smile 1. The openings, main points and builds differ.
+
+**Still weak.**
+
+- House of Smile V3 opens on the practice's address (its angle rests on a site fact). It is distinct but a dull opening.
+- Repeated supporting sentences across versions could be varied with one more instruction, if Robert finds them noticeable.
+
+**Checks and spend.**
+
+- `.claude/skills/verify-change/scripts/verify.sh --integration`: tsc clean, unit tests 248/248, studio integration tests 17/17. The change is prompt-only, so no new unit test (it would test the model).
+- Spend for this round: **USD 0.1146** for the two regenerated sets, from the posts' spend rows. The whole database was at $2.1913 committed afterwards, with other sessions running too.
+
+### Review fixes for name and language (2026-11-23)
+
+- **F1, a thin re-read renames the brand**: fixed. The resolved name and language are used for the prompts in memory and stored only with a successful analysis (`runAnalysis`). On a shortfall, the name, language and the kit's wordmark stay as they were. Integration test: a ready Russian brand re-read through a bot-check page ("Just a moment...", `lang="en"`) keeps «Кайтен» and `ru`.
+- **F2, typed name at creation never marked "user"**: fixed. `buildKit` no longer writes `"site"`. `identityOrigin` lets the site decide only what is still the default on a brand that never finished an analysis: the name guessed from the host, and English. A name or language sent at creation, and every value of an analysed brand without the fields, is `"user"`. The resolved owners are written into `kit.origin` with the analysis result. Integration test: "Acme Dental" typed at creation survives a reading of a site whose `og:site_name` is "Acme Smiles", while the language still becomes `de`.
+  - Remaining edge: an explicit `language: "en"` at creation cannot be told from the default, so the site may change it.
+- **F3, the hash check drops distinct pictures**: fixed. The check now needs ≤3 of 64 bits *and* proportions within 2%, and compares only with earlier site pictures, not uploads or the logo. Other crops go through `same_as`, which hides and keeps.
+- **F4, a stale tab hands the name back to the site**: fixed. `ownedIdentity` (a PATCH) carries a stored `"user"` value over whatever kit the client sends. Unit test included.
+- **F5, sentence-like names**: every candidate, `og:site_name` included, is refused above 60 characters or six words, or when it reads like a sentence (`.`, `!`, `?` or `;` at a word end). Names found in the page text are whitespace-collapsed. `visual/uploads.ts` was not touched.
+- **F6**: `ownedIdentity` now sits above the PATCH documentation, and the comment in `account.tsx` is gone.
+- **F7**: the `siteLanguage` assertions were trimmed to the two that matter (a mis-tagged `en` page in German; French falls back to English). Unit tests cover `identityOrigin` and `ownedIdentity`, and `tests/integration/studio-identity.test.ts` covers F1 and F2.
+- **Found while testing**: `briefOutputSchema.sample` required a non-empty string, while the prompt and the canned brief give `""` when no sentence qualifies. Canned analysis failed, and a live one would have failed on any site without a usable sentence. It is now `z.string().max(300)`.
+- `verify.sh --integration`: tsc clean, unit tests 249/249, studio integration tests 19/19. No live calls.
