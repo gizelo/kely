@@ -67,4 +67,4 @@ Several sessions often share this checkout on `revival/studio`. Write only the p
 
 ## AGENTS.md
 
-`AGENTS.md` (untracked) dates from the September 2026 multi-agent build. Claude Code does not load it while this file exists. Its safety boundaries still apply and are carried in the hard rules above. Its coordination process (`docs/delivery.md` assignments, completion reports to a coordinator), its USD 10 ceiling and its fixtures-only rule do not apply to the revival. A replacement is proposed in `docs/claude-setup.md`.
+`AGENTS.md` is a short pointer to this file for agents that do not load `CLAUDE.md`. The September 2026 coordination process (`docs/delivery.md` assignments, completion reports to a coordinator), its USD 10 ceiling and its fixtures-only rule do not apply to the revival.

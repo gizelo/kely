@@ -151,7 +151,7 @@ Not proposed, by design: any allow rule for live or paid commands, for reading `
 
 **Optional, stronger:** enable the sandbox (`/sandbox`), which applies the Read deny rules at OS level, including to scripts. I did not read the sandboxing page in full, so test it on one session before relying on it.
 
-## 5. AGENTS.md: proposed replacement (Robert decides)
+## 5. AGENTS.md: replacement (applied 2026-11-23)
 
 Claude Code ignores `AGENTS.md` here, but other agents (Codex and similar) read it, and its September text sends them to `docs/delivery.md` with a USD 10 ceiling. Proposed full replacement:
 

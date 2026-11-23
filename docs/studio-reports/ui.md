@@ -56,7 +56,7 @@ Error states built: account (email taken, short password, wrong password), site 
 
 ## Removed files
 
-None. Deleting the old interface was refused by the session's permission check, and the project rule asks for Robert's "да" before deleting code. These files are no longer imported by anything and can go with one "да":
+The old interface, deleted on 23 November 2026 with Robert's "да" (nothing imported these files):
 
 - `src/components/studio/`: `api.ts`, `types.ts`, `auth-form.tsx`, `new-post.tsx`, `sign-out.tsx`, `status.tsx`, `post-workspace.tsx`, `brand-workspace.tsx`
 - `src/components/studio/brand/`: `brand-flow.tsx`, `brand-review-panel.tsx`, `brand-setup-panel.tsx`, `style-controls.tsx`, `upload.ts`, `brand-images.tsx`
