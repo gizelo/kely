@@ -4,7 +4,14 @@ import { config } from "../config";
 import * as schema from "./schema";
 
 const shared = globalThis as unknown as { kelyPool?: Pool };
-export const pool = shared.kelyPool ?? new Pool({ connectionString: config.databaseUrl, max: 6 });
+function createPool() {
+  const created = new Pool({ connectionString: config.databaseUrl, max: 6 });
+  // Without a listener, an idle connection closed by Postgres (restart, failover) is an uncaught exception that ends the process.
+  created.on("error", error => console.error("An idle database connection was closed.", { message: error.message }));
+  return created;
+}
+
+export const pool = shared.kelyPool ?? createPool();
 shared.kelyPool = pool;
 export const db = drizzle(pool, { schema });
 
