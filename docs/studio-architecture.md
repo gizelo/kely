@@ -132,8 +132,8 @@ Sign-up for local use is enabled by `KELY_STUDIO_SIGNUP=true`; without the flag 
 |---|---|
 | Foundation | `src/shared/studio.ts`, `src/server/studio/media/`, `openai.ts`, `pricing.ts`, `spend.ts`, `store.ts`, `api.ts`, the route file, the migration, `scripts/studio-dev.mjs`, the page shell and navigation, the auth flag |
 | Onboarding | `src/server/studio/brand/`, `src/components/studio/brand/`, `/studio/brand/` pages |
-| Post creation | `src/server/studio/post/`, `src/components/studio/post/` except the slide panel |
-| Visuals | `src/server/studio/visual/`, `src/components/studio/visual/` |
+| Post creation | `src/server/studio/post/`, `src/components/studio/post/` except the edit and export screens |
+| Visuals | `src/server/studio/visual/`, `src/components/studio/post/edit.tsx`, `src/components/studio/post/export.tsx` |
 | Measurement | `src/server/studio/evals/` |
 
 A change outside your area goes through the foundation owner. Foundation ships typed stubs for every handler so the other areas fill in bodies rather than edit the router.
