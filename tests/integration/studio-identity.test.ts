@@ -7,6 +7,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { Pool } from "pg";
 import type { SiteReading } from "../../src/server/studio/brand/site";
+import { dropStudioTestDatabase } from "./studio-teardown";
 
 const adminUrl = process.env.KELY_STUDIO_TEST_ADMIN_URL ?? "postgresql://kely:kely_local_only@127.0.0.1:55432/postgres";
 const database = `kely_studio_test_${randomBytes(4).toString("hex")}`;
@@ -34,9 +35,7 @@ before(async () => {
 });
 
 after(async () => {
-  await db?.pool.end();
-  await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
-  await admin.end();
+  await dropStudioTestDatabase(admin, database, db?.pool);
   rmSync(assetRoot, { recursive: true, force: true });
 });
 

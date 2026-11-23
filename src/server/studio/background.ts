@@ -44,6 +44,24 @@ class ProgressWriter {
     const snapshot = this.state;
     this.queue = this.queue.then(() => this.write(snapshot)).catch(error => logFailure("recording step progress", { step: snapshot.step }, error));
   }
+
+  /** Resolves once every progress write queued so far has been made. */
+  drained() {
+    return this.queue;
+  }
+}
+
+const running = new Set<Promise<void>>();
+
+function track(step: Promise<void>): Promise<void> {
+  running.add(step);
+  void step.finally(() => running.delete(step));
+  return step;
+}
+
+/** Resolves when no background step of this process is running, including steps started while it waits. */
+export async function stepsIdle(): Promise<void> {
+  while (running.size) await Promise.all(running);
 }
 
 type ActiveRun = { beat: () => Promise<void>; progress?: ProgressWriter };
@@ -80,13 +98,13 @@ const RUNNING = { generate: "generating", render: "rendering" } as const satisfi
  * Runs `work` after the request has returned. The post must already be in the step's running status with `runId`;
  * every write the work makes passes `runId`, so a run that was taken over stops instead of overwriting the newer one.
  * If `work` fails, the post moves to failed with the step recorded so the user can start it again. The returned promise
- * never rejects; handlers do not await it.
+ * never rejects and settles after the step's last write; handlers do not await it (see stepsIdle).
  */
 export function runPostStepInBackground(ownerId: string, postId: string, runId: string, step: keyof typeof RUNNING, work: () => Promise<void>, progress?: StepProgress): Promise<void> {
   const status = RUNNING[step];
   const ids = { step, postId, runId };
   const writer = progress ? new ProgressWriter(next => setStepProgress(ownerId, { postId }, runId, next), progress) : undefined;
-  return activeRun.run({ beat: () => touchPostRun(ownerId, postId, runId, status), progress: writer }, async () => {
+  return track(activeRun.run({ beat: () => touchPostRun(ownerId, postId, runId, status), progress: writer }, async () => {
     try {
       await work();
     } catch (error) {
@@ -94,8 +112,10 @@ export function runPostStepInBackground(ownerId: string, postId: string, runId: 
       logFailure(`post ${step}`, ids, error);
       await updatePost(ownerId, postId, { status: "failed", error: stepError(step, error), progress: null }, [status], runId)
         .catch(failure => { if (!(failure instanceof StaleRun)) logFailure("recording a post failure", ids, failure); });
+    } finally {
+      await writer?.drained();
     }
-  });
+  }));
 }
 
 /**
@@ -105,7 +125,7 @@ export function runPostStepInBackground(ownerId: string, postId: string, runId: 
 export function runBrandStepInBackground(ownerId: string, brandId: string, runId: string, work: () => Promise<void>, options: { progress?: StepProgress; keepReady?: boolean } = {}): Promise<void> {
   const ids = { step: "analyze", brandId, runId };
   const writer = options.progress ? new ProgressWriter(next => setStepProgress(ownerId, { brandId }, runId, next), options.progress) : undefined;
-  return activeRun.run({ beat: () => touchBrandRun(ownerId, brandId, runId), progress: writer }, async () => {
+  return track(activeRun.run({ beat: () => touchBrandRun(ownerId, brandId, runId), progress: writer }, async () => {
     try {
       await work();
     } catch (error) {
@@ -113,8 +133,10 @@ export function runBrandStepInBackground(ownerId: string, brandId: string, runId
       logFailure("brand analysis", ids, error);
       await updateBrand(ownerId, brandId, { status: options.keepReady ? "ready" : "failed", error: stepError("analyze", error), progress: null }, ["analyzing"], runId)
         .catch(failure => { if (!(failure instanceof StaleRun)) logFailure("recording a brand failure", ids, failure); });
+    } finally {
+      await writer?.drained();
     }
-  });
+  }));
 }
 
 /**

@@ -268,6 +268,22 @@ Checks run:
 
 Files for the commit: `migrations/023_studio_logo_source.sql`, `migrations/024_studio_photo_source.sql`, `src/server/studio/media/{images,vision,color}.ts` (with `src/server/studio/brand/images.ts` removed, moved to `media/images.ts`), `src/server/studio/{api,background,env,openai,request,spend,store}.ts`, `src/server/studio/brand/{analyze,handlers,kit,vision}.ts`, `src/server/studio/post/handlers.ts`, the fan-out hunk of `src/server/studio/post/pipeline.ts`, `src/server/studio/visual/{color,fonts,handlers,illustration,plan,renderer,uploads}.ts`, `src/server/studio/visual/fonts/README.md`, `src/server/studio/visual/fonts/unbounded/`, `src/shared/studio.ts`, `tests/integration/studio-steps.test.ts`, `tests/studio-brand.test.ts`, `tests/studio-visual.test.ts` (one font test; the other new tests there belong to another session), `docs/studio-architecture.md`, `docs/studio-reports/code-review.md`. Not part of it: the brand-voice files and hunks, `post/canned.ts`, `pricing.ts`, `visual/canned.ts`, `scripts/studio-dev.mjs`, `scripts/spike/cases/kely.json`, `docs/studio-reports/{visual,voice}.md`, the `pictureProblems` hunks in `visual/plan.ts`.
 
+## Flaky studio integration teardown (2026-11-23)
+
+About one run in ten of the studio integration suites ended with "terminating connection due to administrator command" as an uncaught exception after every test had passed, and `tests/integration/studio-flow.test.ts` always took about 60 s for under 2 s of tests.
+
+**Cause.** Every studio test file tore down with `pool.end()` and then `DROP DATABASE … WITH (FORCE)`. pg-pool resolves `end()` as soon as its clients are removed from its list and their `end()` is sent, not when the sockets close (`pg-pool` 3.14, `_remove` and `_pulseQueue`). When the forced drop reached Postgres before a closing session's Terminate, Postgres sent that session a FATAL error; the client's idle listener re-emits it as the pool's `error` event, and the app's pool has no `error` listener, so Node raised an uncaught exception. The test runner attributed it to the rewrite test because the client was created there. Background steps also outlived the test that started them (the trailing `appendEvent` and queued progress writes after the status flip), which widened the window. The 60 s were the slide renderer's 60 s idle timer: the redraw test launched Chromium and the process could not exit until the timer closed it. No product step was waiting.
+
+**Fix.**
+
+- `src/server/studio/background.ts`: background steps are tracked, `stepsIdle()` resolves when none is running, and a step's promise settles only after its queued progress writes.
+- `tests/integration/studio-teardown.ts` (new), used by all four `tests/integration/studio-*.test.ts` files: waits for `stepsIdle()`, closes the renderer, ends the pool, waits until Postgres holds no session on the test database, then drops it.
+- `tests/integration/studio-flow.test.ts`: `settled()` awaits `stepsIdle()` instead of polling the status, so no test leaves work running into the next.
+
+**Checks.** `studio-flow.test.ts` alone: 62.2 s before, 1.7 s after. Twenty consecutive runs of `node --import tsx --test --test-concurrency=1 tests/integration/studio-*.test.ts`: 19 tests, 19 passed, no uncaught exception in any run, 3.1 s per run. `verify.sh --integration`: `tsc: clean`; unit tests 249/249; studio integration tests 19/19.
+
+**Found on the way, not fixed (outside this task's paths).** The app's pool (`src/server/db/index.ts`) has no `error` listener. In production, any idle connection Postgres terminates (a restart, a failover, a managed database scaling to zero) would crash the Node process the same way. Add `pool.on("error", …)` that logs and lets the pool drop the client. Effort S, priority must before deploy.
+
 ## Refactoring plan
 
 Each step can be done and verified alone; tests named are the ones to add with it.

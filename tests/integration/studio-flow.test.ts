@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { Pool } from "pg";
+import { dropStudioTestDatabase } from "./studio-teardown";
 
 const adminUrl = process.env.KELY_STUDIO_TEST_ADMIN_URL ?? "postgresql://kely:kely_local_only@127.0.0.1:55432/postgres";
 const database = `kely_studio_test_${randomBytes(4).toString("hex")}`;
@@ -15,6 +16,7 @@ const admin = new Pool({ connectionString: adminUrl, max: 1 });
 
 let store: typeof import("../../src/server/studio/store");
 let posts: typeof import("../../src/server/studio/post/handlers");
+let background: typeof import("../../src/server/studio/background");
 let db: typeof import("../../src/server/db");
 
 before(async () => {
@@ -26,12 +28,11 @@ before(async () => {
   db = await import("../../src/server/db");
   store = await import("../../src/server/studio/store");
   posts = await import("../../src/server/studio/post/handlers");
+  background = await import("../../src/server/studio/background");
 });
 
 after(async () => {
-  await db?.pool.end();
-  await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
-  await admin.end();
+  await dropStudioTestDatabase(admin, database, db?.pool);
   rmSync(assetRoot, { recursive: true, force: true });
 });
 
@@ -48,12 +49,8 @@ async function owner() {
 }
 
 async function settled(ownerId: string, postId: string) {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const post = await store.postView(ownerId, postId);
-    if (!["generating", "rendering"].includes(post.status)) return post;
-    await new Promise(resolve => setTimeout(resolve, 50));
-  }
-  throw new Error("the step did not finish");
+  await background.stepsIdle();
+  return store.postView(ownerId, postId);
 }
 
 async function answeredPost(viewer: { id: string; name: string; email: string }, brandId: string) {
