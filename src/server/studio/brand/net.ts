@@ -1,8 +1,65 @@
+import { lookup as dnsLookup } from "node:dns/promises";
 import { Agent, request as httpsRequest } from "node:https";
-import { isIP } from "node:net";
+import { isIP, type LookupFunction } from "node:net";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
-import { AppError } from "../../errors";
-import { assertPublicResolution, isPublicAddress, pinnedLookup, resolvePublic, type ResolvedAddress } from "../../source-acquisition";
+import { AppError, requireCondition } from "../../errors";
+
+export type ResolvedAddress = { address: string; family: number };
+
+function ipv4Number(address: string) {
+  return address.split(".").reduce((value, part) => value * 256 + Number(part), 0) >>> 0;
+}
+
+function inV4(address: string, base: string, bits: number) {
+  const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
+  return (ipv4Number(address) & mask) === (ipv4Number(base) & mask);
+}
+
+export function isPublicAddress(address: string) {
+  const family = isIP(address);
+  if (family === 4) {
+    const blocked: [string, number][] = [
+      ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8],
+      ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.0.2.0", 24],
+      ["192.88.99.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.100.0", 24],
+      ["203.0.113.0", 24], ["224.0.0.0", 4], ["240.0.0.0", 4],
+    ];
+    return !blocked.some(([base, bits]) => inV4(address, base, bits));
+  }
+  if (family !== 6) return false;
+  const normalized = address.toLowerCase();
+  const mapped = normalized.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/u)?.[1];
+  if (mapped) return isPublicAddress(mapped);
+  const mappedHex = normalized.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/u);
+  if (mappedHex) {
+    const value = parseInt(mappedHex[1], 16) * 65536 + parseInt(mappedHex[2], 16);
+    return isPublicAddress(`${value >>> 24}.${(value >>> 16) & 255}.${(value >>> 8) & 255}.${value & 255}`);
+  }
+  return /^[23]/u.test(normalized) &&
+    !/^2001:db8(?::|$)/u.test(normalized) &&
+    !/^2001:(?:0{1,4})?(?::|$)/u.test(normalized) &&
+    !/^2002(?::|$)/u.test(normalized);
+}
+
+export function assertPublicResolution(addresses: ResolvedAddress[]) {
+  requireCondition(addresses.length > 0 && addresses.length <= 16 && addresses.every((item) => (item.family === 4 || item.family === 6) && isPublicAddress(item.address)), "unsafe_source", "That source does not resolve only to public internet addresses.", 422);
+}
+
+async function resolvePublic(hostname: string) {
+  let addresses: ResolvedAddress[];
+  try { addresses = await dnsLookup(hostname, { all: true, verbatim: true }); }
+  catch { throw new AppError("source_unavailable", "Kely could not resolve that public source.", 422); }
+  assertPublicResolution(addresses);
+  return addresses;
+}
+
+/** Answers every lookup with the address that was already checked, so the connection cannot be re-resolved elsewhere. */
+export function pinnedLookup(selected: ResolvedAddress): LookupFunction {
+  return ((_hostname: string, options: { all?: boolean }, callback: (...args: any[]) => void) => {
+    if (options?.all) callback(null, [{ address: selected.address, family: selected.family }]);
+    else callback(null, selected.address, selected.family);
+  }) as LookupFunction;
+}
 
 export type Resolver = (hostname: string) => Promise<ResolvedAddress[]>;
 

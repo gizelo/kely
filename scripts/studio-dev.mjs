@@ -12,9 +12,7 @@ if (images && !live) throw new Error("--images needs --live: image calls are pai
 const environment = {
   ...process.env,
   KELY_RUNTIME: "local",
-  KELY_DATABASE_URL: "postgresql://kely:kely_local_only@127.0.0.1:55432/kely_revival",
-  KELY_PROVIDER_MODE: "fixture",
-  KELY_LIVE_ENABLED: "false",
+  KELY_DATABASE_URL: "postgresql://kely:kely_local_only@127.0.0.1:55432/kely",
   KELY_STUDIO_SIGNUP: "true",
   KELY_STUDIO_GUEST: guest ? "true" : "false",
   KELY_STUDIO_LIVE: live ? "true" : "false",
@@ -34,4 +32,4 @@ function stop() {
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
 next.on("exit", (code) => { process.exitCode = stopping ? 0 : code ?? 1; });
-console.log(`Kely Studio: http://localhost:3130/studio (database kely_revival, sign-up on, guest access ${guest ? "ON: the landing's site field starts a guest account" : "off"}, live model calls ${live ? "ON, spend capped by KELY_STUDIO_SPEND_CAP_USD (default $7)" : "OFF, canned output only"}, generated illustrations ${images ? "LIVE (about $0.035 each)" : "placeholders"}).`);
+console.log(`Kely Studio: http://localhost:3130/studio (database kely, sign-up on, guest access ${guest ? "ON: the landing's site field starts a guest account" : "off"}, live model calls ${live ? "ON, spend capped by KELY_STUDIO_SPEND_CAP_USD (default $7)" : "OFF, canned output only"}, generated illustrations ${images ? "LIVE (about $0.035 each)" : "placeholders"}).`);

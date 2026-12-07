@@ -5,7 +5,7 @@ import {
   rewriteVariantRequestSchema, swapQuestionRequestSchema, textRequestSchema, updateAssetRequestSchema, updateBrandRequestSchema, updatePostRequestSchema,
 } from "../../shared/studio";
 import { auth } from "../auth";
-import { enforceRateLimit } from "../beta-access";
+import { enforceRateLimit } from "../rate-limit";
 import { config } from "../config";
 import { AppError, requireCondition } from "../errors";
 import { allowedLocalHost, allowedRequestOrigin } from "../request-boundary";

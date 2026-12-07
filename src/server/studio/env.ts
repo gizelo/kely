@@ -72,7 +72,7 @@ export function studioOwnerBytesCap(): number | null {
   return megabytes("KELY_STUDIO_OWNER_MAX_MB") ?? (process.env.KELY_STUDIO_GUEST === "true" ? 40 * 1024 * 1024 : null);
 }
 
-/** Stored bytes of all owners together, kept well under the database's size limit (Neon Free: 1 GB with September data). */
+/** Stored bytes of all owners together, kept well under the database's size limit (Neon Free: 1 GB). */
 export function studioTotalBytesCap(): number {
   return megabytes("KELY_STUDIO_TOTAL_MAX_MB") ?? 600 * 1024 * 1024;
 }
