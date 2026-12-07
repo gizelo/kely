@@ -1,0 +1,17 @@
+name: Keep the beta awake
+
+# Render Free stops the service after 15 minutes without requests and needs about a minute to start it again.
+# The health endpoint does not touch the database, so Neon still scales to zero.
+on:
+  schedule:
+    - cron: "*/10 5-22 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: curl --silent --show-error --max-time 120 --output /dev/null --write-out "%{http_code}\n" https://kely-beta-gizelo.onrender.com/api/health
