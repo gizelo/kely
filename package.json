@@ -17,6 +17,7 @@
     "operator:access": "node --import tsx scripts/operator-access.ts"
   },
   "dependencies": {
+    "@playwright/test": "1.63.0",
     "@tailwindcss/postcss": "4.3.3",
     "better-auth": "1.7.3",
     "drizzle-orm": "0.45.2",
@@ -30,15 +31,14 @@
     "react-dom": "19.2.8",
     "sharp": "0.35.4",
     "tailwindcss": "4.3.3",
+    "tsx": "4.23.13",
     "zod": "4.5.4"
   },
   "devDependencies": {
-    "@playwright/test": "1.63.0",
     "@types/node": "24.13.3",
     "@types/pg": "8.23.1",
     "@types/react": "19.2.18",
     "@types/react-dom": "19.2.7",
-    "tsx": "4.23.13",
     "typescript": "5.9.3"
   }
 }

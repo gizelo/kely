@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { pool, transaction } from "../db";
 import { AppError } from "../errors";
 import type { OwnerSpend, SpendSummary } from "../../shared/studio";
-import { studioLive, studioSpendCapUsd } from "./env";
+import { studioLive, studioOwnerCapUsd, studioSpendCapUsd } from "./env";
 import { microsToUsd, usdToMicros, type Usage } from "./pricing";
 
 const SPEND_LOCK = 6381050;
@@ -21,8 +21,14 @@ async function totals(query: (sql: string, values?: unknown[]) => Promise<{ rows
   return { committed: Number(row.committed), pending: Number(row.pending) };
 }
 
+/** Codes of the errors that stop a step because money ran out: the studio cap, one owner's cap, the provider balance. */
+export const BUDGET_STOP_CODES = ["spend_cap_reached", "owner_spend_cap_reached", "provider_quota"] as const;
+export const isBudgetStop = (error: unknown) => error instanceof AppError && (BUDGET_STOP_CODES as readonly string[]).includes(error.code);
+
+const KEPT = "Nothing was charged, and your work so far is kept.";
+
 // The advisory lock serialises every check-then-insert, so parallel calls cannot jointly pass the cap on a stale total.
-export async function reserveSpend(input: SpendReservation, capUsd = studioSpendCapUsd()): Promise<string> {
+export async function reserveSpend(input: SpendReservation, capUsd = studioSpendCapUsd(), ownerCapUsd = studioOwnerCapUsd()): Promise<string> {
   if (!Number.isSafeInteger(input.worstCaseMicros) || input.worstCaseMicros < 0) throw new Error("Invalid worst-case cost.");
   const capMicros = usdToMicros(capUsd);
   return transaction(async client => {
@@ -30,12 +36,25 @@ export async function reserveSpend(input: SpendReservation, capUsd = studioSpend
     const { committed, pending } = await totals((sql, values) => client.query(sql, values));
     if (committed + pending + input.worstCaseMicros > capMicros) {
       console.warn("Studio spend cap refused a call.", { step: input.step, model: input.model, committedUsd: microsToUsd(committed), pendingUsd: microsToUsd(pending), worstCaseUsd: microsToUsd(input.worstCaseMicros), capUsd });
-      throw new AppError("spend_cap_reached", `This step was not started: the studio's $${capUsd.toFixed(2)} spending cap would be exceeded. Nothing was charged.`, 409);
+      throw new AppError("spend_cap_reached", `Kely's beta budget is used up for now, so this step was not started. ${KEPT}`, 409);
+    }
+    if (ownerCapUsd !== null && input.ownerId !== null) {
+      const own = await ownerTotal(input.ownerId, (sql, values) => client.query(sql, values));
+      if (own + input.worstCaseMicros > usdToMicros(ownerCapUsd)) {
+        console.warn("Studio owner spend cap refused a call.", { ownerId: input.ownerId, step: input.step, model: input.model, ownerUsd: microsToUsd(own), worstCaseUsd: microsToUsd(input.worstCaseMicros), ownerCapUsd });
+        throw new AppError("owner_spend_cap_reached", `You've used your share of Kely's beta budget, so this step was not started. ${KEPT}`, 409);
+      }
     }
     const id = randomUUID();
     await client.query("INSERT INTO studio_spend(id,owner_id,post_id,brand_id,step,model,status,worst_case_micros) VALUES($1,$2,$3,$4,$5,$6,'pending',$7)", [id, input.ownerId, input.postId ?? null, input.brandId ?? null, input.step, input.model, input.worstCaseMicros]);
     return id;
   });
+}
+
+/** Settled cost plus the worst case of pending calls, for one owner. */
+async function ownerTotal(ownerId: string, query: (sql: string, values?: unknown[]) => Promise<{ rows: { total: string }[] }>) {
+  const { rows: [row] } = await query("SELECT coalesce(sum(CASE WHEN status='pending' THEN worst_case_micros ELSE cost_micros END),0)::text AS total FROM studio_spend WHERE owner_id=$1", [ownerId]);
+  return Number(row.total);
 }
 
 export async function settleSpend(id: string, outcome: { usage: Usage; costMicros: number; httpStatus: number; responseId: string | null; note?: string }) {
@@ -53,15 +72,15 @@ export async function markSpendUnknown(id: string, outcome: { httpStatus: number
   await pool.query("UPDATE studio_spend SET status='unknown',cost_micros=worst_case_micros,http_status=$2,response_id=$3,note=$4,settled_at=now() WHERE id=$1 AND status='pending'", [id, outcome.httpStatus, outcome.responseId?.slice(0, 200) ?? null, outcome.note.slice(0, 2000)]);
 }
 
-export async function ownerSpend(ownerId: string, capUsd = studioSpendCapUsd()): Promise<OwnerSpend> {
+export async function ownerSpend(ownerId: string, capUsd = studioSpendCapUsd(), ownerCapUsd = studioOwnerCapUsd()): Promise<OwnerSpend> {
   const { live, ownerUsd, recent, remainingUsd } = await spendSummary(ownerId, capUsd);
-  return { live, capUsd, ownerUsd, recent, capReached: remainingUsd <= 0 };
+  return { live, capUsd, ownerUsd, recent, capReached: remainingUsd <= 0 || (ownerCapUsd !== null && ownerUsd >= ownerCapUsd) };
 }
 
 /** Totals across every owner; never sent to a client. */
 export async function spendSummary(ownerId: string, capUsd = studioSpendCapUsd()): Promise<SpendSummary> {
   const { committed, pending } = await totals((sql, values) => pool.query(sql, values));
-  const { rows: [own] } = await pool.query<{ total: string }>("SELECT coalesce(sum(CASE WHEN status='pending' THEN worst_case_micros ELSE cost_micros END),0)::text AS total FROM studio_spend WHERE owner_id=$1", [ownerId]);
+  const own = await ownerTotal(ownerId, (sql, values) => pool.query(sql, values));
   const { rows } = await pool.query<{ step: string; model: string; status: SpendSummary["recent"][number]["status"]; cost: string; created_at: Date }>(
     "SELECT step,model,status,(CASE WHEN status='pending' THEN worst_case_micros ELSE cost_micros END)::text AS cost,created_at FROM studio_spend WHERE owner_id=$1 ORDER BY created_at DESC LIMIT 50",
     [ownerId],
@@ -72,7 +91,7 @@ export async function spendSummary(ownerId: string, capUsd = studioSpendCapUsd()
     committedUsd: microsToUsd(committed),
     pendingUsd: microsToUsd(pending),
     remainingUsd: capUsd - microsToUsd(committed + pending),
-    ownerUsd: microsToUsd(Number(own.total)),
+    ownerUsd: microsToUsd(own),
     recent: rows.map(row => ({ step: row.step, model: row.model, status: row.status, costUsd: microsToUsd(Number(row.cost)), createdAt: row.created_at.toISOString() })),
   };
 }

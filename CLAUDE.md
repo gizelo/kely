@@ -22,7 +22,7 @@ Four stages, stop and wait for Robert's "да" between them:
 1. Repo audit: done.
 2. Deep research: done 2026-11-18. Report: `reports/Kely ресерч качества генерации.md`; per-track notes in `research_notes/`. Read the report before proposing pipeline, model or niche decisions.
 3. Verdict and plan: accepted 2026-11-19, `reports/Kely план возрождения.md`.
-4. Implementation, in progress. Both spikes are done (`scripts/spike/`, results in `output/spike/`). The new path is "studio"; its contract and file ownership are in `docs/studio-architecture.md`. Read it before touching `src/`. Work happens on branch `revival/studio`, local database `kely_revival`. As of 2026-11-22 the new interface (direction C1 Saffron, design in `docs/design-research/proposal.md`, build report in `docs/studio-reports/ui.md`) is built into the app: landing with a site field → sign-up → Kely reads the site → brand check → idea → three required questions, one at a time → three versions → choose, with a "With pictures" checkbox → edit beside the slides → export. Everything is committed locally on `revival/studio` and not pushed. Robert's product principles: ask the owner only for business substance; visuals are Kely's job. He is testing locally and giving remarks; deploy is deliberately postponed. Open work before any deploy is in `docs/studio-reports/code-review.md` (step 4 and later).
+4. Implementation, in progress. Both spikes are done (`scripts/spike/`, results in `output/spike/`). The new path is "studio"; its contract and file ownership are in `docs/studio-architecture.md`. Read it before touching `src/`. Work happens on branch `revival/studio`, local database `kely_revival`. As of 2026-11-22 the new interface (direction C1 Saffron, design in `docs/design-research/proposal.md`, build report in `docs/studio-reports/ui.md`) is built into the app: landing with a site field → sign-up → Kely reads the site → brand check → idea → three required questions, one at a time → three versions → choose, with a "With pictures" checkbox → edit beside the slides → export. Robert's product principles: ask the owner only for business substance; visuals are Kely's job. `revival/studio` was pushed to GitHub on 2026-12-07 (the repository is public). On the same day Robert asked for a private beta by link for acquaintances, with no registration and no new spending: studio must run as an ordinary online service on Render Free (512 MB, 0.1 CPU) in a "lite" setup (static site reading, no generated illustrations, asset bytes in Postgres, guests instead of accounts, byte and spend ceilings per guest). Prod (Render service `kely-beta-gizelo`, free plan, deploys `main`, auto-deploy off) still runs the September app; nothing is deployed until he says "да" to the cloud migrations (019–029, applied at start by `KELY_MIGRATE_ON_START`) and sets the OpenAI key on Render himself. The measured numbers, the env values and the open items are in `docs/studio-reports/deploy-shell.md` and `docs/studio-reports/guest-access.md`; older open items are in `docs/studio-reports/code-review.md` (step 4 and later).
 
 ## Commands
 
@@ -34,6 +34,7 @@ node --import tsx --test tests/*.test.ts              # integration tests (tests
 docker compose up -d postgres
 node scripts/studio-dev.mjs                           # http://localhost:3130/studio, canned, no model calls
 node scripts/studio-dev.mjs --live                    # real OpenAI text calls; add --images for generated illustrations (about $0.035 each)
+node scripts/studio-dev.mjs --guest                   # no sign-up: the landing's site field creates a guest account
 node --import tsx scripts/studio-evals.ts             # quality harness, see docs/studio-reports/evals.md
 ```
 
@@ -54,6 +55,7 @@ Several sessions often share this checkout on `revival/studio`. Write only the p
 ## Local state that will surprise you
 
 - `kely_fixture` (the September database) has no `kely_schema_migration` table; migrations 011–018 were applied only to the cloud database. Do not run `scripts/migrate.ts` against it.
+- The auth adapter selects `user.is_anonymous` (migration 027). `kely_fixture` does not have the column, so the September app cannot sign anyone in against it until the column is added by hand.
 - `scripts/migrate.ts` and other scripts default to `kely_fixture` when `KELY_DATABASE_URL` is unset; studio uses `kely_revival`. The `local-db` skill pins the URL.
 - September path only: the budget ledger is in status `unavailable` by design, so its live OpenAI calls are blocked locally, and its signup is disabled (`disableSignUp: true`; accounts come from the `operator:access` script). Studio has its own guard, and `studio-dev.mjs` turns studio sign-up on with `KELY_STUDIO_SIGNUP=true`.
 

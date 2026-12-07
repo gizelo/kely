@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { AccountScreen } from "@/components/studio/onboarding/account";
-import { studioSignupEnabled } from "@/server/studio/env";
+import { studioGuestEnabled, studioSignupEnabled } from "@/server/studio/env";
 import { studioUser } from "../session";
 
 export const dynamic = "force-dynamic";
@@ -10,5 +10,5 @@ const siteParam = (value: string | string[] | undefined) => (typeof value === "s
 export default async function StudioSignInPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const site = siteParam((await searchParams).site);
   if (await studioUser()) redirect(site ? `/studio/brand/new?site=${encodeURIComponent(site)}` : "/studio");
-  return <AccountScreen mode="sign-in" site={site} signupEnabled={studioSignupEnabled()} />;
+  return <AccountScreen mode="sign-in" site={site} signupEnabled={studioSignupEnabled()} guest={studioGuestEnabled()} />;
 }

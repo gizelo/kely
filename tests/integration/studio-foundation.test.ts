@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -88,6 +88,50 @@ test("another owner's rows behave exactly like missing rows", async () => {
   assert.equal(untouched.status, "draft");
   assert.equal(untouched.variants[0].text, "Text");
   assert.equal((await store.requireBrand(owner, brand.id)).name, "Owned brand");
+});
+
+test("the database store keeps asset bytes in Postgres while assets already on disk stay readable", async () => {
+  const owner = await user();
+  const brand = await store.createBrand(owner, { name: "Blob brand", website: "https://example.com/", language: "en", examples: [] });
+  const onDisk = await store.createAsset(owner, { brandId: brand.id, kind: "logo", contentType: "image/png", bytes: Buffer.from("disk bytes") });
+  process.env.KELY_STUDIO_ASSET_STORE = "db";
+  try {
+    const inDb = await store.createAsset(owner, { brandId: brand.id, kind: "logo", contentType: "image/png", bytes: Buffer.from("db bytes") });
+    assert.equal(existsSync(path.join(assetRoot, `${inDb.id}.png`)), false);
+    assert.equal((await store.readAssetBytes(owner, inDb.id)).bytes.toString(), "db bytes");
+    assert.equal((await store.readAssetBytes(owner, onDisk.id)).bytes.toString(), "disk bytes");
+    await rejectsNotFound(store.readAssetBytes(await user(), inDb.id));
+  } finally {
+    delete process.env.KELY_STUDIO_ASSET_STORE;
+  }
+});
+
+async function withEnv(values: Record<string, string>, work: () => Promise<void>) {
+  Object.assign(process.env, values);
+  try { await work(); } finally { for (const name of Object.keys(values)) delete process.env[name]; }
+}
+
+test("an owner at the byte ceiling is refused with a plain message and nothing is stored", async () => {
+  const owner = await user();
+  const brand = await store.createBrand(owner, { name: "Full brand", website: "https://example.com/", language: "en", examples: [] });
+  await withEnv({ KELY_STUDIO_OWNER_MAX_MB: String(12 / 1024 / 1024) }, async () => {
+    await store.createAsset(owner, { brandId: brand.id, kind: "logo", contentType: "image/png", bytes: Buffer.from("8 bytes!") });
+    await assert.rejects(store.createAsset(owner, { brandId: brand.id, kind: "logo", contentType: "image/png", bytes: Buffer.from("8 bytes!") }), (error: { code?: string }) => error.code === "owner_storage_full");
+    assert.equal((await store.listAssets(owner, { brandId: brand.id })).length, 1);
+  });
+});
+
+test("when all owners together reach the total ceiling every new write is refused as the beta being full", async () => {
+  const earlier = await user();
+  const earlierBrand = await store.createBrand(earlier, { name: "Early brand", website: "https://example.com/", language: "en", examples: [] });
+  await store.createAsset(earlier, { brandId: earlierBrand.id, kind: "logo", contentType: "image/png", bytes: Buffer.from("taken") });
+  const { rows: [used] } = await db.pool.query<{ total: string }>("SELECT sum(size_bytes)::text AS total FROM studio_asset");
+  const owner = await user();
+  const brand = await store.createBrand(owner, { name: "Late brand", website: "https://example.com/", language: "en", examples: [] });
+  await withEnv({ KELY_STUDIO_TOTAL_MAX_MB: String(Number(used.total) / 1024 / 1024) }, async () => {
+    await assert.rejects(store.createAsset(owner, { brandId: brand.id, kind: "logo", contentType: "image/png", bytes: Buffer.from("x") }), (error: { code?: string; message?: string }) => error.code === "storage_full" && /beta has no room/u.test(error.message ?? ""));
+  });
+  assert.equal((await store.listAssets(owner, { brandId: brand.id })).length, 0);
 });
 
 async function spentMicros() {

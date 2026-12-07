@@ -2,6 +2,7 @@ import { zipSync } from "fflate";
 import { PDFDocument } from "pdf-lib";
 import type { Asset, Brand, ExportQuery, LookId, PostResponse, RenderRequest, SlideSpec } from "../../../shared/studio";
 import { AppError } from "../../errors";
+import { isBudgetStop } from "../spend";
 import { heartbeat, logFailure, newRunId, reportCount, reportStage, runPostStepInBackground, startableFrom, startProgress, type StudioUser } from "../background";
 import { appendEvent, createAsset, listAssets, postView, readAssetBytes, requireBrand, requirePost, updatePost } from "../store";
 import { createIllustration } from "./illustration";
@@ -129,7 +130,7 @@ async function fillIllustrations(ownerId: string, postId: string, brand: Brand, 
       costUsd += result.costUsd;
       slides.push({ ...slide, image: { assetId: result.asset.id, alt: subject } });
     } catch (error) {
-      const droppable = error instanceof AppError && (error.code.startsWith("model_") || ["spend_cap_reached", "illustration_cap"].includes(error.code));
+      const droppable = error instanceof AppError && (error.code.startsWith("model_") || error.code === "illustration_cap" || isBudgetStop(error));
       if (!droppable || planned.length - dropped - 1 < 3) throw error;
       logFailure("slide illustration", { step: "render", postId }, error);
       dropped++;

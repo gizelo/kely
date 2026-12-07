@@ -3,9 +3,16 @@
 .env.*
 .local
 .next
+.pnpm-store
+.claude
 node_modules
 docs
 tests
+output
+outputs
+work
+reports
+research_notes
 design-qa.md
 *.log
 *.tsbuildinfo

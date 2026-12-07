@@ -2,6 +2,7 @@ import path from "node:path";
 import type { Browser, BrowserContext, Route } from "@playwright/test";
 import { AppError } from "../../errors";
 import { extractPublicSourceSignals } from "../../source-discovery";
+import { chromiumEnv, studioSiteRender } from "../env";
 import type { StyleProbe } from "./kit";
 import { browserRequestAllowed, ByteBudget, decodeText, OFFLINE_CHROMIUM_ARGS, sameSite, SafeFetcher, siteUrl, Slots, type Resolver } from "./net";
 
@@ -234,6 +235,7 @@ class SiteBrowser {
     this.browser = await chromium.launch({
       headless: true,
       chromiumSandbox: true,
+      env: chromiumEnv(),
       args: [...OFFLINE_CHROMIUM_ARGS, "--disable-features=WebRtcHideLocalIpsWithMdns", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--no-first-run"],
     });
     if (this.closed) {
@@ -345,7 +347,7 @@ export async function readSite(website: string, brandName: string, options: { re
   const release = await siteReads.acquire(QUEUE_WAIT_MS);
   if (!release) throw new AppError("site_busy", "Kely is busy reading other websites. Analyse again in a few minutes.", 503);
   try {
-    return await readWithinDeadline(start, brandName, options);
+    return await readWithinDeadline(start, brandName, { ...options, render: options.render ?? studioSiteRender() });
   } finally {
     release();
   }

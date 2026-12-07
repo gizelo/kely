@@ -28,3 +28,25 @@ services:
         generateValue: true
       - key: KELY_BUDGET_DESTINATION
         value: kely-render-beta-20260913
+      - key: KELY_WORKER_ENABLED
+        value: "false"
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: KELY_STUDIO_LIVE
+        value: "false"
+      - key: KELY_STUDIO_SPEND_CAP_USD
+        sync: false
+      - key: KELY_STUDIO_OWNER_CAP_USD
+        sync: false
+      - key: KELY_STUDIO_GUEST
+        value: "false"
+      - key: KELY_STUDIO_ASSET_STORE
+        value: db
+      - key: KELY_STUDIO_TOTAL_MAX_MB
+        value: "600"
+      - key: KELY_STUDIO_SITE_RENDER
+        value: "false"
+      - key: KELY_STUDIO_RENDER_NO_SANDBOX
+        value: "true"
+      - key: KELY_MIGRATE_ON_START
+        value: "true"

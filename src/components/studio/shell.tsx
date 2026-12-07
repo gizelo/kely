@@ -6,7 +6,7 @@ import { api } from "./client";
 import { Button, Wordmark } from "./ui";
 import { initials } from "./view";
 
-export type ShellUser = { name: string; email: string };
+export type ShellUser = { name: string; email: string; guest?: boolean };
 
 function AccountMenu({ user }: { user: ShellUser }) {
   const menu = useRef<HTMLDetailsElement>(null);
@@ -40,6 +40,11 @@ function AccountMenu({ user }: { user: ShellUser }) {
   );
 }
 
+/** A guest has no email and nothing to sign back in with, so signing out would only lose the work. */
+function GuestNote() {
+  return <span className="ui-small muted">Your work stays in this browser for 7 days after your last visit.</span>;
+}
+
 /** The studio frame: wordmark, Posts and the one brand, the account; then the page. */
 export function StudioShell({ user, brand, current, wide, children }: { user: ShellUser; brand?: { id: string; name: string } | null; current?: "posts" | "brand"; wide?: boolean; children: ReactNode }) {
   return (
@@ -55,7 +60,7 @@ export function StudioShell({ user, brand, current, wide, children }: { user: Sh
             </nav>
           )}
         </div>
-        <AccountMenu user={user} />
+        {user.guest ? <GuestNote /> : <AccountMenu user={user} />}
       </header>
       <main id="main" className={`s-col${wide ? " is-wide" : ""}`} tabIndex={-1}>{children}</main>
     </div>

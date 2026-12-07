@@ -4,7 +4,8 @@ import { allowedLocalHost, allowedRequestOrigin, localHostDenied } from "@/serve
 import { config } from "@/server/config";
 import { accessRateKey, clientRateKey, enforceRateLimit } from "@/server/beta-access";
 import { AppError } from "@/server/errors";
-import { studioSignupEnabled } from "@/server/studio/env";
+import { studioGuestEnabled, studioSignupEnabled } from "@/server/studio/env";
+import { grantGuest, guestClientKey } from "@/server/studio/guest";
 
 const handlers = toNextJsHandler(auth);
 
@@ -16,9 +17,39 @@ export function GET(request: Request) {
   return allowedLocalHost(request) ? handlers.GET(request) : localHostDenied();
 }
 
+const GUEST_PATH = "/api/auth/sign-in/anonymous";
+
+function failure(error: unknown) {
+  if (!(error instanceof AppError)) {
+    const failure = error as { name?: unknown; message?: unknown; code?: unknown };
+    console.error("Kely account access failed.", {
+      name: typeof failure?.name === "string" ? failure.name : "UnknownError",
+      code: typeof failure?.code === "string" ? failure.code : undefined,
+    });
+  }
+  return Response.json({ code: error instanceof AppError ? error.code : "unavailable", message: error instanceof AppError ? error.message : "Account access is temporarily unavailable." }, { status: error instanceof AppError ? error.status : 503 });
+}
+
+/** A visitor who already has any session keeps it: a guest is never minted over a signed-in account or another guest. */
+async function startGuest(request: Request) {
+  if (!studioGuestEnabled()) return Response.json({ code: "GUEST_CLOSED", message: "Trying Kely without an account is closed on this server." }, { status: 403 });
+  try {
+    if (await auth.api.getSession({ headers: request.headers })) return Response.json({ existing: true });
+    await grantGuest(guestClientKey(request));
+    // The endpoint takes no input, so the visitor's body is never read.
+    const headers = new Headers(request.headers);
+    headers.delete("content-length");
+    headers.set("content-type", "application/json");
+    return await handlers.POST(new Request(request.url, { method: "POST", headers, body: "{}" }));
+  } catch (error) {
+    return failure(error);
+  }
+}
+
 export async function POST(request: Request) {
   if (!allowedLocalHost(request) || !allowedRequestOrigin(request)) return localHostDenied();
   const pathname = new URL(request.url).pathname;
+  if (pathname === GUEST_PATH) return startGuest(request);
   const isSignUp = pathname === "/api/auth/sign-up/email";
   if (isSignUp && !studioSignupEnabled()) return Response.json({ message: "Account creation is currently closed." }, { status: 403 });
   if (!config.cloud) return handlers.POST(request);
@@ -44,13 +75,6 @@ export async function POST(request: Request) {
     }
     return handlers.POST(replay(request, body));
   } catch (error) {
-    if (!(error instanceof AppError)) {
-      const failure = error as { name?: unknown; message?: unknown; code?: unknown };
-      console.error("Kely account access failed.", {
-        name: typeof failure?.name === "string" ? failure.name : "UnknownError",
-        code: typeof failure?.code === "string" ? failure.code : undefined,
-      });
-    }
-    return Response.json({ message: error instanceof AppError ? error.message : "Account access is temporarily unavailable." }, { status: error instanceof AppError ? error.status : 503 });
+    return failure(error);
   }
 }

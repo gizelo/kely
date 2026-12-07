@@ -2,9 +2,14 @@
 
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
+import { api, messageOf, StudioRequestError } from "../studio/client";
+import { startFromSite } from "../studio/onboarding/account";
 import { normaliseSite } from "../studio/view";
 
-/** Nothing is fetched for an anonymous visitor: the address is carried into sign-up and read once the account exists. */
+/**
+ * With guest access on, the submit creates a guest account and the reading starts at once. Otherwise nothing is fetched
+ * for an anonymous visitor: the address is carried into sign-up and read once the account exists.
+ */
 export function SiteForm({ button = "dark", note }: { button?: "dark" | "primary"; note?: string }) {
   const router = useRouter();
   const id = useId();
@@ -12,7 +17,7 @@ export function SiteForm({ button = "dark", note }: { button?: "dark" | "primary
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  function submit(event: FormEvent) {
+  async function submit(event: FormEvent) {
     event.preventDefault();
     const site = normaliseSite(value);
     if (!site) {
@@ -20,12 +25,28 @@ export function SiteForm({ button = "dark", note }: { button?: "dark" | "primary
       return;
     }
     setBusy(true);
-    router.push(`/studio/sign-up?site=${encodeURIComponent(site.replace(/^https:\/\//u, ""))}`);
+    try {
+      await api.startGuest();
+    } catch (failure) {
+      if (failure instanceof StudioRequestError && failure.code === "GUEST_CLOSED") {
+        router.push(`/studio/sign-up?site=${encodeURIComponent(site.replace(/^https:\/\//u, ""))}`);
+        return;
+      }
+      setBusy(false);
+      setError(messageOf(failure));
+      return;
+    }
+    try {
+      await startFromSite(site);
+    } catch (failure) {
+      setBusy(false);
+      setError(`I couldn't start reading your site: ${messageOf(failure)}`);
+    }
   }
 
   return (
     <>
-      <form className="l-siteform" onSubmit={submit} noValidate>
+      <form className="l-siteform" onSubmit={event => void submit(event)} noValidate>
         <label className="k-visually-hidden" htmlFor={id}>Your website</label>
         <input id={id} type="text" inputMode="url" autoComplete="url" spellCheck={false} placeholder="yourproduct.com" value={value} maxLength={2000}
           aria-invalid={error ? true : undefined} aria-describedby={error ? `${id}-error` : undefined} onChange={event => { setValue(event.target.value); setError(""); }} />

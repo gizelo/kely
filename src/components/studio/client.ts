@@ -52,6 +52,8 @@ export const api = {
   signUp: (input: { name: string; email: string; password: string }) => send<unknown>("POST", "/api/auth/sign-up/email", input),
   signIn: (input: { email: string; password: string }) => send<unknown>("POST", "/api/auth/sign-in/email", input),
   signOut: () => send<unknown>("POST", "/api/auth/sign-out", {}),
+  /** Starts a guest account bound to this browser; a visitor who already has a session keeps it. */
+  startGuest: () => send<unknown>("POST", "/api/auth/sign-in/anonymous", {}),
 
   listBrands: () => send<BrandListResponse>("GET", studio("brands")),
   createBrand: (input: CreateBrandRequest) => send<BrandResponse>("POST", studio("brands"), input),

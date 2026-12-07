@@ -2,7 +2,18 @@
 
 Analysis of 2026-11-19. Nothing was deployed, migrated or changed in the cloud. Web facts carry their source and the date they were read (all on 2026-11-19); anything not confirmed is marked **unverified**. Raw research notes: `side-session-notes/…/studio-deploy-web-research.md` (outside the repo).
 
-## Summary
+## Status on 2026-12-07
+
+Measured and partly built since this analysis; details in `docs/studio-reports/deploy-shell.md`. Where that report and this file disagree, the report is newer.
+
+- **Render Free can carry studio in a "lite" configuration.** Next.js plus a 6-slide render peaked at 298–308 MiB of 512 at 0.1 CPU. Cold renders take 72–84 s, too close to the 90 s render deadline. Idle use is 62–64 MiB.
+- **Site reading in a browser does not fit 512 MB** (OOM-killed at 0.5 CPU, 777 MiB on 2 GB). In the cloud it is static fetch only (`KELY_STUDIO_SITE_RENDER=false`).
+- **The Chromium sandbox does not start under Docker's default seccomp profile**, so section 1 item 4 does not hold as written. Site reading stays sandbox-only. Only the slide renderer may run unsandboxed, behind `KELY_STUDIO_RENDER_NO_SANDBOX=true`.
+- **Asset bytes go to Postgres** (`KELY_STUDIO_ASSET_STORE=db`, migrations 028 and 029), with a 600 MB total and a per-owner byte ceiling, instead of Supabase Storage. A measured post averages 0.70 MB, not 10–20 MB: exports are built on request and never stored.
+- **Migrations run at startup** with `KELY_MIGRATE_ON_START=true`, so Free needs no manual `migrate.ts` (checklist step 14).
+- Done in code: checklist steps 1, 2 (except the Playwright upgrade), 4 and 7. Step 3 is done with Postgres instead of Supabase.
+
+## Summary (2026-11-19)
 
 **Can the current free setup carry studio as it is? No.** Four blockers:
 
@@ -51,7 +62,7 @@ Before paying for anything, run the local measurement in checklist step 1. It de
 3. **Add an init process** (`tini` or `dumb-init`).
    - Render does not let you pass `docker run --init` or `--ipc=host`. Chromium child processes are reparented to PID 1 (`node scripts/cloud-start.ts`), which does not reap zombies.
    - Playwright already passes `--disable-dev-shm-usage`, so the small `/dev/shm` is handled ([chromiumSwitches.ts](https://raw.githubusercontent.com/microsoft/playwright/main/packages/playwright-core/src/server/chromium/chromiumSwitches.ts), read 2026-11-19).
-4. **Keep running as `node` (non-root)** so the Chromium sandbox stays on.
+4. **Keep running as `node` (non-root)** so the Chromium sandbox stays on. *(2026-12-07: under plain Docker the sandbox fails even as `node`, because the default seccomp profile blocks user namespaces. See the status above.)*
    - Playwright says running as root disables the sandbox, and that untrusted content should run under a non-root user ([playwright.dev/docs/docker](https://playwright.dev/docs/docker), read 2026-11-19).
    - **Unverified:** whether Render's container runtime allows the user namespaces the sandbox needs. If launch fails with "No usable sandbox", do **not** silently add `--no-sandbox` for site reading. See section 8.
 5. **Upgrade Playwright before exposure.**
@@ -193,8 +204,12 @@ A durable job queue (pg-boss, which the September app already runs) is the right
 | `KELY_STUDIO_ASSET_ROOT` | Only with the Render-disk option | The disk mount path. |
 | `PLAYWRIGHT_BROWSERS_PATH` | `/ms-playwright` | Image-level `ENV`, not a dashboard secret. |
 | New (section 6) | `KELY_STUDIO_LIVE_EMAILS`, `KELY_STUDIO_OWNER_CAP_USD` | Proposed. |
-| New (section 7) | `KELY_WORKER_ENABLED=false` | Proposed. |
-| New (section 1, option B) | `KELY_STUDIO_SITE_RENDER=false` | Proposed. |
+| `KELY_WORKER_ENABLED` | `false` | Done 2026-12-07. The image then runs only the startup checks and starts Next.js directly. |
+| `KELY_MIGRATE_ON_START` | `true` on Free | Done 2026-12-07. Applies pending migrations under the migration lock before the schema check. |
+| `KELY_STUDIO_ASSET_STORE` | `db` | Done 2026-12-07. `disk` (default) keeps `KELY_STUDIO_ASSET_ROOT`. |
+| `KELY_STUDIO_TOTAL_MAX_MB`, `KELY_STUDIO_OWNER_MAX_MB` | `600`, unset | Done 2026-12-07. Byte ceilings over all asset kinds; the owner ceiling defaults to 40 MB in guest mode. Nothing is pruned. |
+| `KELY_STUDIO_RENDER_NO_SANDBOX` | `true` | Done 2026-12-07. Slide renderer only; off by default. |
+| `KELY_STUDIO_SITE_RENDER` | `false` | Done 2026-12-07. Static fetch only. |
 
 **Spend cap note:** local `kely_revival` and the cloud database each keep their own ledger, and each defaults to $7. Together they could commit $14 against a prepaid balance of about $8.
 - Until Robert tops up, split the cap explicitly. For example, cloud `KELY_STUDIO_SPEND_CAP_USD=4` and local `3`, or set the local cap to `0` while the cloud is live.
@@ -282,16 +297,16 @@ Invite links (`beta-access.ts`) are not needed for one or two testers.
 
 Ordered. **Free** means no money; **paid** means a recurring charge. Code items need Robert's "да" before implementation and commits.
 
-1. **[free, manual and local]** Measure before choosing a plan.
+1. **Done 2026-12-07.** **[free, manual and local]** Measure before choosing a plan.
    - Build the image with the section 1 changes and run it locally with `docker run --memory=512m --cpus=0.1` against a local database.
    - Analyze a JavaScript-heavy brand site and render a 6-slide post. Record peak RSS and timings with `docker stats`.
    - Under about 450 MB means Free or B is viable; above it means A.
-2. **[free, code]** Dockerfile: Playwright in `dependencies`, `playwright install --with-deps --only-shell chromium` in the runtime stage, `tini`, still `USER node`. Upgrade to 1.65.x.
-3. **[free, code]** Asset bytes to Supabase Storage under a `studio/` prefix with their own ceiling. Disk stays for local use.
-4. **[free, code]** `KELY_WORKER_ENABLED=false` support in `cloud-start.ts`.
+2. **Done 2026-12-07, except the 1.65 upgrade.** **[free, code]** Dockerfile: Playwright in `dependencies`, `playwright install --with-deps --only-shell chromium` in the runtime stage, `tini`, still `USER node`. Upgrade to 1.65.x.
+3. **Done 2026-12-07 in Postgres instead.** **[free, code]** Asset bytes to Supabase Storage under a `studio/` prefix with their own ceiling. Disk stays for local use.
+4. **Done 2026-12-07.** **[free, code]** `KELY_WORKER_ENABLED=false` support in `cloud-start.ts`.
 5. **[free, code]** Live-call allowlist (`KELY_STUDIO_LIVE_EMAILS`) and per-owner cap (`KELY_STUDIO_OWNER_CAP_USD`); gate `/studio` and `/api/studio` on the allowlist.
 6. **[free, code]** Heartbeat for long steps (touch `updated_at` per sub-step).
-7. **[free, code, only for option B]** `KELY_STUDIO_SITE_RENDER=false` that makes site reading static-only, plus Chromium memory flags.
+7. **Done 2026-12-07; needed on Free too.** **[free, code, only for option B]** `KELY_STUDIO_SITE_RENDER=false` that makes site reading static-only, plus Chromium memory flags.
 8. **[free, code]** Lower the upload pixel limit in the cloud; review the SVG sanitiser; add SSRF tests for the cases in section 8.1.
 9. **[free, manual]** Freeze 019/020: no further edits, new changes go to `021_…`. Commit studio after review, with tests and `tsc` green.
 10. **[free, manual, Robert]** In the Neon console, confirm `kely-beta` is the cloud database and read `kely_schema_migration`. Create a branch, run `migrate.ts` against the branch, and boot the image locally against it.

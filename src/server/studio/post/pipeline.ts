@@ -4,6 +4,7 @@ import {
   type Language, type Post, type PostJob, type Question, type Variant,
 } from "../../../shared/studio";
 import { AppError } from "../../errors";
+import { isBudgetStop } from "../spend";
 import { logFailure, pause, reportCount, reportStage } from "../background";
 import { callModel, STUDIO_MODELS, type StepConfig } from "../openai";
 import { StaleRun, type NewVariant } from "../store";
@@ -245,9 +246,9 @@ export async function writeVariants(context: Context): Promise<{ angles: Angle[]
   const stopped = failures.find(error => error instanceof StaleRun);
   if (stopped || written.length === 0) throw stopped ?? failures[0];
   for (const error of failures) logFailure("writing a variant", { step: "generate", postId: post.id }, error);
-  const capped = failures.some(error => error instanceof AppError && error.code === "spend_cap_reached");
+  const capped = failures.some(isBudgetStop);
   const setNote = failures.length
-    ? `Kely finished ${written.length} of the ${selection.kept.length} variants it started; the ${failures.length === 1 ? "other" : "others"} ${capped ? "stopped at the studio's spending cap" : "could not be written. Write again for a fuller set"}.`
+    ? `Kely finished ${written.length} of the ${selection.kept.length} variants it started; the ${failures.length === 1 ? "other" : "others"} ${capped ? "stopped because the beta budget is used up for now" : "could not be written. Write again for a fuller set"}.`
     : written.length < VARIANT_COUNT
     ? `Kely found material for ${written.length === 1 ? "one distinct post" : `${written.length} distinct posts`}; a ${written.length === 1 ? "second" : "third"} would have repeated ${written.length === 1 ? "it" : "them"}. More detail in the answers gives more choice.`
     : "";

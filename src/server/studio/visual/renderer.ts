@@ -5,6 +5,7 @@ import sharp from "sharp";
 import { slotIssues, type SlideCheck } from "../../../shared/studio";
 import { AppError } from "../../errors";
 import { OFFLINE_CHROMIUM_ARGS } from "../brand/net";
+import { chromiumEnv, studioRenderNoSandbox } from "../env";
 import { contrast } from "../media/color";
 import { parseColor } from "./color";
 import { FONT_FACES } from "./fonts";
@@ -30,7 +31,10 @@ function launch(): Promise<Browser> {
   const pending: Promise<Browser> = (async () => {
     // A plain dynamic import would be bundled by webpack; Playwright must load from node_modules at run time.
     const { chromium } = (await import(/* webpackIgnore: true */ "@playwright/test")) as typeof import("@playwright/test");
-    const browser = await chromium.launch({ headless: true, chromiumSandbox: true, args: [...OFFLINE_CHROMIUM_ARGS, "--disable-gpu", "--font-render-hinting=none"] });
+    const unsandboxed = studioRenderNoSandbox();
+    // Without the sandbox there is nothing for the zygote and a separate GPU process to isolate; dropping them saves memory.
+    const lean = unsandboxed ? ["--no-zygote", "--in-process-gpu"] : [];
+    const browser = await chromium.launch({ headless: true, chromiumSandbox: !unsandboxed, env: chromiumEnv(), args: [...OFFLINE_CHROMIUM_ARGS, "--disable-gpu", "--font-render-hinting=none", ...lean] });
     browser.on("disconnected", () => { if (state.browser === pending) state.browser = null; });
     return browser;
   })();
