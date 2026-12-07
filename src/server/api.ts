@@ -39,6 +39,7 @@ async function body(request: Request) {
 async function viewer(request: Request): Promise<Viewer> {
   const session = await auth.api.getSession({ headers: request.headers });
   requireCondition(session, "unauthenticated", "Sign in to your local Kely account.", 401);
+  requireCondition(!session.user.isAnonymous, "unauthenticated", "Sign in to your local Kely account.", 401);
   return { id: session.user.id, name: session.user.name, email: session.user.email };
 }
 

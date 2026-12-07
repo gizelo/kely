@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { PoolClient } from "pg";
 import { pool, transaction } from "../db";
-import { studioAssetRoot } from "./env";
+import { studioAssetRoot, studioAssetStore, studioOwnerBytesCap, studioTotalBytesCap } from "./env";
 import { AppError } from "../errors";
 import {
   angleSchema, answerSchema, assetMetaSchema, assetSchema, brandBriefSchema, brandExampleSchema, brandFactSchema, brandKitSchema, brandSchema,
@@ -369,14 +369,35 @@ export async function createAsset(ownerId: string, input: NewAsset): Promise<Ass
   if (input.brandId) await requireBrand(ownerId, input.brandId);
   const id = randomUUID();
   const storageKey = `${id}.${EXTENSIONS[input.contentType]}`;
-  const root = assetRoot();
-  await mkdir(root, { recursive: true, mode: 0o700 });
-  await writeFile(path.join(root, storageKey), input.bytes, { flag: "wx", mode: 0o600 });
-  const { rows: [row] } = await pool.query(
-    "INSERT INTO studio_asset(id,owner_id,post_id,brand_id,kind,content_type,storage_key,size_bytes,sha256,meta) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *",
-    [id, ownerId, input.postId ?? null, input.brandId ?? null, input.kind, input.contentType, storageKey, input.bytes.byteLength, createHash("sha256").update(input.bytes).digest("hex"), JSON.stringify(assetMetaSchema.parse(input.meta ?? {}))],
-  );
-  return assetFromRow(row);
+  const inDb = studioAssetStore() === "db";
+  return transaction(async client => {
+    await assertRoomFor(client, ownerId, input.bytes.byteLength);
+    if (!inDb) {
+      const root = assetRoot();
+      await mkdir(root, { recursive: true, mode: 0o700 });
+      await writeFile(path.join(root, storageKey), input.bytes, { flag: "wx", mode: 0o600 });
+    }
+    const { rows: [row] } = await client.query(
+      "INSERT INTO studio_asset(id,owner_id,post_id,brand_id,kind,content_type,storage_key,size_bytes,sha256,meta) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *",
+      [id, ownerId, input.postId ?? null, input.brandId ?? null, input.kind, input.contentType, storageKey, input.bytes.byteLength, createHash("sha256").update(input.bytes).digest("hex"), JSON.stringify(assetMetaSchema.parse(input.meta ?? {}))],
+    );
+    if (inDb) await client.query("INSERT INTO studio_asset_blob(asset_id,owner_id,bytes) VALUES($1,$2,$3)", [id, ownerId, input.bytes]);
+    return assetFromRow(row);
+  });
+}
+
+/** Checks both byte ceilings under one lock, so parallel writes cannot jointly pass them. Nothing stored is ever removed to make room. */
+async function assertRoomFor(client: PoolClient, ownerId: string, incoming: number) {
+  const ownerCap = studioOwnerBytesCap();
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended('studio_asset_bytes',0))");
+  const { rows: [used] } = await client.query<{ owner: string; total: string }>(
+    "SELECT coalesce(sum(size_bytes) FILTER (WHERE owner_id=$1),0)::text AS owner, coalesce(sum(size_bytes),0)::text AS total FROM studio_asset", [ownerId]);
+  if (Number(used.total) + incoming > studioTotalBytesCap()) {
+    throw new AppError("storage_full", "The Kely beta has no room for new images or slides right now. Your brands, posts and slides so far are kept.", 507);
+  }
+  if (ownerCap !== null && Number(used.owner) + incoming > ownerCap) {
+    throw new AppError("owner_storage_full", `This account has used all ${Math.round(ownerCap / 1024 / 1024)} MB it has for images and slides, so Kely cannot store new ones. Everything made so far is kept.`, 409);
+  }
 }
 
 export async function listAssets(ownerId: string, scope: { postId: string } | { brandId: string }): Promise<Asset[]> {
@@ -407,12 +428,13 @@ export async function getAsset(ownerId: string, assetId: string): Promise<Asset 
   return row ? assetFromRow(row) : null;
 }
 
+/** Bytes stored in Postgres win; otherwise they are read from disk, so assets written under either store stay readable. */
 export async function readAssetBytes(ownerId: string, assetId: string): Promise<{ asset: Asset; bytes: Buffer }> {
-  const { rows: [row] } = await pool.query("SELECT * FROM studio_asset WHERE id=$1 AND owner_id=$2", [assetId, ownerId]);
+  const { rows: [row] } = await pool.query("SELECT a.*, b.bytes AS blob FROM studio_asset a LEFT JOIN studio_asset_blob b ON b.asset_id=a.id AND b.owner_id=a.owner_id WHERE a.id=$1 AND a.owner_id=$2", [assetId, ownerId]);
   if (!row) throw notFound();
   const key = row.storage_key as string;
   if (!STORAGE_KEY.test(key)) throw new Error("Invalid studio storage key.");
-  const bytes = await readFile(path.join(assetRoot(), key));
+  const bytes: Buffer = row.blob ?? await readFile(path.join(assetRoot(), key));
   if (bytes.byteLength !== Number(row.size_bytes) || createHash("sha256").update(bytes).digest("hex") !== row.sha256) throw new Error("A studio asset does not match its record.");
   return { asset: assetFromRow(row), bytes };
 }

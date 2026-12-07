@@ -122,11 +122,12 @@ export class ModelUnavailable extends AppError {
   }
 }
 
+const quotaExhausted = (status: number, body: string) => status === 429 && /insufficient_quota|billing/iu.test(body);
+
 // A 429 for an exhausted quota or billing limit fails on every model of the account, so it is not an outage.
 export function providerUnavailable(status: number, body: string): boolean {
   if (status >= 500) return true;
-  if (status !== 429) return false;
-  return !/insufficient_quota|billing/iu.test(body);
+  return status === 429 && !quotaExhausted(status, body);
 }
 
 /**
@@ -184,6 +185,7 @@ async function postReserved(spendId: string, url: string, body: string, apiKey: 
   }
   if (!response.ok) {
     await failSpend(spendId, { httpStatus: response.status, note: `${requestId ?? "no request id"}: ${errorSummary(raw)}` });
+    if (quotaExhausted(response.status, raw)) throw new AppError("provider_quota", "Kely's beta budget is used up for now, so this step stopped. Nothing was charged, and your work so far is kept.", 502);
     const message = `The ${options.who} provider returned HTTP ${response.status}.`;
     if (options.fallbackable && providerUnavailable(response.status, raw)) throw new ModelUnavailable(message, response.status);
     throw modelError("model_http_error", `${message} Nothing was retried.`);

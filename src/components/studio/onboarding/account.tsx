@@ -43,7 +43,7 @@ function WhatHappensNext({ site }: { site: string | null }) {
   );
 }
 
-export function AccountScreen({ mode, site: siteParam, signupEnabled }: { mode: "sign-up" | "sign-in"; site: string | null; signupEnabled: boolean }) {
+export function AccountScreen({ mode, site: siteParam, signupEnabled, guest = false }: { mode: "sign-up" | "sign-in"; site: string | null; signupEnabled: boolean; guest?: boolean }) {
   const site = siteParam ? normaliseSite(siteParam) : null;
   const signingUp = mode === "sign-up";
   const [values, setValues] = useState({ name: "", email: "", password: "" });
@@ -99,6 +99,7 @@ export function AccountScreen({ mode, site: siteParam, signupEnabled }: { mode: 
         <span className="ui-small muted">
           {signingUp
             ? <>Already have an account? <Link className="k-link" href={withSite("/studio/sign-in", site)}>Sign in</Link></>
+            : guest ? <>New here? <Link className="k-link" href="/">Start with your site, no account needed</Link></>
             : signupEnabled ? <>New here? <Link className="k-link" href={withSite("/studio/sign-up", site)}>Create an account</Link></> : null}
         </span>
       </header>

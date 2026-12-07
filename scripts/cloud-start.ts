@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { config, generationMode } from "../src/server/config";
 import { CloudBudgetStore } from "../src/server/budget/cloud-store";
 import { pool } from "../src/server/db";
@@ -30,6 +30,14 @@ async function main() {
   if (!config.cloud) throw new Error("The hosted launcher requires cloud configuration.");
   process.on("SIGTERM", () => { void stop().catch(() => console.error("Kely cloud cleanup did not finish cleanly.")); });
   process.on("SIGINT", () => { void stop().catch(() => console.error("Kely cloud cleanup did not finish cleanly.")); });
+  const migrateOnStart = process.env.KELY_MIGRATE_ON_START ?? "false";
+  if (migrateOnStart !== "true" && migrateOnStart !== "false") throw new Error("KELY_MIGRATE_ON_START must be true or false.");
+  if (migrateOnStart === "true") {
+    // For hosts without a pre-deploy command; migrate.ts applies pending files in one transaction under an advisory lock.
+    startupStage = "migration";
+    const migrated = spawnSync(process.execPath, ["--import", "tsx", "scripts/migrate.ts"], { stdio: "inherit", env: process.env });
+    if (migrated.status !== 0) throw new Error("Database migration on start failed.");
+  }
   startupStage = "schema readiness";
   await assertSchemaReady(pool);
   console.log("Kely cloud schema is ready.");
@@ -44,10 +52,17 @@ async function main() {
     console.log("Kely cloud budget is ready.");
   }
   startupStage = "process launch";
-  stopWorker = await startWorker();
-  console.log("Kely cloud startup checks are complete.");
+  const worker = process.env.KELY_WORKER_ENABLED ?? "true";
+  if (worker !== "true" && worker !== "false") throw new Error("KELY_WORKER_ENABLED must be true or false.");
+  // Studio runs its steps inside the web process; only the September pipeline needs pg-boss, whose polling keeps Neon awake.
+  if (worker === "true" && process.argv.includes("--checks-only")) throw new Error("The worker needs the full launcher.");
+  if (worker === "true") stopWorker = await startWorker();
+  else console.log("Kely September worker is off.");
   const port = Number(process.env.PORT ?? 10000);
   if (!Number.isSafeInteger(port) || port < 1024 || port > 65535) throw new Error("Invalid web port.");
+  console.log("Kely cloud startup checks are complete.");
+  // The image's start command then execs Next.js directly, so no launcher process holds memory beside it.
+  if (process.argv.includes("--checks-only")) return stop();
   const commands = [
     ["node_modules/next/dist/bin/next", "start", "--hostname", "0.0.0.0", "--port", String(port)],
   ];
