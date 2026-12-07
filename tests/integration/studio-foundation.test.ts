@@ -119,6 +119,13 @@ test("an owner at the byte ceiling is refused with a plain message and nothing i
     await assert.rejects(store.createAsset(owner, { brandId: brand.id, kind: "logo", contentType: "image/png", bytes: Buffer.from("8 bytes!") }), (error: { code?: string }) => error.code === "owner_storage_full");
     assert.equal((await store.listAssets(owner, { brandId: brand.id })).length, 1);
   });
+  const late = await user();
+  const lateBrand = await store.createBrand(late, { name: "Slides brand", website: "https://example.com/", language: "en", examples: [] });
+  await withEnv({ KELY_STUDIO_OWNER_MAX_MB: String(20 / 1024 / 1024) }, async () => {
+    const slide = { brandId: lateBrand.id, kind: "logo" as const, contentType: "image/png" as const, bytes: Buffer.from("8 bytes!") };
+    await assert.rejects(store.createAssets(late, [slide, slide, slide]), (error: { code?: string }) => error.code === "owner_storage_full");
+    assert.equal((await store.listAssets(late, { brandId: lateBrand.id })).length, 0);
+  });
 });
 
 test("when all owners together reach the total ceiling every new write is refused as the beta being full", async () => {

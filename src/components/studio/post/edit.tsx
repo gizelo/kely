@@ -116,6 +116,7 @@ function Slides({ post, brand, update, stale }: { post: PostVM; brand: BrandForP
       </div>
       {rendering && (
         <WaitPanel title={drawn ? "Kely is redrawing the slides" : "Kely is drawing the slides"} usually={post.progress?.counts.wanted ? "usually 1–2 min with pictures" : "usually under a minute"}
+          slow={{ after: 20, text: "this can take a minute or two" }}
           since={startedAtOf(post.progress)} stages={stagesFor("render", post.progress, brand.name)}
           leave={drawn ? "The slides you see stay until the new ones are drawn. The text unlocks again then." : "The text unlocks again when the slides are drawn."} />
       )}

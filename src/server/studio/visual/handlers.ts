@@ -4,11 +4,15 @@ import type { Asset, Brand, ExportQuery, LookId, PostResponse, RenderRequest, Sl
 import { AppError } from "../../errors";
 import { isBudgetStop } from "../spend";
 import { heartbeat, logFailure, newRunId, reportCount, reportStage, runPostStepInBackground, startableFrom, startProgress, type StudioUser } from "../background";
-import { appendEvent, createAsset, listAssets, postView, readAssetBytes, requireBrand, requirePost, updatePost } from "../store";
+import { studioLive, studioNewPictures } from "../env";
+import { appendEvent, assertAssetRoom, createAssets, isStorageFull, listAssets, postView, readAssetBytes, requireBrand, requirePost, updatePost } from "../store";
 import { createIllustration } from "./illustration";
 import { awaitsIllustration, MAX_NEW_PICTURES, photosFrom, placeableImages, planSlides } from "./plan";
 import { renderSlideSet, SLIDE_HEIGHT, SLIDE_WIDTH, type Resource } from "./renderer";
 import { renderBrand } from "./tokens";
+
+// Six slide PNGs average about 0.75 MB; checked before a paid plan, while the exact sum is checked when they are stored.
+const SLIDE_SET_ROOM_BYTES = 1024 * 1024;
 
 function mergeEdits(current: SlideSpec[], edits: SlideSpec[]): SlideSpec[] {
   if (edits.length !== current.length || edits.some((slide, index) => slide.archetype !== current[index].archetype)) {
@@ -76,8 +80,11 @@ export async function renderSlides(user: StudioUser, postId: string, input: Rend
     let canned = false;
     let renderAssets = postAssets;
     if (replan) {
-      const photos = post.withPictures ? photosFrom(brandAssets, brand, postAssets, finalText) : [];
-      const planned = await planSlides(user.id, postId, { finalText, platform: post.platform, brand, photos, pictures: post.withPictures });
+      await assertAssetRoom(user.id, SLIDE_SET_ROOM_BYTES);
+      // A placeholder made in canned mode is never offered to a live plan.
+      const offered = studioLive() ? postAssets.filter(asset => !(asset.kind === "illustration" && asset.meta.canned)) : postAssets;
+      const photos = post.withPictures ? photosFrom(brandAssets, brand, offered, finalText) : [];
+      const planned = await planSlides(user.id, postId, { finalText, platform: post.platform, brand, photos, pictures: post.withPictures, newPictures: studioNewPictures() });
       const wanted = planned.slides.filter(awaitsIllustration).length;
       if (wanted) reportStage("pictures", { slides: planned.slides.length, wanted, made: 0 });
       const filled = await fillIllustrations(user.id, postId, brand, look, planned.slides);
@@ -97,11 +104,8 @@ export async function renderSlides(user: StudioUser, postId: string, input: Rend
     const rendered = await renderForPost(user.id, postId, brand, brandAssets, renderAssets, slides, look, finalText);
     await heartbeat();
     if (rendered.blocked.length) throw new AppError("render_blocked_request", "The slide page tried to load something that is not a local file, so the render was stopped.", 500);
-    const assetIds: string[] = [];
-    for (const [index, bytes] of rendered.pngs.entries()) {
-      const asset = await createAsset(user.id, { postId, kind: "slide", contentType: "image/png", bytes, meta: { index, width: SLIDE_WIDTH, height: SLIDE_HEIGHT, ...(post.canned || canned ? { canned: true } : {}) } });
-      assetIds.push(asset.id);
-    }
+    const stored = await createAssets(user.id, rendered.pngs.map((bytes, index) => ({ postId, kind: "slide" as const, contentType: "image/png" as const, bytes, meta: { index, width: SLIDE_WIDTH, height: SLIDE_HEIGHT, ...(post.canned || canned ? { canned: true } : {}) } })));
+    const assetIds = stored.map(asset => asset.id);
     await updatePost(user.id, postId, { slides: { look, slides, assetIds, checks: rendered.checks }, canned: post.canned || canned, status: "ready", progress: null }, ["rendering"], runId);
     const errors = rendered.checks.flat().filter(check => check.severity === "error").length;
     await appendEvent(user.id, { postId, type: edited ? "slide_text_edited" : "slides_rendered", payload: { reason, count: slides.length, look, milliseconds: rendered.milliseconds, errors, canned: post.canned || canned } });
@@ -130,7 +134,7 @@ async function fillIllustrations(ownerId: string, postId: string, brand: Brand, 
       costUsd += result.costUsd;
       slides.push({ ...slide, image: { assetId: result.asset.id, alt: subject } });
     } catch (error) {
-      const droppable = error instanceof AppError && (error.code.startsWith("model_") || error.code === "illustration_cap" || isBudgetStop(error));
+      const droppable = error instanceof AppError && (error.code.startsWith("model_") || error.code === "illustration_cap" || error.code === "illustration_off" || isStorageFull(error) || isBudgetStop(error));
       if (!droppable || planned.length - dropped - 1 < 3) throw error;
       logFailure("slide illustration", { step: "render", postId }, error);
       dropped++;

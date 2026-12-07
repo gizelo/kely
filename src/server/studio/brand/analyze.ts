@@ -3,7 +3,7 @@ import { AppError } from "../../errors";
 import { USER_FACT_URL, type Asset, type Brand, type BrandBrief, type BrandFact, type BrandKit, type BrandStyle } from "../../../shared/studio";
 import { callModel, STUDIO_MODELS } from "../openai";
 import { heartbeat, logFailure, reportStage } from "../background";
-import { appendEvent, createAsset, listAssets, readAssetBytes, requireBrand, StaleRun, updateBrand } from "../store";
+import { appendEvent, createAsset, isStorageFull, listAssets, readAssetBytes, requireBrand, StaleRun, updateBrand } from "../store";
 import { cannedBrief, cannedFacts } from "./canned";
 import { cleanLabel, differenceHash, hashDistance, prepareImage } from "../media/images";
 import { identityOrigin, resolveIdentity } from "./identity";
@@ -225,7 +225,15 @@ export async function runAnalysis(ownerId: string, brandId: string, options: { r
   brand = { ...brand, ...resolveIdentity(original, reading) };
 
   reportStage("pictures", { pages: reading?.pages.length ?? 0 });
-  const logo = await chooseLogo(ownerId, brandId, reading?.logos ?? []);
+  // A full store must not cost the owner the whole reading: it finishes without pictures from the site.
+  let storageFull: AppError | null = null;
+  const logo = await chooseLogo(ownerId, brandId, reading?.logos ?? []).catch(error => {
+    if (!isStorageFull(error)) throw error;
+    storageFull = error;
+    reading?.notes.push(`Kely kept no new logo or pictures from the site. ${error.message}`);
+    const kept = original.kit?.logo.assetId;
+    return kept ? { assetId: kept, lightOnly: original.kit!.logo.lightOnly, origin: original.kit!.origin?.logo === "upload" ? "upload" as const : "site" as const } : null;
+  });
   const siteKit = keepOwnerEdits(buildKit({ name: brand.name, website: reading?.home ?? brand.website, language: brand.language, probe: reading?.probe ?? null, logo }), brand.kit);
   const kit = await refreshPostStyle(ownerId, brandId, siteKit, brand.kit).catch(error => {
     if (error instanceof StaleRun) throw error;
@@ -233,9 +241,13 @@ export async function runAnalysis(ownerId: string, brandId: string, options: { r
     reading?.notes.push("Kely could not read your published posts this time; the look comes from the site.");
     return siteKit;
   });
-  const siteImages = reading?.images.length
+  const siteImages = reading?.images.length && !storageFull
     ? await collectSiteImages(ownerId, brand, reading.home, reading.images, logo?.assetId ?? null).catch(error => {
       if (error instanceof StaleRun) throw error;
+      if (isStorageFull(error)) {
+        reading!.notes.push(`Kely could not keep all the pictures from the site. ${error.message}`);
+        return [];
+      }
       logFailure("collecting site images", { step: "analyze", brandId }, error);
       reading!.notes.push("Images from the site could not be collected.");
       return [];

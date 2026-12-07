@@ -126,6 +126,10 @@ test("with pictures on, a carousel needs one image slide and may ask for at most
   assert.deepEqual(planIssues(one, on), []);
   const three: PlanOutput = { format: "carousel", motif: "grid", slides: [cover, picture("One"), picture("Two"), picture("Three")] };
   assert.ok(planIssues(three, on).some(issue => issue.includes("at most 2")));
+
+  const listedOnly: PlanContext = { ...on, newPictures: false };
+  assert.ok(planIssues(one, listedOnly).some(issue => issue.includes("not available")));
+  assert.deepEqual(planIssues(without, listedOnly), []);
 });
 
 test("every font an owner can pick is bundled, so the slides never substitute it", async () => {

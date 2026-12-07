@@ -5,7 +5,7 @@ import sharp from "sharp";
 import { slotIssues, type SlideCheck } from "../../../shared/studio";
 import { AppError } from "../../errors";
 import { OFFLINE_CHROMIUM_ARGS } from "../brand/net";
-import { chromiumEnv, studioRenderNoSandbox } from "../env";
+import { chromiumEnv, studioRenderDeadlineMs, studioRenderNoSandbox, studioRenderWarmMs } from "../env";
 import { contrast } from "../media/color";
 import { parseColor } from "./color";
 import { FONT_FACES } from "./fonts";
@@ -17,8 +17,6 @@ export const SLIDE_HEIGHT = 1350;
 
 // Read from the source tree at run time: the webpack bundle of the route has no stable location for these files.
 const VISUAL_ROOT = path.join(process.cwd(), "src/server/studio/visual");
-const IDLE_CLOSE_MS = 60_000;
-const RENDER_DEADLINE_MS = 90_000;
 const UNWIND_MS = 5_000;
 
 export type Resource = { body: Buffer; contentType: string };
@@ -48,7 +46,7 @@ function scheduleIdleClose() {
     state.browser = null;
     state.timer = null;
     void pending?.then(browser => browser.close()).catch(() => undefined);
-  }, IDLE_CLOSE_MS);
+  }, studioRenderWarmMs());
   state.timer.unref();
 }
 
@@ -74,7 +72,7 @@ async function withDeadline<T>(work: () => Promise<T>): Promise<T> {
   const job = work();
   let timer: NodeJS.Timeout | undefined;
   const expired = Symbol("expired");
-  const deadline = new Promise<typeof expired>(resolve => { timer = setTimeout(() => resolve(expired), RENDER_DEADLINE_MS); });
+  const deadline = new Promise<typeof expired>(resolve => { timer = setTimeout(() => resolve(expired), studioRenderDeadlineMs()); });
   try {
     const first = await Promise.race([job, deadline]);
     if (first !== expired) return first;

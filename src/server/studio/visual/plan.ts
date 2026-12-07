@@ -28,8 +28,14 @@ export const MAX_NEW_PICTURES = { carousel: 2, single: 1 } as const;
 export type PlanOutput = z.infer<ReturnType<typeof planOutput>>;
 
 export type Photo = { ref: string; assetId: string; label: string; treatment?: "photo" | "screenshot"; own?: boolean; made?: boolean; related?: boolean };
-/** `pictures` is the post's "With pictures" setting: off means type and code-drawn graphics only. */
-export type PlanContext = { finalText: string; platform: Platform; brand: Pick<Brand, "name" | "language" | "kit" | "website">; photos: Photo[]; pictures: boolean };
+/**
+ * `pictures` is the post's "With pictures" setting: off means type and code-drawn graphics only. `newPictures: false`
+ * withholds "NEW" (no generated illustration); pictures then come from the listed photos, or none are placed.
+ */
+export type PlanContext = { finalText: string; platform: Platform; brand: Pick<Brand, "name" | "language" | "kit" | "website">; photos: Photo[]; pictures: boolean; newPictures?: boolean };
+
+const offersNew = (context: PlanContext) => context.newPictures !== false;
+const placesPictures = (context: PlanContext) => context.pictures && (offersNew(context) || context.photos.length > 0);
 
 const PLACEABLE = new Set(["image/png", "image/jpeg", "image/webp"]);
 // Some stored images carry a provenance word in `label` instead of a description.
@@ -142,7 +148,9 @@ Headlines wrap to at most four lines on the slide, so short words beat long comp
 
 function userMessage(context: PlanContext) {
   const listed = context.photos.map(photo => `${photo.ref}: ${photo.label}${photo.treatment === "screenshot" ? " (screenshot)" : ""}${photo.own ? " (added to this post)" : ""}${photo.made ? " (made for this post earlier)" : ""}`).join("\n");
-  const photos = !context.pictures ? "off: type and graphics only, no image slides" : `on\n${listed || `no photos listed; use "${NEW_PICTURE}" for an image slide`}`;
+  const photos = !placesPictures(context) ? "off: type and graphics only, no image slides"
+    : !offersNew(context) ? `on, listed photos only: "${NEW_PICTURE}" is not available, so an image slide is optional and goes only where a listed photo fits\n${listed}`
+    : `on\n${listed || `no photos listed; use "${NEW_PICTURE}" for an image slide`}`;
   return [
     `Brand: ${context.brand.name}`,
     `Brand handle for a cta action: ${handleOf(context)}`,
@@ -249,11 +257,14 @@ export function planIssues(output: PlanOutput, context: PlanContext): string[] {
     }
     const planned = output.slides[index];
     if (planned.archetype === "image" && !slide.image && !awaitsIllustration(slide)) {
-      issues.push(planned.photo.trim().toUpperCase() === NEW_PICTURE ? `${label} picture: describe the new illustration in one line` : `${label}: photo "${planned.photo}" is not one of the listed photos`);
+      const asksNew = planned.photo.trim().toUpperCase() === NEW_PICTURE;
+      if (!asksNew) issues.push(`${label}: photo "${planned.photo}" is not one of the listed photos`);
+      else if (offersNew(context)) issues.push(`${label} picture: describe the new illustration in one line`);
+      else issues.push(`${label}: "${NEW_PICTURE}" is not available; use a listed photo or another archetype`);
     }
     if (planned.archetype === "list" && planned.icons.length && planned.icons.length !== planned.items.length) issues.push(`${label} icons: ${planned.icons.length} icons for ${planned.items.length} items; give one per item or an empty array`);
     const related = context.photos.find(photo => photo.related && photo.assetId === slide.image?.assetId);
-    if (related && !describesSlide(related.label, slide, context.brand)) issues.push(`${label}: ${related.ref} (${related.label}) does not show what this slide's headline says (a caption does not count); put it on a slide whose headline names what it shows, use "${NEW_PICTURE}" with a picture line, or use another archetype`);
+    if (related && !describesSlide(related.label, slide, context.brand)) issues.push(`${label}: ${related.ref} (${related.label}) does not show what this slide's headline says (a caption does not count); put it on a slide whose headline names what it shows, ${offersNew(context) ? `use "${NEW_PICTURE}" with a picture line, ` : ""}or use another archetype`);
     const eyebrow = typeof slide.slots.eyebrow === "string" ? slide.slots.eyebrow.trim().toLowerCase() : "";
     if (eyebrow && [context.brand.name, handleOf(context)].some(name => name.trim().toLowerCase() === eyebrow)) issues.push(`${label} eyebrow: repeats the brand name, which every slide already shows; use a topic label or leave it empty`);
   });
@@ -263,11 +274,13 @@ export function planIssues(output: PlanOutput, context: PlanContext): string[] {
     if (problems.length) issues.push(`slide ${index + 1} (image) picture: "${slide.art!.illustration}" ${problems.join("; ")}; rewrite it naming only concrete visible objects`);
   });
   const generated = slides.filter(awaitsIllustration).length;
+  if (generated && !offersNew(context)) issues.push(`${generated === 1 ? "a slide asks" : `${generated} slides ask`} for "${NEW_PICTURE}", which is not available: use a listed photo or another archetype`);
   const unused = context.photos.filter(photo => photo.made && !slides.some(slide => slide.image?.assetId === photo.assetId));
   if (generated && unused.length) issues.push(`the plan asks for "${NEW_PICTURE}" while ${unused.map(photo => `${photo.ref} (${photo.label})`).join(", ")} made for this post earlier is unused; put it on that image slide instead`);
   if (generated > MAX_NEW_PICTURES[output.format]) issues.push(`${generated} slides ask for "${NEW_PICTURE}"; at most ${MAX_NEW_PICTURES[output.format]} in a ${output.format}: use a listed photo or another archetype for the rest`);
-  if (context.pictures && output.format === "carousel" && !slides.some(slide => slide.archetype === "image")) {
-    const best = context.photos.find(photo => photo.own || photo.made) ?? context.photos.find(photo => photo.related);
+  const chosen = context.photos.find(photo => photo.own || photo.made);
+  if (placesPictures(context) && (offersNew(context) || chosen) && output.format === "carousel" && !slides.some(slide => slide.archetype === "image")) {
+    const best = chosen ?? context.photos.find(photo => photo.related);
     const using = !best ? `"${NEW_PICTURE}" and a picture line` : best.related ? `${best.ref} (${best.label}) with a headline from the text that names what it shows, or "${NEW_PICTURE}" and a picture line` : `${best.ref} (${best.label})`;
     issues.push(`pictures are on but the carousel has no image slide; replace one slide after the cover with an image slide using ${using}`);
   }
@@ -283,9 +296,9 @@ export type PlannedSlides = { slides: SlideSpec[]; canned: boolean; calls: numbe
  */
 export async function planSlides(ownerId: string | null, postId: string | null, context: PlanContext): Promise<PlannedSlides> {
   const motifs = motifsFor(context.brand.kit);
-  const schema = planOutput(context.pictures, motifs);
+  const schema = planOutput(placesPictures(context), motifs);
   const canned = () => {
-    const output = cannedPlanOutput(context.finalText, handleOf(context), context.pictures, context.photos.find(photo => photo.made)?.ref);
+    const output = cannedPlanOutput(context.finalText, handleOf(context), placesPictures(context), context.photos.find(photo => photo.made)?.ref);
     return motifs.includes(output.motif) ? output : { ...output, motif: motifs[0] };
   };
   const config = STUDIO_MODELS.slides;
