@@ -5,13 +5,13 @@ services:
     environment:
       POSTGRES_USER: kely
       POSTGRES_PASSWORD: kely_local_only
-      POSTGRES_DB: kely_fixture
+      POSTGRES_DB: kely
     ports:
       - "127.0.0.1:55432:5432"
     volumes:
       - kely_postgres:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U kely -d kely_fixture"]
+      test: ["CMD-SHELL", "pg_isready -U kely -d kely"]
       interval: 2s
       timeout: 3s
       retries: 20

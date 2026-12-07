@@ -1,5 +1,7 @@
 # Studio post creation: completion report
 
+> Dated report. Since 2026-12-07 the repository holds only studio (`docs/studio-reports/clean-project.md`): the September app is gone, migrations 001–029 are one `migrations/001_kely.sql`, the local database is `kely` (not `kely_revival` or `kely_fixture`), and the work is on `main`.
+
 Area: `src/server/studio/post/` and `src/components/studio/post/`. Date: 2026-11-19. Nothing committed.
 
 ## What was built

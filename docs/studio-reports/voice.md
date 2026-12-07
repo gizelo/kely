@@ -1,5 +1,7 @@
 # Studio voice, style and site images: completion report
 
+> Dated report. Since 2026-12-07 the repository holds only studio (`docs/studio-reports/clean-project.md`): the September app is gone, migrations 001–029 are one `migrations/001_kely.sql`, the local database is `kely` (not `kely_revival` or `kely_fixture`), and the work is on `main`.
+
 Area: `src/server/studio/brand/`, `src/components/studio/brand/`, `src/app/studio/brand/`, `src/server/studio/post/`, `src/components/studio/post/`. Date: 2026-11-19. Nothing committed. **No migration**: the style is stored inside the existing `studio_brand.kit` JSONB.
 
 > **For Robert:** after your rule change on local migrations, I wrote `021_studio_brand_style.sql`, a `style jsonb` column with a company default that also moves `kit.style` into it. Running `scripts/migrate.ts` against `kely_revival` was refused by this session's permission check, so I did not switch the code to the column. The draft is in my scratchpad, not in `migrations/`. The kit storage below works; a column would be cleaner, because the style is not part of the visual kit and the "default kit to hold the style" workaround would go away. Say if you want it, and allow the migration run.

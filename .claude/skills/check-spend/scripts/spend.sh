@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Studio model spend from studio_spend in the local kely_revival database, computed the way the
+# Studio model spend from studio_spend in the local kely database, computed the way the
 # spend guard computes it (src/server/studio/spend.ts): settled and unknown calls at their booked
 # cost, pending calls at their worst case.
 # Usage: spend.sh [--cap USD] [--owner <email>]

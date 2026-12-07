@@ -5,6 +5,6 @@ paths:
 
 # Which docs are current
 
-Current: `docs/studio-architecture.md`, `docs/studio-deploy.md`, `docs/studio-reports/`, `docs/design-research/` (in progress), `docs/claude-setup.md`, and the Russian research and plan in `reports/`.
+Tracked docs describe the product as it is: `docs/studio-architecture.md` (the contract), `docs/studio-deploy.md`, `docs/design-research/`, `docs/claude-setup.md`, and the Russian research and plan in `reports/`. `docs/studio-reports/` are dated build reports: true on their date, so check the contract or the code before relying on a detail.
 
-Everything else in `docs/` describes the September 2026 product and its multi-agent build. Use it for background only. Where it conflicts with `CLAUDE.md` or the studio contract, those win. `docs/delivery.md` assignments and coordinator reports are not used in the revival.
+Untracked files in `docs/` are Robert's private notes about an earlier product. Do not use them, and do not delete or move them. Where anything conflicts with `CLAUDE.md` or the contract, those win.

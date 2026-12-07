@@ -1,5 +1,7 @@
 # Guest access and the per-owner spend cap
 
+> Dated report. Since 2026-12-07 the repository holds only studio (`docs/studio-reports/clean-project.md`): the September app is gone, migrations 001–029 are one `migrations/001_kely.sql`, the local database is `kely` (not `kely_revival` or `kely_fixture`), and the work is on `main`.
+
 Built 2026-12-07 on `revival/studio`, uncommitted. Robert wants to hand the studio to acquaintances as a private beta by link, with no registration, spending his OpenAI balance under a ceiling.
 
 ## How to switch it on

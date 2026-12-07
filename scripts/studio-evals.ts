@@ -1,10 +1,8 @@
 // Measurement CLI for studio: binary judges, regression set, product metrics, human labels, calibration.
-// Canned unless KELY_STUDIO_LIVE=true. Always runs against the local kely_revival database unless KELY_EVALS_DATABASE_URL says otherwise.
+// Canned unless KELY_STUDIO_LIVE=true. Always runs against the local kely database unless KELY_EVALS_DATABASE_URL says otherwise.
 
-process.env.KELY_DATABASE_URL = process.env.KELY_EVALS_DATABASE_URL ?? "postgresql://kely:kely_local_only@127.0.0.1:55432/kely_revival";
+process.env.KELY_DATABASE_URL = process.env.KELY_EVALS_DATABASE_URL ?? "postgresql://kely:kely_local_only@127.0.0.1:55432/kely";
 process.env.KELY_RUNTIME = "local";
-process.env.KELY_PROVIDER_MODE = "fixture";
-process.env.KELY_LIVE_ENABLED = "false";
 
 const USAGE = `Usage: node --import tsx scripts/studio-evals.ts <command> [options]
 

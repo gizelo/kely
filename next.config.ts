@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 const config: NextConfig = {
-  serverExternalPackages: ["pg", "pg-boss", "sharp"],
+  serverExternalPackages: ["pg", "sharp"],
   poweredByHeader: false,
   devIndicators: false,
   agentRules: false,

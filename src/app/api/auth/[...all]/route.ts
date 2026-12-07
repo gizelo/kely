@@ -2,7 +2,7 @@ import { toNextJsHandler } from "better-auth/next-js";
 import { auth } from "@/server/auth";
 import { allowedLocalHost, allowedRequestOrigin, localHostDenied } from "@/server/request-boundary";
 import { config } from "@/server/config";
-import { accessRateKey, clientRateKey, enforceRateLimit } from "@/server/beta-access";
+import { accessRateKey, clientRateKey, enforceRateLimit } from "@/server/rate-limit";
 import { AppError } from "@/server/errors";
 import { studioGuestEnabled, studioSignupEnabled } from "@/server/studio/env";
 import { grantGuest, guestClientKey } from "@/server/studio/guest";

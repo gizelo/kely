@@ -1,7 +1,6 @@
 import path from "node:path";
 import type { Browser, BrowserContext, Route } from "@playwright/test";
 import { AppError } from "../../errors";
-import { extractPublicSourceSignals } from "../../source-discovery";
 import { chromiumEnv, studioSiteRender } from "../env";
 import type { StyleProbe } from "./kit";
 import { browserRequestAllowed, ByteBudget, decodeText, OFFLINE_CHROMIUM_ARGS, sameSite, SafeFetcher, siteUrl, Slots, type Resolver } from "./net";
@@ -333,8 +332,19 @@ async function staticPage(fetcher: SafeFetcher, url: URL) {
   if (fetched.status !== 200) throw new AppError("site_unreachable", `The site answered with HTTP ${fetched.status}.`, 422);
   if (!["text/html", "application/xhtml+xml"].includes(fetched.contentType)) throw new AppError("site_unreadable", "That address is not a web page.", 422);
   const html = decodeText(fetched);
-  const signals = extractPublicSourceSignals(html, fetched.url);
-  return { url: fetched.url, title: signals.title, text: signals.visibleText.slice(0, PAGE_TEXT_LIMIT), html };
+  return { url: fetched.url, ...pageText(html), html };
+}
+
+const compact = (value: string, maximum: number) => decodeEntities(value).replace(/\s+/gu, " ").trim().slice(0, maximum);
+
+/** Title and visible text of static HTML; scripts, styles, templates and comments never reach the text. */
+export function pageText(html: string) {
+  const bounded = html.slice(0, 512 * 1024);
+  const title = compact(bounded.match(/<title\b[^>]*>([\s\S]*?)<\/title>/iu)?.[1] ?? "", 200);
+  const withoutExecutable = bounded
+    .replace(/<(?:script|style|template|noscript|svg)\b[\s\S]*?<\/(?:script|style|template|noscript|svg)>/giu, " ")
+    .replace(/<!--([\s\S]*?)-->/gu, " ");
+  return { title, text: compact(withoutExecutable.replace(/<[^>]+>/gu, " "), 12_000) };
 }
 
 /**

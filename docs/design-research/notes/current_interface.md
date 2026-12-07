@@ -1,5 +1,7 @@
 # Current interface: own reading (2026-11-21)
 
+> Dated report. Since 2026-12-07 the repository holds only studio (`docs/studio-reports/clean-project.md`): the September app is gone, migrations 001–029 are one `migrations/001_kely.sql`, the local database is `kely` (not `kely_revival` or `kely_fixture`), and the work is on `main`.
+
 Sources: September landing at http://localhost:3130/ (screenshot `output/design-research/current/landing-first-screen.jpg`), studio "before" screenshots on branch `claude/studio-design-cb3251` (`.claude/worktrees/studio-design-cb3251/output/studio/design/before/`), the live walk `output/studio/orchestrator-walk/` (Girex, real model output), the audit `docs/studio-reports/design.md` on that branch, and the component copy in `src/components/studio/**` (read only).
 
 ## Landing (September, `src/app/page.tsx` → `PublicLanding`)

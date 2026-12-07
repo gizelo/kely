@@ -24,7 +24,7 @@ Report: <docs/studio-reports/<area>.md section | hand-over note in the shared no
 
 Additions only when they apply:
 - A decision Robert made in chat that is not yet in `CLAUDE.md` or a doc: quote it with its date.
-- A migration: "the next free number is NNN; apply to kely_revival with the local-db skill".
+- A migration: "the next free number is NNN; apply to the local kely database with the local-db skill".
 - Studio changes: "ask the studio-reviewer agent before you report".
 
 If a standing rule keeps appearing in briefs, move it into `CLAUDE.md` or a skill instead.

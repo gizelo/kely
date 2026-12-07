@@ -24,7 +24,7 @@ async function main() {
       await client.query("INSERT INTO kely_schema_migration(name,sha256) VALUES($1,$2)", [name, hash]);
     }
   });
-  console.log("Kely schema is ready. No AI or payment request was made.");
+  console.log("Kely schema is ready.");
 }
 
 main().catch((error: unknown) => {

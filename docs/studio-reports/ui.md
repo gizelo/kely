@@ -1,5 +1,7 @@
 # Studio interface: C1 Saffron build (phase 1)
 
+> Dated report. Since 2026-12-07 the repository holds only studio (`docs/studio-reports/clean-project.md`): the September app is gone, migrations 001–029 are one `migrations/001_kely.sql`, the local database is `kely` (not `kely_revival` or `kely_fixture`), and the work is on `main`.
+
 21 November 2026. The C1 Saffron design (`docs/design-research/proposal.md`, `output/design-research/designs/system-C1/`, `screens-C1/`) is built into the app on the current API. Nothing under `src/server/`, `src/app/api/`, `src/shared/` or `migrations/` changed. Phase 2 (server support listed under "API needs") waits for the go-ahead.
 
 ## What is built

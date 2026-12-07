@@ -1,5 +1,7 @@
 # Studio in a cloud container: build report
 
+> Dated report. Since 2026-12-07 the repository holds only studio (`docs/studio-reports/clean-project.md`): the September app is gone, migrations 001–029 are one `migrations/001_kely.sql`, the local database is `kely` (not `kely_revival` or `kely_fixture`), and the work is on `main`.
+
 2026-12-07. The image was built and measured locally in Docker Desktop on Apple Silicon (linux/arm64, kernel 7.0 linuxkit, default seccomp profile, cgroup v2). Nothing was changed on Render, Neon, Supabase or GitHub. The image runs against a throwaway database `kely_deploy_test` on the local Postgres, in cloud runtime (`KELY_RUNTIME=cloud`), in canned mode. No model calls were made: spend $0.
 
 Goal as of 2026-12-07 (Robert): studio runs as an ordinary online service on Render Free (512 MB, 0.1 CPU). Features that need paid capacity are switched off.

@@ -1,5 +1,7 @@
 # Studio onboarding: completion report
 
+> Dated report. Since 2026-12-07 the repository holds only studio (`docs/studio-reports/clean-project.md`): the September app is gone, migrations 001–029 are one `migrations/001_kely.sql`, the local database is `kely` (not `kely_revival` or `kely_fixture`), and the work is on `main`.
+
 ## What was built
 
 **Site reading** (`src/server/studio/brand/site.ts`, `net.ts`)

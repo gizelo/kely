@@ -1,16 +1,11 @@
 #!/usr/bin/env bash
 # Runs SQL against the local Postgres container in a read-only session.
-# Usage: sql.sh [--db kely_revival|kely_fixture] "SELECT ..."   or   sql.sh < query.sql
+# Usage: sql.sh "SELECT ..."   or   sql.sh < query.sql   (local database kely only)
 # Read-only is a session default (default_transaction_read_only), which guards against accidents,
 # not against a statement that deliberately switches it off.
 set -euo pipefail
 
-db=kely_revival
-if [[ "${1:-}" == "--db" ]]; then db="${2:-}"; shift 2; fi
-case "$db" in
-  kely_revival|kely_fixture) ;;
-  *) echo "Only the local databases kely_revival and kely_fixture are allowed." >&2; exit 2 ;;
-esac
+db=kely
 
 container=kely-local-postgres-1
 if ! docker ps --format '{{.Names}}' | grep -qx "$container"; then
