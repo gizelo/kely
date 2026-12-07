@@ -7,12 +7,20 @@ function digest(value: string) { return createHash("sha256").update(value).diges
 /** Keys hold a digest, never the email or address itself. */
 export function accessRateKey(kind: string, identity: string) { return `${kind}:${digest(identity.trim().toLowerCase()).slice(0, 32)}`; }
 
-/** The last X-Forwarded-For entry is the one the host's proxy appended; earlier entries are client-supplied. */
+/**
+ * The client's address as the outermost trusted proxy saw it. Every proxy appends the address it received the request
+ * from, so behind KELY_TRUSTED_PROXY_HOPS further proxies the client sits that many entries before the last one.
+ * Entries to its left are client-supplied and never read.
+ */
+export function forwardedClient(request: Request): string {
+  const hops = Number(process.env.KELY_TRUSTED_PROXY_HOPS ?? 0);
+  const entries = request.headers.get("x-forwarded-for")?.split(",").map(entry => entry.trim()).filter(Boolean) ?? [];
+  const forwarded = entries.at(-1 - (Number.isInteger(hops) && hops > 0 ? hops : 0));
+  return (forwarded || request.headers.get("x-real-ip")?.trim() || "unknown-client").slice(0, 100);
+}
+
 export function clientRateKey(kind: string, request: Request) {
-  const forwarded = request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
-  const direct = request.headers.get("x-real-ip")?.trim();
-  const identity = forwarded || direct || "unknown-client";
-  return accessRateKey(`${kind}-client`, identity.slice(0, 100));
+  return accessRateKey(`${kind}-client`, forwardedClient(request));
 }
 
 /** Counts requests per key in fixed one-minute windows; above `limit` the request is refused with 429. */

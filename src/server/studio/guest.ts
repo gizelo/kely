@@ -2,18 +2,15 @@ import { createHash, randomUUID } from "node:crypto";
 import { isIPv6 } from "node:net";
 import { transaction } from "../db";
 import { AppError } from "../errors";
+import { forwardedClient } from "../rate-limit";
 
 const GUEST_LOCK = 6381051;
 export const GUESTS_PER_CLIENT_PER_HOUR = 5;
 export const GUESTS_PER_HOUR = 60;
 
-/**
- * The client address the last proxy saw (the last X-Forwarded-For entry), hashed. An IPv6 address counts by its /64,
- * since one host can rotate through the addresses of its prefix.
- */
+/** The client's address, hashed. An IPv6 address counts by its /64, since one host can rotate through the addresses of its prefix. */
 export function guestClientKey(request: Request): string {
-  const forwarded = request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
-  const address = (forwarded || request.headers.get("x-real-ip")?.trim() || "unknown-client").slice(0, 100).toLowerCase().replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/u, "");
+  const address = forwardedClient(request).toLowerCase().replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/u, "");
   const identity = isIPv6(address) ? ipv6Prefix(address) : address;
   return `guest:${createHash("sha256").update(identity).digest("hex").slice(0, 32)}`;
 }
