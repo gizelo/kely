@@ -19,6 +19,17 @@ test("client limiter uses the proxy-appended address rather than a spoofable fir
   assert.equal(clientRateKey("sign-in", request), clientRateKey("sign-in", new Request("http://localhost:3130", { headers: { "x-real-ip": "203.0.113.8" } })));
 });
 
+test("behind further trusted proxies the client is counted that many entries before the last", () => {
+  process.env.KELY_TRUSTED_PROXY_HOPS = "1";
+  try {
+    const behind = new Request("http://localhost:3130", { headers: { "x-forwarded-for": "spoofed, 203.0.113.8, 172.68.0.1" } });
+    const otherEdge = new Request("http://localhost:3130", { headers: { "x-forwarded-for": "203.0.113.8, 172.68.9.9" } });
+    assert.equal(clientRateKey("sign-in", behind), clientRateKey("sign-in", otherEdge));
+  } finally {
+    delete process.env.KELY_TRUSTED_PROXY_HOPS;
+  }
+});
+
 test("host check reads the raw Host header rather than the request URL", () => {
   assert.equal(allowedLocalHost(new Request("http://localhost:3130/api/studio/brands", { headers: { host: "foreign.example:3130" } })), false);
   assert.equal(allowedLocalHost(new Request("http://localhost:3130/api/studio/brands", { headers: { host: "localhost:3130" } })), true);

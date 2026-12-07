@@ -17,6 +17,8 @@ services:
         generateValue: true
       - key: OPENAI_API_KEY
         sync: false
+      - key: KELY_TRUSTED_PROXY_HOPS
+        value: "1"
       - key: KELY_MIGRATE_ON_START
         value: "true"
       - key: KELY_STUDIO_GUEST
