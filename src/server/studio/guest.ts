@@ -10,6 +10,9 @@ export const GUESTS_PER_HOUR = 60;
 
 /** The client's address, hashed. An IPv6 address counts by its /64, since one host can rotate through the addresses of its prefix. */
 export function guestClientKey(request: Request): string {
+  // TEMP-DIAG: header shape behind the host's proxies, digests only.
+  const short = (value: string) => createHash("sha256").update(value.trim().toLowerCase()).digest("hex").slice(0, 8);
+  console.info("guest-diag", JSON.stringify({ xff: (request.headers.get("x-forwarded-for") ?? "").split(",").map(short), cf: short(request.headers.get("cf-connecting-ip") ?? "-"), tci: short(request.headers.get("true-client-ip") ?? "-"), real: short(request.headers.get("x-real-ip") ?? "-") }));
   const address = forwardedClient(request).toLowerCase().replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/u, "");
   const identity = isIPv6(address) ? ipv6Prefix(address) : address;
   return `guest:${createHash("sha256").update(identity).digest("hex").slice(0, 32)}`;
