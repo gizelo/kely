@@ -22,6 +22,32 @@ export function studioImagesLive() {
   return studioLive() && process.env.KELY_STUDIO_IMAGES_LIVE === "true";
 }
 
+/**
+ * Whether a slide may ask for a new illustration: real images when image calls are live, labelled placeholders in
+ * canned mode. Live text with images off gets neither, so a live post never shows a placeholder.
+ */
+export function studioNewPictures() {
+  return studioImagesLive() || !studioLive();
+}
+
+function seconds(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return fallback * 1000;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0) throw new Error(`${name} must be a positive number of seconds.`);
+  return Math.round(value * 1000);
+}
+
+/** How long one slide render may take before the renderer is closed; a 0.1-CPU host needs about twice the default. */
+export function studioRenderDeadlineMs() {
+  return seconds("KELY_STUDIO_RENDER_DEADLINE_S", 90);
+}
+
+/** How long the slide renderer's browser stays open after a render, so the next one skips its cold start. */
+export function studioRenderWarmMs() {
+  return seconds("KELY_STUDIO_RENDER_WARM_S", 60);
+}
+
 export function studioAssetRoot() {
   return process.env.KELY_STUDIO_ASSET_ROOT ?? ".local/studio-assets";
 }

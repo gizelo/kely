@@ -363,33 +363,48 @@ function assetFromRow(row: Row): Asset {
 export type NewAsset = { postId?: string | null; brandId?: string | null; kind: AssetKind; contentType: AssetContentType; bytes: Buffer; meta?: AssetMeta };
 
 export async function createAsset(ownerId: string, input: NewAsset): Promise<Asset> {
-  if (input.bytes.byteLength === 0) throw new Error("An asset needs content.");
-  if (!input.postId && !input.brandId) throw new Error("An asset belongs to a post or a brand.");
-  if (input.postId) await requirePost(ownerId, input.postId);
-  if (input.brandId) await requireBrand(ownerId, input.brandId);
-  const id = randomUUID();
-  const storageKey = `${id}.${EXTENSIONS[input.contentType]}`;
+  return (await createAssets(ownerId, [input]))[0];
+}
+
+/** Stores several assets in one transaction, checked against the byte ceilings as one sum: all of them or none. */
+export async function createAssets(ownerId: string, inputs: NewAsset[]): Promise<Asset[]> {
+  for (const input of inputs) {
+    if (input.bytes.byteLength === 0) throw new Error("An asset needs content.");
+    if (!input.postId && !input.brandId) throw new Error("An asset belongs to a post or a brand.");
+    if (input.postId) await requirePost(ownerId, input.postId);
+    if (input.brandId) await requireBrand(ownerId, input.brandId);
+  }
   const inDb = studioAssetStore() === "db";
   return transaction(async client => {
-    await assertRoomFor(client, ownerId, input.bytes.byteLength);
-    if (!inDb) {
-      const root = assetRoot();
-      await mkdir(root, { recursive: true, mode: 0o700 });
-      await writeFile(path.join(root, storageKey), input.bytes, { flag: "wx", mode: 0o600 });
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('studio_asset_bytes',0))");
+    await assertRoom(client, ownerId, inputs.reduce((sum, input) => sum + input.bytes.byteLength, 0));
+    const assets: Asset[] = [];
+    for (const input of inputs) {
+      const id = randomUUID();
+      const storageKey = `${id}.${EXTENSIONS[input.contentType]}`;
+      if (!inDb) {
+        const root = assetRoot();
+        await mkdir(root, { recursive: true, mode: 0o700 });
+        await writeFile(path.join(root, storageKey), input.bytes, { flag: "wx", mode: 0o600 });
+      }
+      const { rows: [row] } = await client.query(
+        "INSERT INTO studio_asset(id,owner_id,post_id,brand_id,kind,content_type,storage_key,size_bytes,sha256,meta) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *",
+        [id, ownerId, input.postId ?? null, input.brandId ?? null, input.kind, input.contentType, storageKey, input.bytes.byteLength, createHash("sha256").update(input.bytes).digest("hex"), JSON.stringify(assetMetaSchema.parse(input.meta ?? {}))],
+      );
+      if (inDb) await client.query("INSERT INTO studio_asset_blob(asset_id,owner_id,bytes) VALUES($1,$2,$3)", [id, ownerId, input.bytes]);
+      assets.push(assetFromRow(row));
     }
-    const { rows: [row] } = await client.query(
-      "INSERT INTO studio_asset(id,owner_id,post_id,brand_id,kind,content_type,storage_key,size_bytes,sha256,meta) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *",
-      [id, ownerId, input.postId ?? null, input.brandId ?? null, input.kind, input.contentType, storageKey, input.bytes.byteLength, createHash("sha256").update(input.bytes).digest("hex"), JSON.stringify(assetMetaSchema.parse(input.meta ?? {}))],
-    );
-    if (inDb) await client.query("INSERT INTO studio_asset_blob(asset_id,owner_id,bytes) VALUES($1,$2,$3)", [id, ownerId, input.bytes]);
-    return assetFromRow(row);
+    return assets;
   });
 }
 
-/** Checks both byte ceilings under one lock, so parallel writes cannot jointly pass them. Nothing stored is ever removed to make room. */
-async function assertRoomFor(client: PoolClient, ownerId: string, incoming: number) {
+/**
+ * Whether `incoming` more bytes fit under both byte ceilings. Writes call it under the asset lock, so parallel writes
+ * cannot jointly pass; callers call it without the lock to stop before paid or wasted work. Nothing stored is ever
+ * removed to make room.
+ */
+async function assertRoom(client: Queryable, ownerId: string, incoming: number) {
   const ownerCap = studioOwnerBytesCap();
-  await client.query("SELECT pg_advisory_xact_lock(hashtextextended('studio_asset_bytes',0))");
   const { rows: [used] } = await client.query<{ owner: string; total: string }>(
     "SELECT coalesce(sum(size_bytes) FILTER (WHERE owner_id=$1),0)::text AS owner, coalesce(sum(size_bytes),0)::text AS total FROM studio_asset", [ownerId]);
   if (Number(used.total) + incoming > studioTotalBytesCap()) {
@@ -399,6 +414,10 @@ async function assertRoomFor(client: PoolClient, ownerId: string, incoming: numb
     throw new AppError("owner_storage_full", `This account has used all ${Math.round(ownerCap / 1024 / 1024)} MB it has for images and slides, so Kely cannot store new ones. Everything made so far is kept.`, 409);
   }
 }
+
+export const isStorageFull = (error: unknown): error is AppError => error instanceof AppError && (error.code === "storage_full" || error.code === "owner_storage_full");
+
+export const assertAssetRoom = (ownerId: string, incoming: number) => assertRoom(pool, ownerId, incoming);
 
 export async function listAssets(ownerId: string, scope: { postId: string } | { brandId: string }): Promise<Asset[]> {
   const { rows } = "postId" in scope

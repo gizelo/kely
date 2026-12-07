@@ -48,5 +48,9 @@ services:
         value: "false"
       - key: KELY_STUDIO_RENDER_NO_SANDBOX
         value: "true"
+      - key: KELY_STUDIO_RENDER_DEADLINE_S
+        value: "180"
+      - key: KELY_STUDIO_RENDER_WARM_S
+        value: "600"
       - key: KELY_MIGRATE_ON_START
         value: "true"

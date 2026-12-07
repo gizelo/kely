@@ -9,7 +9,7 @@ Goal as of 2026-12-07 (Robert): studio runs as an ordinary online service on Ren
 - **Render Free can carry studio in the "lite" configuration below.**
   - Peak memory is 308 MiB of 512 with a 6-slide render plus a site read.
   - Startup takes 53–57 s.
-  - A 6-slide render takes 43–84 s (cold 72–84 s), too close to the 90 s render deadline. See "Open".
+  - A 6-slide render takes 43–84 s (cold 72–84 s). `render.yaml` raises the render deadline to 180 s and keeps the renderer warm for 10 minutes.
 - **Reading a site in a real browser does not fit any 512 MB plan.** It peaked at 777 MiB on 2 GB and was OOM-killed at 512 MB.
   - It also cannot run sandboxed in a plain Docker container: see "Chromium sandbox".
   - In the cloud, site reading is static fetch only (`KELY_STUDIO_SITE_RENDER=false`).
@@ -26,11 +26,10 @@ For a non-technical reader:
    - If the site has almost no text without JavaScript, Kely says it "found too little" and asks for a few facts.
 2. **Drawing the slides is slow.**
    - About 45 seconds to 1.5 minutes for a 6-slide post, against a few seconds on a paid plan.
-   - Sometimes it runs out of time and asks to try again (see "Open", render deadline).
+   - After 20 seconds the progress panel says it can take a minute or two. Locally, where slides take seconds, it never says so.
 3. **The first visit after 15 quiet minutes takes about a minute.** The free server sleeps and has to wake up.
-4. **Generated illustrations are off.** "With pictures" uses photos from the website and uploads. When there are none, the slides use Kely's drawn graphics.
-   - Caveat: with live text on and images off, a planner may still ask for a new picture. That shows a labelled placeholder (see "Open").
-5. **Each account has 40 MB for images and slides, and the beta as a whole has 600 MB.** When either is full, Kely says so plainly and stores nothing more.
+4. **Generated illustrations are off.** "With pictures" uses photos from the website and uploads. When there are none, the slides use Kely's drawn graphics. No placeholder picture ever appears on a real post.
+5. **Each guest has 40 MB for images and slides, and the beta as a whole has 600 MB.** When either is full, Kely says so plainly and stores nothing more. A full beta does not stop a new brand reading: it finishes without the site's logo and pictures. Kely also checks for room before it pays for a new slide plan, so a full account is not charged for slides it cannot keep.
 
 ## What changed
 
@@ -46,7 +45,13 @@ For a non-technical reader:
 | `src/server/studio/brand/site.ts` | `KELY_STUDIO_SITE_RENDER=false` makes reading static fetch only. Chromium starts with `chromiumEnv()`. The sandbox stays mandatory. |
 | `src/server/studio/visual/renderer.ts` | `KELY_STUDIO_RENDER_NO_SANDBOX=true` (off by default) starts the slide renderer without the sandbox and without the zygote and GPU processes. Chromium starts with `chromiumEnv()` in both modes. |
 | `migrations/028_studio_asset_blob.sql`, `029_studio_asset_blob_owner.sql` | The blob table, then its `owner_id` and the composite foreign key to `studio_asset(id, owner_id)`. 029 exists because 028 had already been applied to `kely_revival` when the reviewer asked for the owner key. Both are applied to `kely_revival`. |
-| `tests/integration/studio-foundation.test.ts` | Three tests: the db store with disk fallback and owner scoping, the per-owner ceiling, and the total ceiling. |
+| `tests/integration/studio-foundation.test.ts` | Three tests: the db store with disk fallback and owner scoping, the per-owner ceiling (now also a slide set refused whole), and the total ceiling. |
+| `src/server/studio/visual/renderer.ts`, `env.ts` (second round) | `KELY_STUDIO_RENDER_DEADLINE_S` (default 90) and `KELY_STUDIO_RENDER_WARM_S` (default 60) replace the fixed 90 s deadline and 60 s idle close. `render.yaml` sets 180 and 600. |
+| `src/components/studio/ui.tsx`, `post/edit.tsx` | `WaitPanel` takes `slow: { after, text }`. The render panel switches to "this can take a minute or two" after 20 s of the run, counted from the server's `startedAt`, so a fast host never shows it. |
+| `src/server/studio/visual/plan.ts`, `handlers.ts`, `illustration.ts`, `env.ts` | `studioNewPictures()` is true in canned mode and when image calls are live. Otherwise the planner is not offered "NEW": it gets "listed photos only", needs no image slide unless the owner chose a photo, and a plan that asks for "NEW" anyway is sent back once and then fails. With no listed photos, pictures are treated as off. `createIllustration` refuses with `illustration_off` before any call, and `fillIllustrations` drops such a slide. Canned mode is unchanged. |
+| `src/server/studio/store.ts` (second round) | `createAssets` stores several assets in one transaction against their sum (all or none); `createAsset` uses it. `assertAssetRoom` is a read-only room check, and `isStorageFull` recognises both ceiling errors. |
+| `src/server/studio/visual/handlers.ts`, `illustration.ts`, `brand/analyze.ts` | A render checks room for about 1 MB before it pays for a new plan and stores all slide PNGs at once. An illustration checks room for 1 MB before the paid image call, and a full store drops that slide like a failed picture. A brand reading on a full store finishes without the logo and site pictures, with a note. |
+| `tests/studio-visual.test.ts`, `tests/integration/studio-identity.test.ts` | The planner with "NEW" withheld; a reading on a full store. |
 | `docs/studio-architecture.md` | Contract updated for the blob table, the flags and the sandbox rule. |
 | `docs/studio-deploy.md` | Measured numbers replace the estimates. Steps done are marked. |
 
@@ -120,13 +125,22 @@ The lite build removes the launcher, esbuild, the zygotes and the GPU process.
   - That is inside the 90 s deadline, but a cold render leaves only 6–18 s on this machine, and the first build's cold render once took 91 s and once timed out at 104 s.
   - The deadline covers the render alone. A cold browser start costs about 20 s of it.
 
+**Warm window.** Memory with the renderer still open after a render was 207–216 MiB, and 164–165 MiB after it closed (both lite runs). Keeping it warm therefore costs about 45–50 MiB, which leaves about 250 MiB of the 512 for a render peak of 300. `render.yaml` sets `KELY_STUDIO_RENDER_WARM_S=600`: an owner who edits and redraws within 10 minutes skips the 20 s cold start. After 10 quiet minutes the browser closes, and after 15 Render sleeps the whole service anyway.
+
 What I tried:
 - Removing the zygote and GPU processes lowered the peak and did not slow rendering.
 - Closing the browser after each render would save about 50 MiB between renders. It would also make every render cold (+20 s), which is the wrong trade at 0.1 CPU.
 - A JS heap cap is pointless: the slide page's heap is a few MB.
 - `--single-process` was not tried: it is unsupported.
 
-**Proposal, not implemented: a cloud render deadline of 180 s.** Make it an env value, `KELY_STUDIO_RENDER_DEADLINE_S`, with 90 s kept as the default. Also keep the renderer warm for 10 minutes instead of 60 s on hosts with spare memory. That costs about 50 MiB and saves the 20 s cold start for a user making several edits.
+**Done in the second round: a cloud render deadline of 180 s** (`KELY_STUDIO_RENDER_DEADLINE_S`, default 90). **Earlier proposal:** Make it an env value, `KELY_STUDIO_RENDER_DEADLINE_S`, with 90 s kept as the default. Also keep the renderer warm for 10 minutes instead of 60 s on hosts with spare memory. That costs about 50 MiB and saves the 20 s cold start for a user making several edits.
+
+### linux/amd64
+
+Render builds amd64. The image built for `linux/amd64` under emulation on this Mac in 2 min 48 s, from a clean worktree of the committed `revival/studio` (cf7d34e). Slowest steps: `next build` 47 s, Playwright browser install 42 s. Docker reports 457 MB for it. That is Docker Desktop's stored (compressed) size, not comparable with the unpacked 1.89 GB arm64 figure.
+- The container booted in 10.7 s at 2 CPU (emulated), against an empty database with all migrations applied on start. `/api/health` answered `{"status":"ok"}`. `uname -m`: x86_64.
+- The amd64 Chromium (`chromium_headless_shell-1243`) launched unsandboxed with the lean flags and took a screenshot. The sandboxed launch failed with "Chromium sandboxing failed!", as on arm64.
+- Not measured on amd64: memory and render times. Emulation would make them meaningless.
 
 ## Chromium sandbox
 
@@ -183,7 +197,10 @@ Measured on local `kely_revival`, 2026-12-07 (35 posts, 31 brands, all assets ke
 
 - Both count every asset kind.
 - The existing 200 MB upload limit per account stays.
-- An upload is refused at once. A render or analysis that hits a ceiling fails that step with the same message.
+- An upload is refused at once.
+- A render checks room for about 1 MB before planning, which is the paid step. It then stores all slide PNGs in one transaction or none, so a refused render leaves nothing half-stored.
+- An illustration checks room for 1 MB before the paid image call.
+- A brand reading on a full store finishes without a new logo (an existing one is kept) and without the site pictures that no longer fit. The reason goes into the analysis notes; see "Open" on notes.
 
 **Nothing is pruned.** The project rules forbid deleting data without Robert's "да", and the contract says nothing is deleted. Proposed pruning order if he agrees:
 1. Slide PNGs of superseded renders (not in the post's current `slides.assetIds`). They can be rendered again.
@@ -211,7 +228,7 @@ Never uploads, logos or the current render. Exports need nothing: they are not s
 
 - Generated images need `KELY_STUDIO_LIVE=true` **and** `KELY_STUDIO_IMAGES_LIVE=true`. `render.yaml` sets neither, so the cloud draws none.
 - "With pictures" places site pictures and uploads. Without either, the planner uses type and code-drawn graphics.
-- **Gap, open:** in live text mode with images off, the planner is still told it may ask for a new picture (`plan.ts:145`), and `fillIllustrations` then stores the labelled "[Canned] illustration placeholder". A live post would show it. See "Open".
+- **Closed in the second round:** in live text mode with images off, the planner is still told it may ask for a new picture (`plan.ts:145`), and `fillIllustrations` then stores the labelled "[Canned] illustration placeholder". A live post would show it. See "Open".
 
 ## What Robert sets
 
@@ -236,9 +253,21 @@ Service settings and environment. `render.yaml` declares them, but the existing 
 | `KELY_STUDIO_LIVE` | `false` for the first deploy and smoke test, then `true` |
 | `OPENAI_API_KEY` | A dedicated project key with a monthly budget (secret) |
 | `KELY_STUDIO_SPEND_CAP_USD` | His decision. The cloud and the local database each keep their own ledger, so the two caps together must stay under the prepaid balance. |
-| `KELY_STUDIO_GUEST`, `KELY_STUDIO_OWNER_CAP_USD` | From the `guest-access` work: `true` and a small per-owner cap if guests are wanted |
+| `KELY_STUDIO_RENDER_DEADLINE_S` / `KELY_STUDIO_RENDER_WARM_S` | `180` / `600` |
+| `KELY_STUDIO_GUEST` | `false` for the first boot; `true` in the last step below |
+| `KELY_STUDIO_OWNER_CAP_USD` | Set it before guests go on, e.g. `0.5` (the guest-mode default). In guest mode it applies to Robert's own account too, unless he sets it higher. |
 
 Do not set `KELY_STUDIO_IMAGES_LIVE`.
+
+**Decision: the first cloud boot runs with `KELY_STUDIO_GUEST=false`.** With guests on, anyone with the link gets an account, and canned mode would show them labelled sample text. Turning it on is the step that lets other people spend the balance, so it comes last.
+
+**Switch-on order:**
+1. **Deploy canned.** Use `KELY_STUDIO_LIVE=false` and `KELY_STUDIO_GUEST=false`, with the other values in the table. The first boot applies migrations 019–029 (see "On Neon").
+2. **Create Robert's account.** Cloud email sign-up is closed, and Render Free has no shell. Run `operator:access create` from his own machine with `KELY_DATABASE_URL` set to the Neon URL: `node --import tsx scripts/operator-access.ts create --email … --name … --passwordFile … --commandKey …`. That writes to the cloud database, so it needs his "да".
+3. **Smoke test, canned.** Sign in. Read a brand site, write an idea, answer the questions, choose a version and render. Check that the render panel shows its elapsed time and, after 20 s, "this can take a minute or two". Export PNG, PDF and ZIP. Then restart the service in the dashboard and download again: the files must survive, because they are stored in Postgres.
+4. **Go live.** Set `OPENAI_API_KEY`, `KELY_STUDIO_SPEND_CAP_USD` (split against the local cap) and `KELY_STUDIO_LIVE=true`, then redeploy. Run one real post. Compare `GET /api/studio/spend` with the OpenAI dashboard. Expected spend is a few cents.
+5. **Open to guests.** Set `KELY_STUDIO_OWNER_CAP_USD` and `KELY_STUDIO_GUEST=true`, then redeploy. Open the link in a private window: the landing's site field must lead straight to the brand reading with no account screen.
+6. **Rollback at any point:** `KELY_STUDIO_GUEST=false` closes new guests. `KELY_STUDIO_LIVE=false` stops spending.
 
 - **Service name:** `render.yaml` says `name: kely-beta`, but the live service is `kely-beta-gizelo`. If the Blueprint is ever synced, rename one of them first, or Render may create a second service. **Unverified.**
 - **`preDeployCommand`:** stays in `render.yaml`. It does nothing on Free. On a paid plan it runs too, and the start-time migration then finds nothing to do.
@@ -272,31 +301,36 @@ Do not set `KELY_STUDIO_IMAGES_LIVE`.
   - contract rows.
   - Then the byte ceilings: the plainer messages above; the total-ceiling test no longer depends on earlier tests (checked by running it alone); `KELY_STUDIO_OWNER_MAX_MB` removed from `render.yaml`, which had given signed-in accounts 40 MB against the contract's 200 MB of uploads; the contract now describes both ceilings. Its three caller findings are open item 3.
   - Left as is: the TOAST comment in 028 omits SVG and text. 028 is applied, and a migration for a comment is not worth it.
+- **Second round** (deadline, warm window, progress copy, "NEW" withheld, room checks), in the main checkout on top of commit cf7d34e:
+  - `verify.sh --integration`: `tsc` clean, unit tests 250/250, studio integration tests 26/26.
+  - The touched test files run on their own: 24/24, including the full-store reading and the slide set refused whole.
+  - amd64 build and boot as above.
+  - `studio-reviewer` found no blocking issues. Applied:
+    - in listed-only mode the plan repair no longer suggests "NEW";
+    - a placeholder illustration made in canned mode is never offered to a live plan;
+    - a re-read on a full store keeps the existing logo instead of dropping it;
+    - the contract and `createIllustration` comment are updated for `illustration_off`;
+    - the `WaitPanel` comment is folded into one block.
+    Re-run after the fixes: `tsc` clean, 250/250, 26/26.
 - **Not verified:**
-  - a linux/amd64 build (Render builds amd64);
+  - the second-round code in a container: the image was not rebuilt, and the warm-window cost comes from the earlier lite runs;
+  - the render progress copy in a browser;
   - anything on Render itself;
   - a live model run;
   - the `--checks-only` start path with the worker on, which keeps the old launcher.
 
 ## Open
 
-1. **Render deadline at 0.1 CPU.** Cold renders took 72–91 s against 90 s, and one timed out. Proposal: `KELY_STUDIO_RENDER_DEADLINE_S` (cloud 180) and a longer warm window. Not implemented. It needs Robert's choice, and the UI's progress copy should say it may take a minute or two.
-2. **Illustration placeholder in live mode.** When images are not live, the planner must not offer "NEW" (`visual/plan.ts`, `visual/handlers.ts`). This is not in this session's files.
-3. **What a ceiling hit costs, by caller** (from `studio-reviewer`; the fixes are in files this session does not own):
-   - **Paid illustration thrown away** (`visual/illustration.ts:77-82`, `visual/handlers.ts:132`). The image model is paid and settled before `createAsset` checks room. An owner at the ceiling loses about $0.035 per picture, and the render fails. Fix: check room before calling the model. **Must fix before images go live.**
-   - **Half-stored slides** (`visual/handlers.ts:101-104`). Each PNG is stored separately. At the ceiling, slides 1–3 of 6 stay stored, unreferenced and counted. Each retry adds more, and a replan is paid again. Fix: check room for all PNGs at once before storing any.
-   - **The logo stops the analysis** (`brand/analyze.ts:54,228`). `chooseLogo` has no fallback, so once the beta is full a new guest's reading fails at "pictures" before any model call. Site images already fall back with a note. Decide fail or degrade on purpose.
-   A read-only room check exported from `store.ts` would serve all three; it is not added here, because nothing in this change would call it.
-4. **Pruning** (order above) needs Robert's "да".
-5. **Playwright 1.63 → 1.65.** Not done here (dependency moves only). Site reading in the cloud is static-only now, which lowers the urgency.
-6. **Sandbox on Render, image size limits and keep-alive policy:** unverified until a first deploy.
-7. **`KELY_STUDIO_GUEST` and `KELY_STUDIO_OWNER_CAP_USD`** in `render.yaml` depend on the `guest-access` change landing in the same commit.
+1. **Notes from a brand reading are not shown anywhere in the interface.** They go only into the `brand_analyzed` event, both the new storage-full note and the existing "Images from the site could not be collected". The owner of a full beta sees a brand without pictures and no reason. One line on the brand check screen would fix it.
+2. **The room checks before paid work use fixed reserves** (1 MB for a slide set, 1 MB for an illustration). An owner within 1 MB of the ceiling is refused a plan that might have fitted. The alternative is paying and then failing.
+3. **Pruning** (order above) needs Robert's "да".
+4. **A post rendered in canned mode keeps its placeholder on a re-render without a new plan** (a look change or a retry), even after the server goes live. Such a post stays labelled canned. "Plan again" removes the placeholder.
+5. **Disk store only:** if one PNG of a slide set fails to insert, the files already written stay on disk unreferenced. They do not count toward the ceilings, and the cloud uses the Postgres store.
+6. **Playwright 1.63 → 1.65.** Not done here (dependency moves only). Site reading in the cloud is static-only now, which lowers the urgency.
+7. **Sandbox on Render, image size limits and keep-alive policy:** unverified until a first deploy.
 
 ## Files for the commit
 
-`Dockerfile`, `.dockerignore`, `render.yaml`, `package.json`, `pnpm-lock.yaml`, `scripts/cloud-start.ts`, `migrations/028_studio_asset_blob.sql`, `migrations/029_studio_asset_blob_owner.sql`, `src/server/studio/store.ts`, `src/server/studio/brand/site.ts`, `src/server/studio/visual/renderer.ts`, `tests/integration/studio-foundation.test.ts`, `docs/studio-deploy.md`, `docs/studio-reports/deploy-shell.md`.
+The first round is committed in cf7d34e. The second round, uncommitted:
 
-Shared with `guest-access`:
-- `src/server/studio/env.ts`: the asset-store, byte-ceiling, site-render, no-sandbox and `chromiumEnv` functions are this change; the guest and owner-cap functions are theirs.
-- `docs/studio-architecture.md`: the data table row, the store line and the Chromium paragraph are this change; the Access section is theirs.
-
+`render.yaml`, `src/server/studio/env.ts`, `src/server/studio/store.ts`, `src/server/studio/visual/renderer.ts`, `src/server/studio/visual/plan.ts`, `src/server/studio/visual/handlers.ts`, `src/server/studio/visual/illustration.ts`, `src/server/studio/brand/analyze.ts`, `src/components/studio/ui.tsx`, `src/components/studio/post/edit.tsx`, `tests/studio-visual.test.ts`, `tests/integration/studio-foundation.test.ts`, `tests/integration/studio-identity.test.ts`, `docs/studio-architecture.md`, `docs/studio-deploy.md`, `docs/studio-reports/deploy-shell.md`.

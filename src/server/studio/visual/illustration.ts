@@ -5,7 +5,8 @@ import type { StudioUser } from "../background";
 import { oneLine, prepareImage } from "../media/images";
 import { callImageModel, imageQuote } from "../openai";
 import { illustrationStyleLine } from "../brand/post-style";
-import { appendEvent, createAsset, postView, requireBrand, requirePost } from "../store";
+import { studioNewPictures } from "../env";
+import { appendEvent, assertAssetRoom, createAsset, postView, requireBrand, requirePost } from "../store";
 import { CANNED } from "./canned";
 import { FALLBACK_KIT } from "./tokens";
 
@@ -16,6 +17,9 @@ const MOTIF_SUBJECT: Record<SlideMotif, string> = {
   orbit: "abstract spheres in orbit around a centre",
   spark: "an abstract burst of light from one point",
 };
+
+// A stored illustration is a 1536×1024 JPEG, well under this; the room check runs before the paid call, when its size is unknown.
+const ILLUSTRATION_ROOM_BYTES = 1024 * 1024;
 
 const cleanSubject = (value: string) => oneLine(value.replace(/["<>{}[\]]/gu, " ")).slice(0, 120);
 
@@ -69,11 +73,13 @@ export async function illustrationQuote(user: StudioUser, postId: string): Promi
 }
 
 /**
- * One illustration through the spend guard (a labelled placeholder unless image calls are live), stored as a
+ * One illustration through the spend guard (a labelled placeholder in canned mode; refused with live text and images off), stored as a
  * post-scoped asset the planner and renderer treat like a photo.
  */
 export async function createIllustration(ownerId: string, postId: string, brand: Pick<Brand, "kit">, look: LookId, subject: string, step = "illustration"): Promise<{ asset: Asset; costUsd: number; canned: boolean }> {
   const clean = cleanSubject(subject) || MOTIF_SUBJECT.grid;
+  if (!studioNewPictures()) throw new AppError("illustration_off", "Generated pictures are switched off here, so Kely uses your photos and draws its own graphics.", 409);
+  await assertAssetRoom(ownerId, ILLUSTRATION_ROOM_BYTES);
   const result = await callImageModel({ step, prompt: illustrationPrompt(brand.kit, look, clean), ownerId, postId, canned: () => cannedIllustration(brand.kit, clean) });
   const prepared = await prepareImage(result.bytes, "photo").catch(() => { throw new AppError("model_invalid_output", "The illustration could not be read as an image."); });
   const asset = await createAsset(ownerId, {

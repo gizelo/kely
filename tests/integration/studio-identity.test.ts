@@ -86,3 +86,22 @@ test("a name typed at creation survives the first reading of the site, which sti
   assert.equal(after.language, "de");
   assert.deepEqual([after.kit?.origin?.name, after.kit?.origin?.language], ["user", "site"]);
 });
+
+test("a reading on a full store finishes without the site's logo and says why", async () => {
+  const ownerId = await owner();
+  const website = "https://acme-full.example/";
+  const brand = await store.createBrand(ownerId, shared.createBrandRequestSchema.parse({ name: "Acme Dental", website }));
+  await store.updateBrand(ownerId, brand.id, { status: "analyzing" });
+  const site = { ...reading(website, { lang: "de", siteName: "Acme", title: "Acme", logoAlt: "" }, GERMAN), logos: [{ kind: "svg" as const, svg: '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#123456"/></svg>' }] };
+  process.env.KELY_STUDIO_TOTAL_MAX_MB = String(1 / 1024 / 1024);
+  try {
+    await analyze.runAnalysis(ownerId, brand.id, { readSite: async () => site });
+  } finally {
+    delete process.env.KELY_STUDIO_TOTAL_MAX_MB;
+  }
+  assert.equal((await store.requireBrand(ownerId, brand.id)).status, "review");
+  assert.equal((await store.listAssets(ownerId, { brandId: brand.id })).length, 0);
+  const analyzed = (await store.listEvents(ownerId, { brandId: brand.id })).find(event => event.type === "brand_analyzed");
+  const notes = (analyzed?.payload.notes ?? []) as string[];
+  assert.ok(notes.some(note => note.startsWith("Kely kept no new logo")), JSON.stringify(notes));
+});

@@ -6,7 +6,7 @@ Analysis of 2026-11-19. Nothing was deployed, migrated or changed in the cloud. 
 
 Measured and partly built since this analysis; details in `docs/studio-reports/deploy-shell.md`. Where that report and this file disagree, the report is newer.
 
-- **Render Free can carry studio in a "lite" configuration.** Next.js plus a 6-slide render peaked at 298–308 MiB of 512 at 0.1 CPU. Cold renders take 72–84 s, too close to the 90 s render deadline. Idle use is 62–64 MiB.
+- **Render Free can carry studio in a "lite" configuration.** Next.js plus a 6-slide render peaked at 298–308 MiB of 512 at 0.1 CPU. Cold renders take 72–84 s, so `render.yaml` raises the render deadline to 180 s and keeps the renderer warm for 10 minutes (about 45–50 MiB). Idle use is 62–64 MiB.
 - **Site reading in a browser does not fit 512 MB** (OOM-killed at 0.5 CPU, 777 MiB on 2 GB). In the cloud it is static fetch only (`KELY_STUDIO_SITE_RENDER=false`).
 - **The Chromium sandbox does not start under Docker's default seccomp profile**, so section 1 item 4 does not hold as written. Site reading stays sandbox-only. Only the slide renderer may run unsandboxed, behind `KELY_STUDIO_RENDER_NO_SANDBOX=true`.
 - **Asset bytes go to Postgres** (`KELY_STUDIO_ASSET_STORE=db`, migrations 028 and 029), with a 600 MB total and a per-owner byte ceiling, instead of Supabase Storage. A measured post averages 0.70 MB, not 10–20 MB: exports are built on request and never stored.

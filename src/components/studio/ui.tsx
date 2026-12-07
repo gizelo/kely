@@ -77,13 +77,15 @@ export type Stage = { label: string; state?: "done" | "now" | "todo" };
 /**
  * The honest wait: what Kely does, how long it usually takes, the elapsed time since the run started (recorded on the
  * server, so it survives a reload), and that the owner may leave. Stages are marked done or current only from the record.
+ * `slow` replaces `usually` once the run has taken `after` seconds, so the longer estimate appears only when it is true.
  */
-export function WaitPanel({ title, usually, since, stages, leave, children }: { title: string; usually: string; since: number | null; stages: Stage[]; leave: string; children?: ReactNode }) {
+export function WaitPanel({ title, usually, slow, since, stages, leave, children }: { title: string; usually: string; slow?: { after: number; text: string }; since: number | null; stages: Stage[]; leave: string; children?: ReactNode }) {
   const elapsed = useElapsed(since);
+  const expected = slow && elapsed !== null && elapsed >= slow.after ? slow.text : usually;
   const notify = useNotificationOffer();
   return (
     <div className="k-wait" role="status">
-      <div className="k-wait-head"><span>— {title}</span><span className="k-wait-time" suppressHydrationWarning>{elapsed === null ? usually : `${clock(elapsed)} · ${usually}`}</span></div>
+      <div className="k-wait-head"><span>— {title}</span><span className="k-wait-time" suppressHydrationWarning>{elapsed === null ? expected : `${clock(elapsed)} · ${expected}`}</span></div>
       <ol className="k-stages">
         {stages.map(stage => <li key={stage.label} className={stage.state ?? "todo"}>{stage.label}</li>)}
       </ol>
