@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { config } from "../src/server/config";
 import { pool } from "../src/server/db";
+import { pruneUnreachableGuestsLogged } from "../src/server/studio/retention";
 import { assertSchemaReady } from "./lib/schema-ready";
 
 // Startup checks for the cloud image; its start command then execs Next.js, so no launcher process stays in memory.
@@ -18,6 +19,7 @@ async function main() {
   }
   startupStage = "schema readiness";
   await assertSchemaReady(pool);
+  await pruneUnreachableGuestsLogged();
   const port = Number(process.env.PORT ?? 10000);
   if (!Number.isSafeInteger(port) || port < 1024 || port > 65535) throw new Error("Invalid web port.");
   console.log("Kely cloud startup checks are complete.");

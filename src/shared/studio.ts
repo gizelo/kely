@@ -669,7 +669,9 @@ export const listPostsQuerySchema = z.object({ brandId: id.optional() }).strict(
 
 // ---------- HTTP responses ----------
 
-export type BrandResponse = { brand: Brand };
+/** A brand as one brand's endpoints return it: `readingNotes` are what the latest analysis could not do, in the owner's words. */
+export type BrandView = Brand & { readingNotes: string[] };
+export type BrandResponse = { brand: BrandView };
 export type BrandListResponse = { brands: Brand[] };
 export type PostResponse = { post: PostView };
 export type PostListResponse = { posts: Post[] };

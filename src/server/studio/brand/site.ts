@@ -24,7 +24,18 @@ const UNWIND_MS = 5_000;
 const QUEUE_WAIT_MS = 300_000;
 const ROUTED_BYTES = 30 * 1024 * 1024;
 const ROUTED_FETCHES = 8;
-const STOPPED_EARLY = "Stopped early to stay within the time limit.";
+const STOPPED_EARLY = "Kely stopped reading early to stay within its time limit, so some pages were left out.";
+const OVER_BUDGET = "The site sent more than Kely reads in one analysis, so some of its files were skipped.";
+
+/**
+ * The reading notes an owner sees. Notes about single pages (an HTTP status, a path that failed to render) stay in the
+ * analysis event for diagnosis and reach the owner as one plain sentence.
+ */
+export function siteNotesForOwner(notes: string[]): string[] {
+  const general = [STOPPED_EARLY, OVER_BUDGET];
+  const kept = general.filter(note => notes.includes(note));
+  return notes.some(note => !general.includes(note)) ? ["Kely could not open some pages of your site; it read the rest.", ...kept] : kept;
+}
 
 // One site read at a time per process; on globalThis so a dev-server hot reload keeps the same queue.
 const siteReads: Slots = ((globalThis as { __kelyStudioSiteReads?: Slots }).__kelyStudioSiteReads ??= new Slots(1));
@@ -248,8 +259,7 @@ class SiteBrowser {
   }
 
   private noteOverBudget() {
-    const note = "The site sent more than Kely reads in one analysis, so some of its files were skipped.";
-    if (!this.notes.includes(note)) this.notes.push(note);
+    if (!this.notes.includes(OVER_BUDGET)) this.notes.push(OVER_BUDGET);
   }
 
   private async handle(route: Route) {

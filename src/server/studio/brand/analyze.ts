@@ -13,7 +13,7 @@ import { buildKit } from "./kit";
 import { SafeFetcher } from "./net";
 import { briefMessages, briefOutputSchema, factsMessages, factsOutputSchema, promptPages, type BriefOutput } from "./prompts";
 import { phrasesFoundIn, verifyFacts, type CandidateFact } from "./quotes";
-import { fetchImage, readSite, type ImageCandidate, type LogoCandidate, type SiteReading } from "./site";
+import { fetchImage, readSite, siteNotesForOwner, type ImageCandidate, type LogoCandidate, type SiteReading } from "./site";
 
 const MAX_SITE_FACTS = 12;
 const MIN_FACTS = 3;
@@ -220,6 +220,9 @@ export async function runAnalysis(ownerId: string, brandId: string, options: { r
 
   // Settled before any prompt is written, because facts, brief and image descriptions are all in the brand's language.
   // Kept in memory until the analysis succeeds: a reading too thin to analyse (a bot check, say) must not rename the brand.
+  const ownerNotes = siteNotesForOwner(reading?.notes ?? []);
+  const note = (text: string) => { reading?.notes.push(text); ownerNotes.push(text); };
+
   const original = brand;
   const owners = identityOrigin(original);
   brand = { ...brand, ...resolveIdentity(original, reading) };
@@ -230,7 +233,7 @@ export async function runAnalysis(ownerId: string, brandId: string, options: { r
   const logo = await chooseLogo(ownerId, brandId, reading?.logos ?? []).catch(error => {
     if (!isStorageFull(error)) throw error;
     storageFull = error;
-    reading?.notes.push(`Kely kept no new logo or pictures from the site. ${error.message}`);
+    note(`Kely kept no new logo or pictures from the site. ${error.message}`);
     const kept = original.kit?.logo.assetId;
     return kept ? { assetId: kept, lightOnly: original.kit!.logo.lightOnly, origin: original.kit!.origin?.logo === "upload" ? "upload" as const : "site" as const } : null;
   });
@@ -238,25 +241,25 @@ export async function runAnalysis(ownerId: string, brandId: string, options: { r
   const kit = await refreshPostStyle(ownerId, brandId, siteKit, brand.kit).catch(error => {
     if (error instanceof StaleRun) throw error;
     logFailure("reading the published posts", { step: "analyze", brandId }, error);
-    reading?.notes.push("Kely could not read your published posts this time; the look comes from the site.");
+    note("Kely could not read your published posts this time; the look comes from the site.");
     return siteKit;
   });
   const siteImages = reading?.images.length && !storageFull
     ? await collectSiteImages(ownerId, brand, reading.home, reading.images, logo?.assetId ?? null).catch(error => {
       if (error instanceof StaleRun) throw error;
       if (isStorageFull(error)) {
-        reading!.notes.push(`Kely could not keep all the pictures from the site. ${error.message}`);
+        note(`Kely could not keep all the pictures from the site. ${error.message}`);
         return [];
       }
       logFailure("collecting site images", { step: "analyze", brandId }, error);
-      reading!.notes.push("Images from the site could not be collected.");
+      note("Kely could not collect the pictures from your site.");
       return [];
     })
     : [];
   const described = await describeSiteImages(ownerId, brand, await listAssets(ownerId, { brandId })).catch(error => {
     if (error instanceof StaleRun) throw error;
     logFailure("describing site images", { step: "analyze", brandId }, error);
-    reading?.notes.push("Kely could not look at the site images; their labels come from the page text.");
+    note("Kely could not look at the site images; their labels come from the page text.");
     return 0;
   });
 
@@ -283,7 +286,7 @@ export async function runAnalysis(ownerId: string, brandId: string, options: { r
   }
 
   const facts = numberFacts(siteFacts, userFacts);
-  const summary = { canned, siteImages: siteImages.length, imagesDescribed: described, imageCandidates: reading?.images.length ?? 0, pages: pages.length, rendered: pages.filter(page => page.via === "rendered").length, proposed, verified: siteFacts.length, userFacts: userFacts.length, notes: reading?.notes ?? [] };
+  const summary = { canned, siteImages: siteImages.length, imagesDescribed: described, imageCandidates: reading?.images.length ?? 0, pages: pages.length, rendered: pages.filter(page => page.via === "rendered").length, proposed, verified: siteFacts.length, userFacts: userFacts.length, notes: reading?.notes ?? [], ownerNotes };
   if (facts.length < MIN_FACTS) {
     // A confirmed brand keeps what it had when a re-read finds too little.
     if (!options.keepOnShortfall) {

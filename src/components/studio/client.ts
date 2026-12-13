@@ -1,5 +1,5 @@
 import type {
-  AnalyzeBrandRequest, Answer, Asset, AssetResponse, BrandResponse, BrandListResponse, CreateBrandRequest, CreatePostRequest, ExportFormat,
+  AnalyzeBrandRequest, Answer, Asset, AssetResponse, Brand, BrandResponse, BrandListResponse, CreateBrandRequest, CreatePostRequest, ExportFormat,
   PostJob, PostListResponse, PostStyle, PostResponse, RenderRequest, UpdateAssetRequest, UpdateBrandRequest,
 } from "../../shared/studio";
 
@@ -56,7 +56,7 @@ export const api = {
   startGuest: () => send<unknown>("POST", "/api/auth/sign-in/anonymous", {}),
 
   listBrands: () => send<BrandListResponse>("GET", studio("brands")),
-  createBrand: (input: CreateBrandRequest) => send<BrandResponse>("POST", studio("brands"), input),
+  createBrand: (input: CreateBrandRequest) => send<{ brand: Brand }>("POST", studio("brands"), input),
   getBrand: (brandId: string) => send<BrandResponse>("GET", studio(`brands/${brandId}`)),
   updateBrand: (brandId: string, input: UpdateBrandRequest) => send<BrandResponse>("PATCH", studio(`brands/${brandId}`), input),
   analyzeBrand: (brandId: string, input: AnalyzeBrandRequest = {}) => send<BrandResponse>("POST", studio(`brands/${brandId}/analyze`), input),
