@@ -119,7 +119,7 @@ export function Landing() {
         <div className="l-in l-two">
           <div className="s-stack" style={{ gap: 18 }}>
             <h2 id="ai-title" className="l-h2">Why it doesn&apos;t read like AI.</h2>
-            <p className="ui-body muted">Since 30 July 2026 LinkedIn lets readers mark a post &ldquo;Seems like AI slop&rdquo;, and marked posts are shown less. Generic text now costs reach.</p>
+            <p className="ui-body muted">Since 30 July 2026 LinkedIn lets readers mark a post &ldquo;Seems like AI slop&rdquo;, and counts those marks among its signals for showing a post to fewer people. Generic text now costs reach.</p>
             <ul className="ui-body" style={{ margin: 0, paddingLeft: 20, display: "flex", flexDirection: "column", gap: 10 }}>
               <li>Every fact comes from your answers or your site, and Kely shows which.</li>
               <li>Kely cuts stock phrases before you see the draft.</li>
