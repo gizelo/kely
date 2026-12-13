@@ -1,7 +1,7 @@
-import type { AnalyzeBrandRequest, Asset, AssetResponse, Brand, BrandKit, BrandResponse, BrandStatus, UpdateAssetRequest, UpdateBrandRequest } from "../../../shared/studio";
+import type { AnalyzeBrandRequest, Asset, AssetResponse, Brand, BrandKit, BrandResponse, BrandStatus, BrandView, UpdateAssetRequest, UpdateBrandRequest } from "../../../shared/studio";
 import { AppError, requireCondition } from "../../errors";
 import { newRunId, runBrandStepInBackground, startableFrom, startProgress, type StudioUser } from "../background";
-import { appendEvent, brandView, createAsset, getAsset, listAssets, requireBrand, updateAssetMeta, updateBrand } from "../store";
+import { appendEvent, brandView, createAsset, getAsset, listAssets, requireBrand, updateAssetMeta, updateBrand, withReadingNotes } from "../store";
 import { runAnalysis, withStyle } from "./analyze";
 import { identityOrigin } from "./identity";
 import { buildKit } from "./kit";
@@ -58,12 +58,12 @@ export async function updateBrandDetails(user: StudioUser, brandId: string, inpu
   const kit = ownedIdentity(current, patch);
   const brand = await updateBrand(user.id, brandId, { ...patch, ...(kit ? { kit } : {}), ...(confirm ? { status: "ready" as const } : {}) }, from);
   if (confirm) await appendEvent(user.id, { brandId, type: "brand_confirmed", payload: { canned: brand.canned } });
-  return { brand };
+  return { brand: await withReadingNotes(user.id, brand) };
 }
 
 const LIMITS: Record<ImagePurpose, number> = { logo: 5, photo: 12 };
 
-export type BrandAssetResponse = { asset: Asset; brand: Brand };
+export type BrandAssetResponse = { asset: Asset; brand: BrandView };
 
 /**
  * POST /api/studio/brands/:id/assets, multipart with `kind` (logo or photo) and `file`. The file is checked by
@@ -90,7 +90,7 @@ export async function uploadBrandAsset(user: StudioUser, brandId: string, reques
       .catch(error => { if (error instanceof AppError && error.code === "invalid_state") return brand; throw error; });
   }
   await appendEvent(user.id, { brandId, type: "brand_asset_uploaded", payload: { kind, assetId: asset.id, contentType: asset.contentType, width: prepared.width, height: prepared.height } });
-  return { asset, brand: updated };
+  return { asset, brand: await withReadingNotes(user.id, updated) };
 }
 
 /**

@@ -1,4 +1,4 @@
-import { brandStyle, gapsIn as sharedGaps, isAnswered, type Angle, type Asset, type Brand, type BrandFact, type BrandStyle, type CritiqueSpan, type Draft, type Post, type PostView, type Question, type Variant } from "../../shared/studio";
+import { brandStyle, gapsIn as sharedGaps, isAnswered, type Angle, type Asset, type Brand, type BrandFact, type BrandView, type BrandStyle, type CritiqueSpan, type Draft, type Post, type PostView, type Question, type Variant } from "../../shared/studio";
 
 /**
  * What the screens use from a post. Pages map the server view into this shape before it reaches the browser, so the
@@ -15,7 +15,7 @@ export type PostVM = Pick<Post, "id" | "brandId" | "platform" | "job" | "jobInfe
   assets: AssetVM[];
 };
 export type PostRowVM = Pick<Post, "id" | "idea" | "title" | "platform" | "status" | "questions" | "answers" | "error" | "progress" | "createdAt" | "updatedAt">;
-export type BrandVM = Omit<Brand, "examples"> & { exampleCount: number; voiceSample: string | null };
+export type BrandVM = Omit<BrandView, "examples"> & { exampleCount: number; voiceSample: string | null };
 
 export function toPostVM(post: PostView): PostVM {
   return {
@@ -42,7 +42,7 @@ export const toPostRowVM = (post: Post): PostRowVM => ({
 export type BrandForPost = { id: string; name: string; facts: BrandFact[]; style: BrandStyle };
 export const brandForPost = (brand: Pick<Brand, "id" | "name" | "facts" | "language" | "kit">): BrandForPost => ({ id: brand.id, name: brand.name, facts: brand.facts, style: brandStyle(brand) });
 
-export function toBrandVM(brand: Brand): BrandVM {
+export function toBrandVM(brand: BrandView): BrandVM {
   const { examples, ...rest } = brand;
   const sample = examples.find(example => example.text.trim())?.text.trim() ?? null;
   return { ...rest, exampleCount: examples.length, voiceSample: sample ? firstSentences(sample, 220) : null };

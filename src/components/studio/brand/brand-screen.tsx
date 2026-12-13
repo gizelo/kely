@@ -204,6 +204,7 @@ function BrandCheck({ brand, assets }: { brand: BrandVM; assets: AssetVM[] }) {
           <ImageGrid assets={shown} onToggle={asset => setHidden(current => ({ ...current, [asset.id]: !asset.meta.hidden }))} />
           {brandImages(assets).some(asset => asset.meta.hiddenBy === "model") && <p className="ui-small muted">Pictures I kept off look like stock or decoration. I won&apos;t put them on slides unless you say so.</p>}
         </div>
+        <ReadingNotes notes={brand.readingNotes} host={host} divided />
       </section>
       {error && <InlineError title="That didn't save.">{error}</InlineError>}
       <div className="k-actionbar-dock">
@@ -289,6 +290,7 @@ function BrandPage({ brand, assets, onBrand, onAssets }: { brand: BrandVM; asset
       </div>
       {failedRead && <InlineError title={`I couldn't read ${host || "the site"} this time.`}>{errorDetail(brand.error)} Your facts, voice and pictures are as they were. <button type="button" className="k-link" onClick={() => void readAgain()}>Try again</button></InlineError>}
       {error && <InlineError title="That didn't save.">{error}</InlineError>}
+      <ReadingNotes notes={brand.readingNotes} host={host} />
 
       <section className="s-sheet s-stack" style={{ gap: 18 }} aria-labelledby="voice-title">
         <h2 id="voice-title" className="s-section-title">How posts sound</h2>
@@ -336,6 +338,19 @@ function BrandPage({ brand, assets, onBrand, onAssets }: { brand: BrandVM; asset
       </section>
       <PublishedPosts brandId={brand.id} look={brand.kit?.look ?? "editorial"} onBrandChanged={() => void api.getBrand(brand.id).then(next => onBrand(toBrandVM(next.brand))).catch(() => undefined)} />
       <Toast message={toast} onDone={clearToast} />
+    </>
+  );
+}
+
+function ReadingNotes({ notes, host, divided }: { notes: string[]; host: string; divided?: boolean }) {
+  if (!notes.length) return null;
+  return (
+    <>
+      {divided && <hr className="s-hr" />}
+      <div className="s-stack" style={{ gap: 6 }} role="note" aria-label="Notes from the last reading">
+        <span className="caption muted">{host ? `Notes from reading ${host}` : "Notes from reading"}</span>
+        {notes.map(note => <p key={note} className="ui-small muted">{note}</p>)}
+      </div>
     </>
   );
 }

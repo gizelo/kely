@@ -6,6 +6,7 @@ import { accessRateKey, clientRateKey, enforceRateLimit } from "@/server/rate-li
 import { AppError } from "@/server/errors";
 import { studioGuestEnabled, studioSignupEnabled } from "@/server/studio/env";
 import { grantGuest, guestClientKey } from "@/server/studio/guest";
+import { pruneUnreachableGuestsOccasionally } from "@/server/studio/retention";
 
 const handlers = toNextJsHandler(auth);
 
@@ -36,6 +37,7 @@ async function startGuest(request: Request) {
   try {
     if (await auth.api.getSession({ headers: request.headers })) return Response.json({ existing: true });
     await grantGuest(guestClientKey(request));
+    pruneUnreachableGuestsOccasionally();
     // The endpoint takes no input, so the visitor's body is never read.
     const headers = new Headers(request.headers);
     headers.delete("content-length");

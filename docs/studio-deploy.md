@@ -48,6 +48,7 @@ The other studio flags stay unset in the cloud: `KELY_STUDIO_IMAGES_LIVE` (gener
 - No generated illustrations: "With pictures" uses site photos and uploads, otherwise drawn graphics.
 - Each guest has 40 MB of images and slides and USD 0.5 of model spend; the whole beta has 600 MB and USD 5. At most 5 new guests per client address and 60 in total per hour.
 - A guest's work is reachable from the same browser for 7 days after the last visit.
+- Once a guest's session has expired, its images, slides and exports are deleted so the 600 MB fill only with reachable work (`retention.ts`: at start, then at most hourly on a new guest; the log line "Studio freed the stored bytes of unreachable guests." gives the counts). Its texts and spend rows stay.
 - Neon Free: 1 GB of storage and 100 compute hours a month; the database scales to zero when idle.
 
 ## Before wider exposure

@@ -9,7 +9,7 @@ import {
   angleSchema, answerSchema, assetMetaSchema, assetSchema, brandBriefSchema, brandExampleSchema, brandFactSchema, brandKitSchema, brandSchema,
   critiqueSpanSchema, draftSchema, eventSchema, postSchema, questionSchema, slidePlanSchema, stepErrorSchema, stepProgressSchema, variantSchema,
   type Angle, type Answer, type Asset, type AssetContentType, type AssetKind, type AssetMeta, type Brand, type BrandBrief,
-  type BrandExample, type BrandFact, type BrandKit, type BrandStatus, type CritiqueSpan, type Draft, type Language, type Platform,
+  type BrandExample, type BrandFact, type BrandKit, type BrandStatus, type BrandView, type CritiqueSpan, type Draft, type Language, type Platform,
   type Post, type PostJob, type PostStatus, type PostView, type Question, type SlidePlan, type StepError, type StepProgress, type StudioEvent, type Variant,
 } from "../../shared/studio";
 
@@ -400,8 +400,8 @@ export async function createAssets(ownerId: string, inputs: NewAsset[]): Promise
 
 /**
  * Whether `incoming` more bytes fit under both byte ceilings. Writes call it under the asset lock, so parallel writes
- * cannot jointly pass; callers call it without the lock to stop before paid or wasted work. Nothing stored is ever
- * removed to make room.
+ * cannot jointly pass; callers call it without the lock to stop before paid or wasted work. Nothing an owner can still
+ * reach is removed to make room; `retention.ts` frees only the bytes of guests whose session has expired.
  */
 async function assertRoom(client: Queryable, ownerId: string, incoming: number) {
   const ownerCap = studioOwnerBytesCap();
@@ -490,7 +490,17 @@ export async function postView(ownerId: string, postId: string): Promise<PostVie
   return { ...post, variants, assets };
 }
 
-export async function brandView(ownerId: string, brandId: string): Promise<Brand> {
+export async function brandView(ownerId: string, brandId: string): Promise<BrandView> {
   await failInterruptedBrands(ownerId, brandId);
-  return requireBrand(ownerId, brandId);
+  return withReadingNotes(ownerId, await requireBrand(ownerId, brandId));
+}
+
+/** Adds the owner notes of the brand's latest analysis, kept on its `brand_analyzed` or `brand_analysis_short` event. */
+export async function withReadingNotes(ownerId: string, brand: Brand): Promise<BrandView> {
+  const { rows } = await pool.query(
+    "SELECT payload->'ownerNotes' AS notes FROM studio_event WHERE owner_id=$1 AND brand_id=$2 AND type IN ('brand_analyzed','brand_analysis_short') ORDER BY created_at DESC, id DESC LIMIT 1",
+    [ownerId, brand.id],
+  );
+  const notes: unknown = rows[0]?.notes;
+  return { ...brand, readingNotes: Array.isArray(notes) ? notes.filter((note): note is string => typeof note === "string").slice(0, 20) : [] };
 }
