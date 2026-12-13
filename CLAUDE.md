@@ -18,7 +18,7 @@ Talk to Robert in Russian. Code, comments and docs stay in English.
 
 One project on `main` (cleaned on 2026-12-07; the report is `docs/studio-reports/clean-project.md`). Flow: landing with a site field → guest account → Kely reads the site → brand check → idea → three required questions, one at a time → three versions → choose, with a "With pictures" checkbox → edit beside the slides → export. Robert's product principles: ask the owner only for business substance; visuals are Kely's job.
 
-Goal: a private beta by link for acquaintances on Render Free (512 MB, 0.1 CPU), guests instead of registration, the "lite" setup (static site reading, no generated illustrations, asset bytes in Postgres, byte and spend ceilings per guest). Live since 2026-12-07 at `https://kely-beta-gizelo.onrender.com`: Render service `kely-beta-gizelo` deploys `main` by hand (auto-deploy off), data in the Neon database `kely`, guests and live text models on, `KELY_TRUSTED_PROXY_HOPS=2`. Secrets on the service are set by Robert only. `.github/workflows/keep-awake.yml` pings it every ten minutes during the day. Steps and limits: `docs/studio-deploy.md`. Measured numbers: `docs/studio-reports/deploy-shell.md`, `guest-access.md`.
+Goal: a private beta by link for acquaintances on Render Free (512 MB, 0.1 CPU), guests instead of registration, the "lite" setup (static site reading, no generated illustrations, asset bytes in Postgres, byte and spend ceilings per guest). Live since 2026-12-07 at `https://kely-beta-gizelo.onrender.com`: Render service `kely-beta-gizelo` deploys `main` by hand (auto-deploy off), data in the Neon database `kely`, guests and live text models on, `KELY_TRUSTED_PROXY_HOPS=2`. Secrets on the service are set by Robert only. Render stops it after 15 minutes without requests, so the first visit after a pause waits up to a minute; GitHub's scheduler proved too sparse to keep it awake (1–2 runs a day instead of every ten minutes), so an outside pinger on `/api/health` is Robert's to set up if he wants one. Steps and limits: `docs/studio-deploy.md`. Measured numbers: `docs/studio-reports/deploy-shell.md`, `guest-access.md`.
 
 Background reading before pipeline, model or niche decisions: `reports/Kely ресерч качества генерации.md` and `reports/Kely план возрождения.md` (Russian), per-track notes in `research_notes/`. The contract for all code is `docs/studio-architecture.md`.
 
@@ -52,7 +52,7 @@ Several sessions often share this checkout. Write only the paths your brief give
 
 ## Local state that will surprise you
 
-- Local Postgres runs in Docker on port 55432; the app database is `kely`, and `scripts/migrate.ts` defaults to it when `KELY_DATABASE_URL` is unset. Other databases in that container are old and unused.
+- Local Postgres runs in Docker on port 55432; the app database is `kely`, and `scripts/migrate.ts` defaults to it when `KELY_DATABASE_URL` is unset.
 - Locally there is no `X-Forwarded-For`, so all local guests share one client key: the 6th guest within an hour is refused (`guest_rate_limited`).
 - The table `beta_rate_limit` serves the sign-in and studio write limits (`src/server/rate-limit.ts`); its name is historical.
 

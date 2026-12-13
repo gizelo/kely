@@ -10,6 +10,15 @@
       "port": 3130
     },
     {
+      "name": "studio-guest",
+      "runtimeExecutable": "/Users/robertgizelo/.nvm/versions/node/v24.13.1/bin/node",
+      "runtimeArgs": [
+        "scripts/studio-dev.mjs",
+        "--guest"
+      ],
+      "port": 3130
+    },
+    {
       "name": "studio-live",
       "runtimeExecutable": "/Users/robertgizelo/.nvm/versions/node/v24.13.1/bin/node",
       "runtimeArgs": [
