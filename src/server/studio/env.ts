@@ -13,6 +13,11 @@ export function studioGuestEnabled() {
   return process.env.KELY_STUDIO_GUEST === "true";
 }
 
+/** Personal codes made with scripts/access-code.ts open their accounts. */
+export function studioCodesEnabled() {
+  return process.env.KELY_STUDIO_CODES === "true";
+}
+
 export function studioLive() {
   return process.env.KELY_STUDIO_LIVE === "true";
 }

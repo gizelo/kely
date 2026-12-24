@@ -4,7 +4,7 @@ import { allowedLocalHost, allowedRequestOrigin, localHostDenied } from "@/serve
 import { config } from "@/server/config";
 import { accessRateKey, clientRateKey, enforceRateLimit } from "@/server/rate-limit";
 import { AppError } from "@/server/errors";
-import { studioGuestEnabled, studioSignupEnabled } from "@/server/studio/env";
+import { studioCodesEnabled, studioGuestEnabled, studioSignupEnabled } from "@/server/studio/env";
 import { grantGuest, guestClientKey } from "@/server/studio/guest";
 import { pruneUnreachableGuestsOccasionally } from "@/server/studio/retention";
 
@@ -19,6 +19,7 @@ export function GET(request: Request) {
 }
 
 const GUEST_PATH = "/api/auth/sign-in/anonymous";
+const CODE_PATH = "/api/auth/sign-in/code";
 
 function failure(error: unknown) {
   if (!(error instanceof AppError)) {
@@ -48,26 +49,47 @@ async function startGuest(request: Request) {
   }
 }
 
+async function signInWithCode(request: Request) {
+  if (!studioCodesEnabled()) return Response.json({ code: "CODES_CLOSED", message: "Codes are not used on this server." }, { status: 403 });
+  try {
+    await enforceRateLimit(clientRateKey("code", request), 10);
+    await enforceRateLimit("code-global", 60);
+    const body = await readSmallBody(request);
+    return body === null ? tooLarge() : await handlers.POST(replay(request, body));
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+const tooLarge = () => Response.json({ message: "Request too large." }, { status: 413 });
+
+/** The body as text, or null above 8 KB. */
+async function readSmallBody(request: Request): Promise<string | null> {
+  const reader = request.body?.getReader();
+  let size = 0;
+  const chunks: Uint8Array[] = [];
+  while (reader) {
+    const next = await reader.read();
+    if (next.done) break;
+    size += next.value.byteLength;
+    if (size > 8192) { await reader.cancel(); return null; }
+    chunks.push(next.value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 export async function POST(request: Request) {
   if (!allowedLocalHost(request) || !allowedRequestOrigin(request)) return localHostDenied();
   const pathname = new URL(request.url).pathname;
   if (pathname === GUEST_PATH) return startGuest(request);
+  if (pathname === CODE_PATH) return signInWithCode(request);
   const isSignUp = pathname === "/api/auth/sign-up/email";
   if (isSignUp && !studioSignupEnabled()) return Response.json({ message: "Account creation is currently closed." }, { status: 403 });
   if (!config.cloud) return handlers.POST(request);
   if (!["/api/auth/sign-in/email", "/api/auth/sign-up/email", "/api/auth/sign-out"].includes(pathname)) return localHostDenied();
   try {
-    const reader = request.body?.getReader();
-    let size = 0;
-    const chunks: Uint8Array[] = [];
-    while (reader) {
-      const next = await reader.read();
-      if (next.done) break;
-      size += next.value.byteLength;
-      if (size > 8192) { await reader.cancel(); return Response.json({ message: "Request too large." }, { status: 413 }); }
-      chunks.push(next.value);
-    }
-    const body = Buffer.concat(chunks).toString("utf8");
+    const body = await readSmallBody(request);
+    if (body === null) return tooLarge();
     if (pathname === "/api/auth/sign-in/email" || isSignUp) {
       const input = JSON.parse(body);
       if (typeof input.email !== "string" || input.email.length > 254) return Response.json({ message: "Check your sign-in details." }, { status: 400 });
