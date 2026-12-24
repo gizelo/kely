@@ -97,8 +97,7 @@ export async function handleStudioApi(request: Request, path: string[]): Promise
           await bodyOf(swapQuestionRequestSchema);
           result = await swapRequiredQuestion(user, id, parseRequest(questionIdSchema, sub));
         } else if (action === "variants" && method === "POST") {
-          await bodyOf(anotherVersionRequestSchema);
-          result = await addVersion(user, id);
+          result = await addVersion(user, id, await bodyOf(anotherVersionRequestSchema));
         } else if (action === "questions" && method === "POST") result = await prepareQuestions(user, id, await bodyOf(questionsRequestSchema));
         else if (action === "answers" && method === "POST") result = await saveAnswers(user, id, await bodyOf(answersRequestSchema));
         else if (action === "generate" && method === "POST") result = await generateVariants(user, id, await bodyOf(generateRequestSchema));

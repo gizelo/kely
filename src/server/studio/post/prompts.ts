@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { LANGUAGES, PLATFORMS, postJobSchema, questionPurposeSchema, spanCategorySchema, type Angle, type BrandStyle, type Language, type Platform, type PostJob } from "../../../shared/studio";
+import { LANGUAGES, PLATFORMS, postJobSchema, questionPurposeSchema, spanCategorySchema, type Angle, type BrandStyle, type Language, type Platform, type PostJob, type VersionWish } from "../../../shared/studio";
 import type { ModelMessage } from "../openai";
 import { speaker } from "./style";
 
@@ -9,7 +9,7 @@ import { speaker } from "./style";
 /** A tappable answer the model says comes from the material; code keeps it only if `source_text` is really there. */
 const sourcedOption = z.object({ label: z.string(), source: z.string(), source_text: z.string() }).strict();
 
-const questionItem = z.object({ question: z.string(), purpose: questionPurposeSchema, use: z.string(), why: z.string(), owner_only: z.string(), options: z.array(sourcedOption) }).strict();
+const questionItem = z.object({ question: z.string(), opening: z.string(), purpose: questionPurposeSchema, use: z.string(), why: z.string(), owner_only: z.string(), options: z.array(sourcedOption) }).strict();
 
 export const questionsOutputSchema = z.object({
   job: postJobSchema,
@@ -82,6 +82,8 @@ const JOB_WORDS: Record<PostJob, string> = {
 
 const WHY_RULE = "- why: one short sentence to the owner, in the questions' language, on why you ask, in plain words (\"A real number is the line people remember.\"). Never mention the writer, the model, angles or material.";
 
+const OPENING_RULE = "- opening: the first three to nine words of a sentence that the owner finishes to answer this question, in the questions' language, from the owner's side and with no full stop (question \"What was harder for customers before the card?\", opening \"Before the card, customers had to\"). Any natural answer must fit by simply writing on after the last word, so in German end before the verb only when the rest of the clause can follow in order (\"Vorher mussten unsere Kunden\"). It must not suggest an answer. When a yes, a number or a name alone would answer the question, build the opening so that it still reads as one sentence. Return an empty string when no opening works.";
+
 /** `job` null: Kely decides the kind of post from the idea in the same call. */
 export function questionsPrompt(language: Language, style: BrandStyle, job: PostJob | null): Prompt {
   const addressee = style.person === "founder"
@@ -114,8 +116,9 @@ export function questionsPrompt(language: Language, style: BrandStyle, job: Post
       "- purpose: subject (what exactly the post is about), detail (a concrete detail of it), who_for (who asked for it or who it is for, when the brief does not say), what_happened (one moment or event), result (what changed, for whom), number (one real figure), what_went_wrong (what was harder than expected), next_step (only for something new or time-bound the facts do not give, such as a price, a date, a reservation rule; never when the facts already name how to get in touch, book or buy).",
       "- The three ask for three different kinds of material, for example the reason or the moment behind it, the concrete change, and the result or the person it helped. No two may ask for the same thing in other words, and none may be answered by a natural answer to another: if the change is \"60 instead of 20 minutes\", a question about how long it takes is wasted.",
       "- owner_only: one English sentence on why only the owner can answer this, what the post loses without it, and why a natural answer to the other two questions would not already give it. If you cannot say all three, replace the question.",
+      OPENING_RULE,
       WHY_RULE,
-      "- options: two to four tappable answers when the plausible answers are few and named in the facts or the idea, in the same form as subject_candidates (label, source, source_text). Never options that guess at numbers, dates, events, reasons or results; then an empty list. The owner can always type a free answer too.",
+      "- options: two to four tappable answers when the plausible answers are few and named in the facts or the idea, in the same form as subject_candidates (label, source, source_text). When the question has an opening, each label must finish it. Never options that guess at numbers, dates, events, reasons or results; then an empty list. The owner can always type a free answer too.",
       "",
       `Write the questions and the labels in ${name}, the language the owner used for the idea, ${addressee}. Use the form of address natural for a business conversation in that language.`,
       "For each question also give, in one English sentence, what the writer will do with the answer.",
@@ -138,8 +141,9 @@ export function swapPrompt(language: Language, style: BrandStyle, job: PostJob, 
       "- purpose: the purpose that fits the new question (subject, detail, who_for, what_happened, result, number, what_went_wrong, next_step).",
       "- options: two to four tappable answers only when the plausible answers are few and named in the facts or the idea (label, source, source_text copied exactly); otherwise an empty list.",
       "- owner_only: one English sentence on why only the owner can answer it.",
+      OPENING_RULE,
       WHY_RULE,
-      `Write the question, why and the labels in ${name}. In use, one English sentence on what the writer will do with the answer.`,
+      `Write the question, opening, why and the labels in ${name}. In use, one English sentence on what the writer will do with the answer.`,
     ].join("\n"),
     user: JSON.stringify({ could_not_answer: { question: asked.question, purpose: asked.purpose }, questions_that_stay: others }),
   };
@@ -208,8 +212,15 @@ export function composeDeveloper(platform: Platform, language: Language, hasExam
 
 export const composePrompt = (writer: string): Prompt => ({ developer: writer, user: "Write the post." });
 
+const WISHES: Record<VersionWish, string> = {
+  shorter: "clearly shorter than the posts below, about half their length. This overrides the length in the style settings; keep only what the point needs.",
+  longer: "longer than the posts below, up to half as long again, only where the material has more to say. This overrides the length in the style settings; never pad.",
+  more_personal: "more personal: closer to the people and the moment in the material, within the voice the style settings set. Never invent a person, a feeling or a scene.",
+  more_direct: "more direct: the point in the first line, short plain sentences, no build-up.",
+};
+
 /** Another version beside the posts already written: on a direction named with an earlier one, or on a new one. */
-export function anotherPrompt(writer: string, written: string[], direction: Pick<Angle, "idea" | "hook" | "ref_id"> | null): Prompt {
+export function anotherPrompt(writer: string, written: string[], direction: Pick<Angle, "idea" | "hook" | "ref_id"> | null, wish?: VersionWish): Prompt {
   return {
     developer: writer,
     user: [
@@ -217,6 +228,7 @@ export function anotherPrompt(writer: string, written: string[], direction: Pick
       ...written.flatMap(post => ["", "<<<POST", post, "POST>>>"]),
       "",
       "Write a really different post from the same material: another point, another first line, built another way. It may use the same facts where its own point needs them, and it stands alone: never refer to the other versions.",
+      ...(wish ? [`The owner asked for it to be ${WISHES[wish]}`] : []),
       ...(direction
         ? [`Direction: ${direction.idea}`, `It rests mostly on ${direction.ref_id}. A possible first line, to sharpen or replace: "${direction.hook}"`, "Return an empty list in other_directions."]
         : ["Choose the direction yourself. In other_directions, give only directions that none of these posts takes."]),

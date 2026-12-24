@@ -171,10 +171,14 @@ export function voiceSample(sample: string, sources: string[]): string | null {
   return phrasesFoundIn([text], sources).length ? text.slice(0, 300) : null;
 }
 
+/** A phrase that sits inside a sentence of the interface: no fact ids, no closing full stop. */
+const clause = (text: string) => text.replace(/\s*[([]F\d+(?:\s*[,;]\s*F\d+)*[)\]]/gu, "").trim().replace(/\.$/u, "");
+
 export function finishBrief(output: BriefOutput, input: { examples: Brand["examples"]; facts: BrandFact[]; pages: { text: string }[] }): BrandBrief {
   const sources = input.examples.length
     ? input.examples.map(example => example.text)
     : [...input.facts.map(fact => fact.quote), ...input.pages.map(page => page.text)];
+  const short = { is: clause(output.short.is), audience: clause(output.short.audience), voice: clause(output.short.voice) };
   return {
     audience: output.audience.trim(),
     positioning: output.positioning.map(item => item.trim()).filter(Boolean),
@@ -185,14 +189,16 @@ export function finishBrief(output: BriefOutput, input: { examples: Brand["examp
     constraints: output.constraints.map(item => item.trim()).filter(Boolean),
     opinions: output.opinions.map(item => item.trim()).filter(Boolean),
     voiceBasis: input.examples.length ? "examples" : input.facts.some(fact => fact.source !== "user") ? "site" : "none",
+    ...(short.is && short.audience && short.voice ? { short } : {}),
+    topics: output.topics.map(clause).filter(topic => topic && topic.length <= 120),
   };
 }
 
 function shortfall(brand: Brand, reading: SiteReading | null, siteError: AppError | null, kept: number) {
-  if (!brand.website) return new AppError("nothing_to_analyze", "Kely needs something to read. Add your website, or add a few facts about the business below, then analyse again.", 422);
-  if (siteError) return new AppError(siteError.code, `${siteError.message} You can also add a few facts about the business below and analyse again; Kely will write from those.`, 422);
+  if (!brand.website) return new AppError("nothing_to_analyze", "Kely needs something to read. Give your website, or describe the business in a few sentences.", 422);
+  if (siteError) return new AppError(siteError.code, `${siteError.message} You can also describe the business in a few sentences, and Kely will write from that.`, 422);
   const host = (() => { try { return new URL(reading?.home ?? brand.website).hostname; } catch { return "your site"; } })();
-  return new AppError("site_too_thin", `Kely found too little on ${host} to write from (${kept} checked fact${kept === 1 ? "" : "s"}). Add a few facts below: what you sell, to whom, and one concrete detail each. Then analyse again.`, 422);
+  return new AppError("site_too_thin", `Kely found too little on ${host} to write from (${kept} checked fact${kept === 1 ? "" : "s"}). Describe the business in a few sentences: what you sell, to whom, and a concrete detail or two.`, 422);
 }
 
 /**

@@ -402,7 +402,7 @@ async function readWithinDeadline(start: URL, brandName: string, options: { reso
     await Promise.race([browser?.close(), new Promise(resolve => setTimeout(resolve, UNWIND_MS))]);
   }
   if (expired) {
-    if (!reading.pages.length) throw new AppError("site_timeout", "Kely ran out of time reading your website. Try again, or add a few facts about the business yourself.", 422);
+    if (!reading.pages.length) throw new AppError("site_timeout", "Kely ran out of time reading your website. Try again in a minute.", 422);
     if (!reading.notes.includes(STOPPED_EARLY)) reading.notes.push(STOPPED_EARLY);
   }
   return { ...reading, pages: [...reading.pages], notes: [...reading.notes] };
@@ -427,7 +427,7 @@ async function collect(start: URL, brandName: string, fetcher: SafeFetcher, brow
   try { first = await staticPage(fetcher, start); home = first.url; }
   catch (error) { notes.push(error instanceof AppError ? error.message : "The home page could not be fetched directly."); }
   const rendered = await render(home);
-  if (!first && !rendered) throw new AppError("site_unreachable", "Kely could not open your website. Check the address, or add a few facts about the business yourself and analyse again.", 422);
+  if (!first && !rendered) throw new AppError("site_unreachable", "Kely could not open your website. Check the address.", 422);
   if (rendered) {
     reading.probe = rendered.probe;
     reading.logos = rendered.logos;

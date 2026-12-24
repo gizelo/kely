@@ -1,5 +1,5 @@
 import type {
-  AnalyzeBrandRequest, Answer, Asset, AssetResponse, Brand, BrandResponse, BrandListResponse, CreateBrandRequest, CreatePostRequest, ExportFormat,
+  AnalyzeBrandRequest, AnotherVersionRequest, Answer, Asset, AssetResponse, Brand, BrandResponse, BrandListResponse, CreateBrandRequest, CreatePostRequest, ExportFormat,
   PostJob, PostListResponse, PostStyle, PostResponse, RenderRequest, UpdateAssetRequest, UpdateBrandRequest,
 } from "../../shared/studio";
 
@@ -51,6 +51,7 @@ const studio = (path: string) => `/api/studio/${path}`;
 export const api = {
   signUp: (input: { name: string; email: string; password: string }) => send<unknown>("POST", "/api/auth/sign-up/email", input),
   signIn: (input: { email: string; password: string }) => send<unknown>("POST", "/api/auth/sign-in/email", input),
+  signInWithCode: (code: string) => send<unknown>("POST", "/api/auth/sign-in/code", { code }),
   signOut: () => send<unknown>("POST", "/api/auth/sign-out", {}),
   /** Starts a guest account bound to this browser; a visitor who already has a session keeps it. */
   startGuest: () => send<unknown>("POST", "/api/auth/sign-in/anonymous", {}),
@@ -72,12 +73,14 @@ export const api = {
   updatePost: (postId: string, job: PostJob) => send<PostResponse>("PATCH", studio(`posts/${postId}`), { job }),
   prepareQuestions: (postId: string) => send<PostResponse>("POST", studio(`posts/${postId}/questions`), {}),
   swapQuestion: (postId: string, questionId: string) => send<PostResponse>("POST", studio(`posts/${postId}/questions/${questionId}/swap`), {}),
-  anotherVersion: (postId: string) => send<PostResponse>("POST", studio(`posts/${postId}/variants`), {}),
+  anotherVersion: (postId: string, input: AnotherVersionRequest = {}) => send<PostResponse>("POST", studio(`posts/${postId}/variants`), input),
   saveAnswers: (postId: string, answers: Answer[]) => send<PostResponse>("POST", studio(`posts/${postId}/answers`), { answers }),
   generate: (postId: string) => send<PostResponse>("POST", studio(`posts/${postId}/generate`), {}),
   choose: (postId: string, variantId: string, withPictures: boolean) => send<PostResponse>("POST", studio(`posts/${postId}/choose`), { variantId, withPictures }),
   updateText: (postId: string, text: string, redraw = false) => send<PostResponse>("PATCH", studio(`posts/${postId}/text`), redraw ? { text, redraw: true } : { text }),
   render: (postId: string, input: RenderRequest = {}) => send<PostResponse>("POST", studio(`posts/${postId}/render`), input),
+  /** Changes the drawn slides as asked in the owner's words; one paid call, a limited number per post. */
+  reviseSlides: (postId: string, request: string) => send<PostResponse>("POST", studio(`posts/${postId}/revise-slides`), { request }),
   uploadPostImage: (postId: string, file: File) => send<PostResponse>("POST", studio(`posts/${postId}/assets`), fileForm(file, {})),
   hidePostImage: (postId: string, assetId: string) => send<PostResponse>("PATCH", studio(`posts/${postId}/assets`), { assetId, hidden: true }),
   exportUrl: (postId: string, format: ExportFormat, slide?: number) => studio(`posts/${postId}/export?format=${format}${slide === undefined ? "" : `&slide=${slide}`}`),

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { AppError } from "../src/server/errors";
 import type { ModelCall } from "../src/server/studio/openai";
 import type { Brand, CritiqueSpan, PostJob } from "../src/shared/studio";
-import { sharedContext } from "../src/server/studio/post/material";
+import { materialItems, sharedContext } from "../src/server/studio/post/material";
 import { normalisedEditDistance } from "../src/server/studio/post/measure";
 import { withStyleSpans } from "../src/server/studio/post/pipeline";
 import { applySpans, keepingLength } from "../src/server/studio/post/spans";
@@ -87,6 +87,17 @@ test("required questions need a non-empty answer before writing; older questions
   const fresh = [question("Q1", true), question("Q2", true), question("Q3", true)];
   assert.deepEqual(unansweredRequired({ questions: fresh, answers: [{ questionId: "Q1", answer: "Cards" }, { questionId: "Q2", answer: "  " }] }).map(item => item.id), ["Q2", "Q3"]);
   assert.equal(unansweredRequired({ questions: [question("Q1"), question("Q2")], answers: [{ questionId: "Q1", answer: "", skipped: true }] }).length, 0);
+});
+
+test("an answer that finishes a sentence reaches the writer as the whole sentence", () => {
+  const items = materialItems({
+    questions: [
+      { id: "Q1", question: "What changed?", opening: "The biggest change is that", purpose: "detail", use: "u" },
+      { id: "Q2", question: "Who is it for?", purpose: "who_for", use: "u" },
+    ],
+    answers: [{ questionId: "Q1", answer: " export takes 4 seconds " }, { questionId: "Q2", answer: "Agencies" }],
+  }, { facts: [] });
+  assert.deepEqual(items.map(item => item.text), ["The biggest change is that export takes 4 seconds", "Agencies"]);
 });
 
 test("tappable answers survive only when their source text is really in the cited fact or the idea", async () => {

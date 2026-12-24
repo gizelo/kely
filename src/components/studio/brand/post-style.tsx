@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { IllustrationStyle, LookId, PostStyle } from "../../../shared/studio";
 import { api, messageOf, PHOTO_TYPES, UPLOAD_LIMIT_BYTES, type ReferencesView } from "../client";
-import { Button } from "../ui";
+import { Button, Problem } from "../ui";
 
 const MAX_POSTS = 6;
 export const LOOK_NAMES: Record<LookId, string> = { editorial: "Editorial", index: "Index", block: "Block" };
@@ -99,31 +99,31 @@ export function PublishedPosts({ brandId, look, onBrandChanged }: { brandId: str
 
   const status = phase.kind === "uploading" ? `Uploading ${phase.at} of ${phase.of}…` : phase.kind === "reading" ? "Reading your posts…" : "";
   return (
-    <section className="s-sheet s-stack" style={{ gap: 14 }} aria-labelledby="posts-style-title">
-      <h2 id="posts-style-title" className="s-section-title">Your published posts</h2>
-      <p className="ui-body muted">Add up to 6 posts you have already published, as screenshots or exported slides. Kely reads their style so new slides continue it. They are never put on your slides.</p>
+    <section className="k-sec" aria-labelledby="posts-style-title">
+      <h2 id="posts-style-title">Your published posts</h2>
+      <p>Add up to 6 posts you have already published, as screenshots or exported slides. Kely reads their style so new slides continue it. They are never put on your slides.</p>
       {references.length > 0 && (
-        <ul className="s-images" style={{ gridTemplateColumns: "repeat(6, minmax(0, 1fr))" }}>
+        <ul className="k-images is-tall">
           {references.map(asset => (
-            <li key={asset.id}>
-              <figure className="s-img-figure">
-                <div className={`s-img${asset.meta.hidden ? " is-off" : ""}`} style={{ aspectRatio: "4 / 5" }}><img src={asset.url} alt={asset.meta.hidden ? "A published post, not used" : "A published post"} loading="lazy" /></div>
-                <figcaption><button type="button" className="k-link" disabled={busy || (Boolean(asset.meta.hidden) && full)} onClick={() => void toggle(asset.id, !asset.meta.hidden)}>{asset.meta.hidden ? "Use again" : "Don't use"}</button></figcaption>
+            <li key={asset.id} className={asset.meta.hidden ? "is-off" : undefined}>
+              <figure>
+                <img src={asset.url} alt={asset.meta.hidden ? "A published post, not used" : "A published post"} loading="lazy" />
+                <figcaption><button type="button" className="k-link is-inline" disabled={busy || (Boolean(asset.meta.hidden) && full)} onClick={() => void toggle(asset.id, !asset.meta.hidden)}>{asset.meta.hidden ? "Use again" : "Don't use"}</button></figcaption>
               </figure>
             </li>
           ))}
         </ul>
       )}
-      {phase.kind === "idle" && view?.postStyle && !view.stale && <p className="ui-body" aria-live="polite">{postStyleLine(view.postStyle, look)}</p>}
-      {phase.kind === "idle" && readOnce && !view?.postStyle && usable.length > 0 && <p className="ui-body" aria-live="polite">These don&apos;t look like social media posts, so Kely kept the look from your site.</p>}
-      {phase.kind === "failed" && <div className="k-inline-error" role="alert"><span><b>Kely could not read your posts this time.</b> Your brand is unchanged. <button type="button" className="k-link" onClick={() => void read()}>Try again</button></span></div>}
-      {error && <p className="k-field-error" role="alert">{error}</p>}
-      <div className="s-row">
-        <Button busy={busy} busyLabel={status} disabled={full} onClick={() => input.current?.click()}>Add posts</Button>
+      {phase.kind === "idle" && view?.postStyle && !view.stale && <p aria-live="polite">{postStyleLine(view.postStyle, look)}</p>}
+      {phase.kind === "idle" && readOnce && !view?.postStyle && usable.length > 0 && <p aria-live="polite">These don&apos;t look like social media posts, so Kely kept the look from your site.</p>}
+      {phase.kind === "failed" && <Problem small>Kely could not read your posts this time. Your brand is unchanged. <button type="button" className="k-link is-inline" onClick={() => void read()}>Try again</button></Problem>}
+      {error && <Problem small>{error}</Problem>}
+      <div className="k-row">
+        <Button variant="plain" small busy={busy} busyLabel={status} disabled={full} onClick={() => input.current?.click()}>Add posts</Button>
         <input ref={input} type="file" hidden multiple accept={PHOTO_TYPES} onChange={event => void add(event.target.files)} />
-        {phase.kind === "idle" && view?.stale && usable.length > 0 && <Button variant="quiet" onClick={() => void read()}>Read your posts again</Button>}
-        {full && <span className="ui-small muted">Remove one to add another.</span>}
-        {status && <span className="ui-small muted" aria-live="polite">{status}</span>}
+        {phase.kind === "idle" && view?.stale && usable.length > 0 && <Button variant="link" onClick={() => void read()}>Read your posts again</Button>}
+        {full && <span>Remove one to add another.</span>}
+        {status && <span className="k-visually-hidden" aria-live="polite">{status}</span>}
       </div>
     </section>
   );

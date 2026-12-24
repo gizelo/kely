@@ -1,68 +1,55 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { api } from "./client";
-import { Button, Wordmark } from "./ui";
-import { initials } from "./view";
+import { Button } from "./ui";
 
 export type ShellUser = { name: string; email: string; guest?: boolean };
 
-function AccountMenu({ user }: { user: ShellUser }) {
-  const menu = useRef<HTMLDetailsElement>(null);
+/** The row every page starts with. `children` go to the right end, on a phone to a row of their own when `breaks`. */
+export function Bar({ home = "/", lead, breaks, children }: { home?: string; lead?: ReactNode; breaks?: boolean; children?: ReactNode }) {
+  return (
+    <header className="k-bar">
+      <Link className="k-logo" href={home} aria-label={home === "/" ? "Kely home" : "Kely, your posts"}>Kely</Link>
+      {lead}
+      {children && <span className={`k-space${breaks ? " is-break" : ""}`} />}
+      {children}
+    </header>
+  );
+}
+
+/** A guest has nothing to sign back in with, so signing out would only lose the work. */
+function Account({ user }: { user: ShellUser }) {
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    const close = (event: MouseEvent | KeyboardEvent) => {
-      const details = menu.current;
-      if (!details?.open) return;
-      if (event instanceof KeyboardEvent ? event.key === "Escape" : !details.contains(event.target as Node)) {
-        details.open = false;
-        if (event instanceof KeyboardEvent) details.querySelector("summary")?.focus();
-      }
-    };
-    document.addEventListener("click", close);
-    document.addEventListener("keydown", close);
-    return () => { document.removeEventListener("click", close); document.removeEventListener("keydown", close); };
-  }, []);
+  if (user.guest) return <span>Your work stays in this browser for 7 days after your last visit.</span>;
   async function signOut() {
     setBusy(true);
     await api.signOut().catch(() => undefined);
     window.location.assign("/");
   }
   return (
-    <details className="k-account s-menu" ref={menu}>
-      <summary className="k-avatar" aria-label={`Account, ${user.name || user.email}`}>{initials(user.name, user.email)}</summary>
-      <div className="k-account-menu">
-        <span className="ui-small muted" style={{ overflowWrap: "anywhere" }}>Signed in as {user.email}</span>
-        <Button variant="quiet" size="small" busy={busy} busyLabel="Signing out…" onClick={() => void signOut()}>Sign out</Button>
-      </div>
-    </details>
+    <>
+      <span>Signed in as {user.name || user.email}</span>
+      <Button variant="link" busy={busy} busyLabel="Signing out…" onClick={() => void signOut()}>Sign out</Button>
+    </>
   );
 }
 
-/** A guest has no email and nothing to sign back in with, so signing out would only lose the work. */
-function GuestNote() {
-  return <span className="ui-small muted">Your work stays in this browser for 7 days after your last visit.</span>;
-}
-
-/** The studio frame: wordmark, Posts and the one brand, the account; then the page. */
-export function StudioShell({ user, brand, current, wide, children }: { user: ShellUser; brand?: { id: string; name: string } | null; current?: "posts" | "brand"; wide?: boolean; children: ReactNode }) {
+/**
+ * The studio frame. `title` names the post on its own screens, as the page's heading when `heading`; elsewhere the brand
+ * stands there and leads to its page.
+ */
+export function StudioShell({ user, brand, title, heading, aside, breaks = true, children }: { user: ShellUser; brand?: { id: string; name: string } | null; title?: string; heading?: boolean; aside?: ReactNode; breaks?: boolean; children: ReactNode }) {
+  const lead = title
+    ? heading ? <h1 className="k-bar-title">{title}</h1> : <span className="k-bar-title">{title}</span>
+    : brand ? <Link className="k-link" href={`/studio/brand/${brand.id}`}>{brand.name}</Link> : null;
   return (
-    <div className="s-page">
+    <div className="k-page">
       <a className="k-skip" href="#main">Skip to the page</a>
-      <header className={`k-topbar${wide ? " is-wide" : ""}`}>
-        <div className="k-topbar-left">
-          <Wordmark href="/studio" label="Kely, posts" />
-          {brand && (
-            <nav className="k-topbar-nav" aria-label="Main">
-              <Link href="/studio" aria-current={current === "posts" ? "page" : undefined}>Posts</Link>
-              <Link href={`/studio/brand/${brand.id}`} aria-current={current === "brand" ? "page" : undefined}>{brand.name}</Link>
-            </nav>
-          )}
-        </div>
-        {user.guest ? <GuestNote /> : <AccountMenu user={user} />}
-      </header>
-      <main id="main" className={`s-col${wide ? " is-wide" : ""}`} tabIndex={-1}>{children}</main>
+      <Bar home="/studio" lead={lead} breaks={breaks}>{aside}</Bar>
+      {children}
+      <footer className="k-foot"><Account user={user} />{title && brand && <Link className="k-link" href={`/studio/brand/${brand.id}`}>About {brand.name}</Link>}</footer>
     </div>
   );
 }

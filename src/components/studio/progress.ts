@@ -14,7 +14,7 @@ export function stagesFor(step: StepProgress["step"], progress: StepProgress | n
   const counts = progress?.counts ?? {};
   if (step === "generate") {
     return [
-      { label: (counts.version ?? 1) > 1 ? "Find another way to tell it and write it" : `Choose the one thing worth saying and write it in ${brandName}'s voice`, state: mark(progress, "write") },
+      { label: (counts.version ?? 1) > 1 ? "Find another way to tell it and write it" : `Choose the one thing worth saying and write it as ${brandName} would`, state: mark(progress, "write") },
       { label: "Check every claim against your answers and site, and cut stock phrases", state: mark(progress, "check") },
     ];
   }
@@ -29,7 +29,7 @@ export function stagesFor(step: StepProgress["step"], progress: StepProgress | n
   const stages: Stage[] = counts.reuse
     ? [{ label: "Kept the slides' design", state: "done" }]
     : [{ label: mark(progress, "plan") === "done" ? `Designed ${plural(counts.slides ?? 0, "slide")} from your text and brand` : "Design each slide from your text and brand", state: mark(progress, "plan") }];
-  if (counts.wanted) stages.push({ label: `Draw ${plural(counts.wanted, "picture")} in your colours${mark(progress, "pictures") === "now" ? ` · ${counts.made ?? 0} of ${counts.wanted} done` : ""}`, state: mark(progress, "pictures") });
+  if (counts.wanted) stages.push({ label: `Draw ${plural(counts.wanted, "picture")} in your colours${mark(progress, "pictures") === "now" ? ` (${counts.made ?? 0} of ${counts.wanted} done)` : ""}`, state: mark(progress, "pictures") });
   stages.push({ label: counts.reuse ? "Draw the slides and check them" : "Draw the slides, look at them and fix what is wrong", state: mark(progress, "render") });
   return stages;
 }

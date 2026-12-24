@@ -1,89 +1,96 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { api, messageOf } from "../client";
-import { Button, FieldError } from "../ui";
+import { Button, Problem } from "../ui";
 import { linesToFacts, MAX_FACTS, nameFromSite, normaliseSite, type BrandVM } from "../view";
 
 /**
- * Two ways in: a site address Kely reads, or a few lines about the product when there is no site or it won't open.
- * With `brand` it retries an existing brand; without, it creates the account's one brand.
+ * Two ways in: a site address Kely reads, or a few lines about the company when there is no site or it won't open.
+ * With `brand` it retries an existing brand; without, it creates the account's one brand. `failed` is how the retry's
+ * sentence begins and `detail` the reason given under it.
  */
-export function SiteStep({ brand, initialSite = "", tryAgainLabel = "Read my site" }: { brand?: BrandVM; initialSite?: string; tryAgainLabel?: string }) {
-  const [site, setSite] = useState(initialSite || brand?.website.replace(/^https?:\/\//u, "") || "");
+export function SiteStep({ brand, initialSite = "", failed = "", detail = "" }: { brand?: BrandVM; initialSite?: string; failed?: string; detail?: string }) {
+  const known = initialSite || brand?.website.replace(/^https?:\/\//u, "") || "";
+  const [way, setWay] = useState<"site" | "words">("site");
+  const [site, setSite] = useState(known);
   const [text, setText] = useState("");
   const [name, setName] = useState(brand?.name ?? "");
-  const [busy, setBusy] = useState<"" | "site" | "text">("");
-  const [errors, setErrors] = useState<{ site?: string; text?: string; name?: string; form?: string }>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const choose = (next: typeof way) => { setWay(next); setError(""); };
 
-  async function readSite() {
+  async function start(work: () => Promise<string>) {
+    setError("");
+    setBusy(true);
+    try {
+      const id = await work();
+      await api.analyzeBrand(id);
+      window.location.assign(`/studio/brand/${id}`);
+    } catch (failure) {
+      setBusy(false);
+      setError(messageOf(failure));
+    }
+  }
+
+  function readSite(event: FormEvent) {
+    event.preventDefault();
     const url = normaliseSite(site);
-    if (!url) return setErrors({ site: site.trim() ? "That doesn't look like a web address. Try something like yourproduct.com." : "Type your site's address, like yourproduct.com." });
-    setErrors({});
-    setBusy("site");
-    try {
-      let id = brand?.id;
-      if (id) await api.updateBrand(id, { website: url });
-      else id = (await api.createBrand({ website: url })).brand.id;
-      await api.analyzeBrand(id);
-      window.location.assign(`/studio/brand/${id}`);
-    } catch (failure) {
-      setBusy("");
-      setErrors({ form: messageOf(failure) });
-    }
+    if (!url) return setError(site.trim() ? "That doesn't look like a web address. Try something like yourcompany.com." : "Type your site's address first, like yourcompany.com.");
+    void start(async () => {
+      if (!brand) return (await api.createBrand({ website: url })).brand.id;
+      await api.updateBrand(brand.id, { website: url });
+      return brand.id;
+    });
   }
 
-  async function readText() {
-    const found: typeof errors = {};
-    if (text.trim().length < 40) found.text = "Write a few sentences: what the product does, for whom, and one thing that makes it different.";
-    if (!brand && !name.trim()) found.name = "What's the product or company called?";
-    setErrors(found);
-    if (Object.keys(found).length) return;
-    setBusy("text");
-    try {
-      const url = normaliseSite(site) ?? "";
-      const id = brand?.id ?? (await api.createBrand({ name: name.trim() || nameFromSite(url), website: url && brand ? url : "" })).brand.id;
-      const { facts, rejected } = linesToFacts(text, brand?.facts ?? []);
-      if (rejected > 0) throw new Error(`Only ${facts.length} of those lines fit: a brand holds up to ${MAX_FACTS} facts. Shorten the text and try again.`);
+  function readWords(event: FormEvent) {
+    event.preventDefault();
+    if (!brand && !name.trim()) return setError("What's the company called?");
+    if (text.trim().length < 40) return setError("Write a few sentences: what the company does, for whom, and one thing that makes it different.");
+    const { facts, rejected } = linesToFacts(text, brand?.facts ?? []);
+    if (rejected > 0) return setError(`Only ${facts.length} of those lines fit: a brand holds up to ${MAX_FACTS} facts. Shorten the text and try again.`);
+    void start(async () => {
+      const id = brand?.id ?? (await api.createBrand({ name: name.trim() || nameFromSite(""), website: "" })).brand.id;
       await api.updateBrand(id, { facts: [...(brand?.facts ?? []), ...facts], ...(brand ? { website: "" } : {}) });
-      await api.analyzeBrand(id);
-      window.location.assign(`/studio/brand/${id}`);
-    } catch (failure) {
-      setBusy("");
-      setErrors({ form: messageOf(failure) });
-    }
+      return id;
+    });
   }
 
+  const described = error ? "step-error" : undefined;
+  if (way === "words") {
+    return (
+      <form onSubmit={readWords} noValidate>
+        <h1 className="k-h is-m">
+          {brand ? `Here's what ${brand.name} does.` : <>We&apos;re called <span className="k-nowrap"><input className="k-f" style={{ width: "9em" }} aria-label="Company name" autoComplete="organization" placeholder="your company" maxLength={100} value={name} aria-describedby={described} onChange={event => { setName(event.target.value); setError(""); }} />,</span> and here&apos;s what we do.</>}
+        </h1>
+        <div style={{ paddingTop: 34 }}>
+          <label className="k-visually-hidden" htmlFor="about">What the company does, for whom, and what makes it different</label>
+          <textarea className="k-big is-s" id="about" maxLength={8000} placeholder="We repair vintage watches for collectors, and every repair comes with a two-year guarantee." value={text} aria-describedby={described} onChange={event => { setText(event.target.value); setError(""); }} />
+        </div>
+        {error && <Problem id="step-error">{error}</Problem>}
+        <div className="k-go">
+          <Button type="submit" busy={busy} busyLabel="Starting…">Read this</Button>
+          <Button variant="link" disabled={busy} onClick={() => choose("site")}>Give a site instead</Button>
+          <p>A few lines from your site or pitch deck are enough. I split them into facts.</p>
+        </div>
+      </form>
+    );
+  }
+  const retry = Boolean(failed);
   return (
-    <div className="s-sheet s-stack" style={{ gap: 14 }}>
-      <form className="s-stack" style={{ gap: 14 }} onSubmit={event => { event.preventDefault(); void readSite(); }} noValidate>
-        <div className="k-field">
-          <label className="k-label" htmlFor="site">Website</label>
-          <input className="k-input" id="site" inputMode="url" autoComplete="url" spellCheck={false} placeholder="yourproduct.com" maxLength={2000} value={site}
-            onChange={event => { setSite(event.target.value); setErrors({}); }} aria-invalid={errors.site ? true : undefined} aria-describedby={errors.site ? "site-error" : undefined} />
-          {errors.site && <FieldError id="site-error">{errors.site}</FieldError>}
-        </div>
-        <Button type="submit" variant={brand ? "secondary" : "primary"} busy={busy === "site"} busyLabel="Starting…" disabled={Boolean(busy)} style={{ alignSelf: "flex-start" }}>{tryAgainLabel}</Button>
-      </form>
-      <hr className="s-hr" />
-      <form className="s-stack" style={{ gap: 14 }} onSubmit={event => { event.preventDefault(); void readText(); }} noValidate>
-        {!brand && (
-          <div className="k-field">
-            <label className="k-label" htmlFor="brand-name">No site yet? What&apos;s it called?</label>
-            <input className="k-input" id="brand-name" autoComplete="organization" maxLength={100} value={name} onChange={event => { setName(event.target.value); setErrors({}); }}
-              aria-invalid={errors.name ? true : undefined} aria-describedby={errors.name ? "name-error" : undefined} />
-            {errors.name && <FieldError id="name-error">{errors.name}</FieldError>}
-          </div>
-        )}
-        <div className="k-field">
-          <label className="k-label" htmlFor="about">{brand ? "Or paste what your product does" : "Then paste what your product does"}</label>
-          <textarea className="k-textarea" id="about" maxLength={8000} placeholder="A few lines from your landing page or pitch deck. I'll split it into facts." value={text}
-            onChange={event => { setText(event.target.value); setErrors({}); }} aria-invalid={errors.text ? true : undefined} aria-describedby={errors.text ? "about-error" : undefined} />
-          {errors.text && <FieldError id="about-error">{errors.text}</FieldError>}
-        </div>
-        <Button type="submit" variant={brand ? "primary" : "secondary"} busy={busy === "text"} busyLabel="Starting…" disabled={Boolean(busy)} style={{ alignSelf: "flex-start" }}>Read this instead</Button>
-      </form>
-      {errors.form && <p className="k-field-error" role="alert">{errors.form}</p>}
-    </div>
+    <form onSubmit={readSite} noValidate>
+      <h1 className={retry ? "k-h is-m" : "k-h"}>
+        {retry ? `${failed} Try ` : "My site is "}
+        <span className="k-nowrap"><input className="k-f" style={{ width: `${Math.min(18, Math.max(9.2, site.length * 0.56))}em` }} aria-label="Your website" type="text" inputMode="url" autoComplete="url" autoCapitalize="none" spellCheck={false} placeholder="yourcompany.com" maxLength={2000} value={site} aria-invalid={error ? true : undefined} aria-describedby={described} onChange={event => { setSite(event.target.value); setError(""); }} />{retry ? "" : "."}</span>
+        {retry && <> or <span className="k-nowrap"><button type="button" className="k-f" onClick={() => choose("words")}>tell me about it</button>.</span></>}
+      </h1>
+      {error && <Problem id="step-error">{error}</Problem>}
+      <div className="k-go">
+        <Button type="submit" busy={busy} busyLabel="Starting…">{retry && site.trim() === known ? "Read it again" : "Read my site"}</Button>
+        {!retry && <Button variant="link" onClick={() => choose("words")}>I don&apos;t have a site</Button>}
+        <p>{detail || "I read the public pages, show you what I found, and then ask only about what isn't there."}</p>
+      </div>
+    </form>
   );
 }

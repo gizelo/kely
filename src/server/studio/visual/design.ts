@@ -3,7 +3,7 @@ import { z } from "zod";
 import { brandStyle, LANGUAGES, PLATFORMS, type Asset, type Brand, type Post, type SlideDesign } from "../../../shared/studio";
 import { AppError } from "../../errors";
 import { callModel, STUDIO_MODELS, type ModelContentPart, type ModelMessage } from "../openai";
-import { answered } from "../post/material";
+import { answered, answerInFull } from "../post/material";
 import { cannedDesign, cannedRevision, cannedWordEdit } from "./canned";
 import { photosFrom, placeableImages } from "./plan";
 import type { Resource } from "./renderer";
@@ -108,7 +108,7 @@ export function designBrief({ brand, post, caption }: Omit<DesignBrief, "images"
   const language = `${LANGUAGES[brand.language]}${style.address ? `, ${style.address === "formal" ? "formal Sie" : "informal du"}` : ""}${style.person === "founder" ? ", first person singular (the founder writes)" : ", speaking as the company"}`;
   const answers = post.questions.flatMap(question => {
     const answer = post.answers.find(item => item.questionId === question.id);
-    return answered(answer) ? [`- ${question.question} — ${answer.answer.trim().slice(0, ANSWER_CHARS)}`] : [];
+    return answered(answer) ? [`- ${question.question} — ${answerInFull(question, answer).slice(0, ANSWER_CHARS)}`] : [];
   });
   const facts: string[] = [];
   for (let used = 0, index = 0; index < brand.facts.length; index += 1) {

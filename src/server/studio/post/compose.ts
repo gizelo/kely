@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { brandStyle, type Angle, type Variant } from "../../../shared/studio";
+import { brandStyle, type Angle, type Variant, type VersionWish } from "../../../shared/studio";
 import { AppError } from "../../errors";
 import { logFailure, reportStage } from "../background";
 import { STUDIO_MODELS } from "../openai";
@@ -40,7 +40,7 @@ function openDirections(output: Composed, items: MaterialItem[], after: number):
 }
 
 /** One call writes the finished post; a second model checks it, and only what it flags is changed. */
-async function compose(context: Context, id: string, number: number, promptFor: (writer: string) => Prompt) {
+async function compose(context: Context, id: string, number: number, promptFor: (writer: string) => Prompt, wish?: VersionWish) {
   const { brand, post } = context;
   const items = materialItems(post, brand);
   if (items.length === 0) throw new AppError("no_material", "Kely has nothing to write from yet. Answer the questions and write again.", 422);
@@ -80,7 +80,7 @@ async function compose(context: Context, id: string, number: number, promptFor: 
   }
 
   const words = wordCount(text);
-  const short = words < floor
+  const short = words < floor && wish !== "shorter"
     ? { length_note: `${words} words, below the ${range[0]} to ${range[1]} your brand asks for: Kely kept it shorter rather than add filler.` }
     : {};
   const angle = toAngle(id, composed.output.point, text.split("\n")[0], restsOn(draft.used_refs, items), composed.output);
@@ -97,13 +97,13 @@ export async function writePost(context: Context): Promise<WrittenPost> {
  * One more version beside the current ones. It takes the next direction named with an earlier post, so nothing is paid
  * twice for ideas; once those are used, the model chooses a new one and names two more.
  */
-export async function writeAnotherPost(context: Context, current: Variant[]): Promise<WrittenPost> {
+export async function writeAnotherPost(context: Context, current: Variant[], wish?: VersionWish): Promise<WrittenPost> {
   const { angles } = context.post;
   const taken = new Set(current.map(variant => variant.angle.id));
   const direction = angles.find(angle => angle.passed && !angle.kept && !taken.has(angle.id)) ?? null;
   const last = Math.max(0, ...angles.map(numberOf), ...current.map(variant => numberOf(variant.angle)));
   const id = direction?.id ?? `A${last + 1}`;
-  const { output, items, variant, canned } = await compose(context, id, current.length + 1, writer => anotherPrompt(writer, current.map(item => item.text), direction));
+  const { output, items, variant, canned } = await compose(context, id, current.length + 1, writer => anotherPrompt(writer, current.map(item => item.text), direction, wish), wish);
   const next = direction
     ? angles.map(angle => (angle.id === id ? variant.angle : angle))
     : [...angles, variant.angle, ...openDirections(output, items, last + 1)].slice(0, MAX_ANGLES);

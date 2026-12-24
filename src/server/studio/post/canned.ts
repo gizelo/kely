@@ -17,6 +17,7 @@ export function cannedQuestions(post: Pick<Post, "idea" | "job">): z.input<typeo
     subject_candidates: [],
     questions: (["subject", "detail", "result"] as const).map(purpose => ({
       question: `${CANNED} Question drawing out "${purpose.replaceAll("_", " ")}" for: ${post.idea.slice(0, 200)}`,
+      opening: `${CANNED} The ${purpose} was that`,
       purpose,
       use: `${CANNED} The writer would use this answer as ${purpose.replaceAll("_", " ")} material.`,
       why: `${CANNED} No model wrote this reason.`,
@@ -30,6 +31,7 @@ export function cannedSwap(asked: Pick<Question, "question" | "purpose">): z.inp
   return {
     question: {
       question: `${CANNED} Asked another way: ${asked.question.replace(`${CANNED} `, "").slice(0, 300)}`,
+      opening: "",
       purpose: asked.purpose,
       use: `${CANNED} The writer would use this answer instead of the one the owner did not know.`,
       why: `${CANNED} No model wrote this reason.`,

@@ -1,4 +1,4 @@
-import { brandStyle, gapsIn, isDesign, MAX_VERSIONS, unansweredRequired, type AnswersRequest, type Brand, type ChooseRequest, type CreatePostRequest, type GenerateRequest, type PostResponse, type PostStatus, type QuestionsRequest, type TextRequest, type UpdatePostRequest } from "../../../shared/studio";
+import { brandStyle, gapsIn, isDesign, MAX_VERSIONS, unansweredRequired, type AnotherVersionRequest, type AnswersRequest, type Brand, type ChooseRequest, type CreatePostRequest, type GenerateRequest, type PostResponse, type PostStatus, type QuestionsRequest, type TextRequest, type UpdatePostRequest } from "../../../shared/studio";
 import { AppError } from "../../errors";
 import { failPostStep, logFailure, newRunId, runPostStepInBackground, startableFrom, startProgress, type StudioUser } from "../background";
 import { addVariant, appendEvent, createPost, getVariant, lastPlatform, StaleRun, listVariants, postView, replaceVariants, requireBrand, requirePost, slideChangesLeft, updatePost, type NewVariant } from "../store";
@@ -22,7 +22,7 @@ export async function startPost(user: StudioUser, input: CreatePostRequest): Pro
   if (brand.status !== "ready") throw new AppError("brand_not_ready", "Confirm the brand before creating posts for it.", 409);
   const platform = input.platform ?? (await lastPlatform(user.id, brand.id)) ?? "linkedin";
   // Until the questions step infers it, an unpicked kind reads as an update, the most general one.
-  const post = await createPost(user.id, { brandId: brand.id, idea: input.idea, platform, job: input.job ?? "update", jobInferred: !input.job });
+  const post = await createPost(user.id, { brandId: brand.id, idea: input.idea, platform, job: input.job ?? "update", jobInferred: !input.job, withPictures: input.withPictures });
   await appendEvent(user.id, { postId: post.id, brandId: post.brandId, type: "post_created", payload: { job: post.job, jobInferred: post.jobInferred, platform: post.platform, platformRemembered: !input.platform } });
   return { post: await postView(user.id, post.id) };
 }
@@ -151,9 +151,9 @@ async function orKeepVersions<T>(user: StudioUser, postId: string, runId: string
 
 /**
  * POST /api/studio/posts/:id/variants. variants_ready → generating → variants_ready with one more version after the
- * current ones, which stay. Only before a version is chosen, and up to MAX_VERSIONS.
+ * current ones, which stay; `wish` says how it should differ. Only before a version is chosen, and up to MAX_VERSIONS.
  */
-export async function addVersion(user: StudioUser, postId: string): Promise<PostResponse> {
+export async function addVersion(user: StudioUser, postId: string, input: AnotherVersionRequest = {}): Promise<PostResponse> {
   const post = await requirePost(user.id, postId);
   const from = startableFrom(post, ["variants_ready"], "generate");
   if (post.chosenVariantId) throw new AppError("invalid_state", "A version is already chosen; write the post again instead.", 409);
@@ -166,13 +166,13 @@ export async function addVersion(user: StudioUser, postId: string): Promise<Post
   void runPostStepInBackground(user.id, postId, runId, "generate", async () => {
     const current = await requirePost(user.id, postId);
     const brand = await requireBrand(user.id, current.brandId);
-    const written = await orKeepVersions(user, postId, runId, "Kely could not write another version. The ones you have are as they were.", () => writeAnotherPost({ ownerId: user.id, post: current, brand }, existing));
+    const written = await orKeepVersions(user, postId, runId, "Kely could not write another version. The ones you have are as they were.", () => writeAnotherPost({ ownerId: user.id, post: current, brand }, existing, input.wish));
     if (!written) return;
     const stored = await addVariant(user.id, postId, written.variant, runId);
     await updatePost(user.id, postId, { angles: written.angles, canned: current.canned || written.canned, status: "variants_ready", progress: null }, ["generating"], runId);
     await appendEvent(user.id, {
       postId, type: "variant_added",
-      payload: { variantId: stored.id, position: stored.position, canned: written.canned, overlap: variantOverlap([...existing.map(variant => variant.text), written.variant.text]), ...writtenFacts(written.variant, brand) },
+      payload: { variantId: stored.id, position: stored.position, wish: input.wish ?? null, canned: written.canned, overlap: variantOverlap([...existing.map(variant => variant.text), written.variant.text]), ...writtenFacts(written.variant, brand) },
     });
   }, progress);
   return { post: await postView(user.id, postId) };

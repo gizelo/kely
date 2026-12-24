@@ -1,20 +1,19 @@
 import type { Metadata } from "next";
-import { Alegreya, Alegreya_Sans } from "next/font/google";
+import { Gabarito } from "next/font/google";
 import type { ReactNode } from "react";
 import "./kely.css";
 
-const serif = Alegreya({ subsets: ["latin", "cyrillic"], style: ["normal", "italic"], weight: "variable", display: "swap", variable: "--font-alegreya" });
-const sans = Alegreya_Sans({ subsets: ["latin", "cyrillic"], style: ["normal", "italic"], weight: ["400", "500", "700", "800"], display: "swap", variable: "--font-alegreya-sans" });
+const gabarito = Gabarito({ subsets: ["latin", "latin-ext"], weight: "variable", display: "swap", variable: "--font-gabarito" });
 
 export const metadata: Metadata = {
   title: "Kely",
-  description: "Kely reads your site, asks you three questions about what really happened, and hands back a finished post with slides set in your brand.",
+  description: "Kely reads your site, asks you to finish three sentences, and gives you a post with slides in your brand.",
   robots: { index: false, follow: false },
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={`${serif.variable} ${sans.variable}`}>
+    <html lang="en" className={gabarito.variable}>
       <body>{children}</body>
     </html>
   );

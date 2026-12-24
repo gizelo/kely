@@ -2,21 +2,24 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { LANGUAGES, type BrandBrief, type BrandFact, type BrandKit, type BrandStyle, type Language } from "../../../shared/studio";
+import type { BrandKit, BrandStyle, Language, UpdateBrandRequest } from "../../../shared/studio";
 import { api, messageOf } from "../client";
 import { SiteStep } from "../onboarding/site-step";
-import { useTabSignal } from "../tab-signal";
-import { Button, CannedStrip, InlineError, KelySays, Note, Toast, WaitPanel } from "../ui";
 import { startedAtOf, stagesFor } from "../progress";
+import { StudioShell, type ShellUser } from "../shell";
+import { useTabSignal } from "../tab-signal";
+import { Button, CannedStrip, Problem, Steps, Toast, WaitActions } from "../ui";
 import { usePolling } from "../use-polling";
-import { LOOK_NAMES, PublishedPosts } from "./post-style";
 import { errorDetail, toBrandVM, type AssetVM, type BrandVM } from "../view";
-import { AddFact, brandImages, factCountFromSite, FactList, hostOf, ImageGrid, Logo, plain, styleOf, styleSummary, Swatches, UploadButton, VoiceControls } from "./parts";
+import { AddFact, brandImages, FactList, hostOf, ImageGrid, Logo, styleOf, Swatches, UploadButton, VoiceControls } from "./parts";
+import { plain } from "./plain";
+import { LOOK_NAMES, PublishedPosts } from "./post-style";
+import { BrandSentence, changedWords, isComplete, wordsOf } from "./sentence";
 
-type Props = { initial: BrandVM; initialAssets: AssetVM[] };
+const CHIPS_SHOWN = 6;
 
 /** One brand page for the whole life of a brand: reading, a failed read, the first check, and the settled brand. */
-export function BrandScreen({ initial, initialAssets }: Props) {
+export function BrandScreen({ user, initial, initialAssets }: { user: ShellUser; initial: BrandVM; initialAssets: AssetVM[] }) {
   const router = useRouter();
   const [brand, setBrand] = useState(initial);
   const [assets, setAssets] = useState(initialAssets);
@@ -34,32 +37,30 @@ export function BrandScreen({ initial, initialAssets }: Props) {
   }, [analyzing, brand.id, router]);
   useTabSignal(analyzing, `Reading ${hostOf(brand.website) || brand.name}…`, `${brand.name} is ready to check`, `${brand.name} is ready to check: ${brand.facts.length} facts and your colours.`);
 
-  const apply = useCallback((next: BrandVM) => setBrand(next), []);
-
-  let body;
-  if (analyzing) body = <Reading brand={brand} />;
-  else if (brand.status === "draft" || (brand.status === "failed" && !brand.brief)) body = <ReadFailed brand={brand} onBrand={apply} />;
-  else if (brand.status === "review") body = <BrandCheck brand={brand} assets={assets} />;
-  else body = <BrandPage brand={brand} assets={assets} onBrand={apply} onAssets={setAssets} />;
-  return <>{body}<CannedStrip canned={brand.canned} /></>;
+  const reading = analyzing;
+  const failed = !analyzing && (brand.status === "draft" || (brand.status === "failed" && !brand.brief));
+  const checking = brand.status === "review";
+  return (
+    <StudioShell user={user} breaks={!checking} aside={checking ? <span>Change anything that&apos;s wrong</span> : !reading && !failed ? <a className="k-link" href="/studio">New post</a> : null}>
+      <main id="main" className="k-main" tabIndex={-1}>
+        {reading ? <Reading brand={brand} /> : failed ? <ReadFailed brand={brand} onBrand={setBrand} /> : checking ? <BrandCheck brand={brand} assets={assets} />
+          : <BrandPage brand={brand} assets={assets} onBrand={setBrand} onAssets={setAssets} />}
+      </main>
+      <CannedStrip canned={brand.canned} />
+    </StudioShell>
+  );
 }
 
 function Reading({ brand }: { brand: BrandVM }) {
   const host = hostOf(brand.website);
   return (
     <>
-      <h1 className="s-title">Getting to know {brand.name}</h1>
-      <WaitPanel
-        title={host ? `Kely is reading ${host}` : `Kely is reading what you wrote about ${brand.name}`}
-        usually="usually 1–2 min"
-        since={startedAtOf(brand.progress)}
-        stages={host ? stagesFor("analyze", brand.progress, brand.name) : [
-          { label: "Split what you wrote into facts", state: brand.progress?.done.includes("facts") ? "done" : brand.progress?.stage === "facts" ? "now" : "todo" },
-          { label: `Write down who ${brand.name} is for and how it sounds`, state: brand.progress?.stage === "brief" ? "now" : "todo" },
-        ]}
-        leave="You can close the tab. The tab title changes when I'm done, and your browser can tell you too."
-      />
-      <p className="ui-small muted">Everything I find keeps the page it came from. You&apos;ll see all of it on one screen before the first post.</p>
+      <h1 className="k-h">{host ? `I'm reading ${host} and picking out facts I can quote.` : `I'm reading what you wrote about ${brand.name}.`}</h1>
+      <Steps stages={host ? stagesFor("analyze", brand.progress, brand.name) : [
+        { label: "Split what you wrote into facts", state: brand.progress?.done.includes("facts") ? "done" : brand.progress?.stage === "facts" ? "now" : "todo" },
+        { label: `Write down who ${brand.name} is for and how it sounds`, state: brand.progress?.stage === "brief" ? "now" : "todo" },
+      ]} />
+      <WaitActions since={startedAtOf(brand.progress)} usually="usually 1 to 2 minutes" />
     </>
   );
 }
@@ -67,7 +68,6 @@ function Reading({ brand }: { brand: BrandVM }) {
 function ReadFailed({ brand, onBrand }: { brand: BrandVM; onBrand: (brand: BrandVM) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const host = hostOf(brand.website);
   const kept = brand.facts.length;
   async function finish() {
     setBusy(true);
@@ -76,150 +76,120 @@ function ReadFailed({ brand, onBrand }: { brand: BrandVM; onBrand: (brand: Brand
       onBrand(toBrandVM((await api.analyzeBrand(brand.id)).brand));
     } catch (failure) {
       setError(messageOf(failure));
-    } finally {
       setBusy(false);
     }
   }
+  if (brand.status === "draft") return <SiteStep brand={brand} />;
   const code = brand.error?.code;
-  const stopped = code === "interrupted" || code === "site_timeout" || code === "site_busy";
+  if (kept > 0 && (code === "interrupted" || code === "site_timeout" || code === "site_busy")) {
+    return (
+      <>
+        <h1 className="k-h is-m">Reading stopped halfway. I kept the {kept === 1 ? "one fact" : `${kept} facts`} I&apos;d found.</h1>
+        {error && <Problem>{error}</Problem>}
+        <div className="k-go"><Button busy={busy} busyLabel="Starting…" onClick={() => void finish()}>Finish reading</Button></div>
+        <section className="k-sec" aria-label="Kept so far"><FactList facts={brand.facts} /></section>
+      </>
+    );
+  }
   return (
     <>
-      <h1 className="s-title">{brand.status === "draft" ? "Which site should I read?" : kept > 0 ? `I need a bit more about ${brand.name}` : "I need a bit more to go on"}</h1>
-      {brand.status === "failed" && (stopped && kept > 0
-        ? <InlineError title="Reading stopped.">I kept the {kept} fact{kept === 1 ? "" : "s"} I&apos;d found. <button type="button" className="k-link" disabled={busy} onClick={() => void finish()}>Finish reading</button></InlineError>
-        : <InlineError title={host && !kept ? `I couldn't read enough on ${host}.` : "I couldn't finish reading."}>{errorDetail(brand.error) || "Check the address, or tell me about the product yourself."}</InlineError>)}
-      {error && <InlineError title="That didn't start.">{error}</InlineError>}
-      {kept > 0 && (
-        <section className="s-sheet s-stack" style={{ gap: 10 }} aria-labelledby="kept-title">
-          <h2 id="kept-title" className="caption muted">Kept so far</h2>
-          <FactList facts={brand.facts} />
-        </section>
-      )}
-      <SiteStep brand={brand} tryAgainLabel="Try the address again" />
+      <SiteStep brand={brand} failed={kept > 0 ? "I need a bit more to go on." : brand.website ? "That site didn't open." : "I couldn't finish reading."} detail={errorDetail(brand.error)} />
+      {kept > 0 && <section className="k-sec" aria-labelledby="kept-title"><h2 id="kept-title">Kept so far</h2><FactList facts={brand.facts} /></section>}
     </>
   );
 }
 
 // ---------- First check ----------
 
-type GuessKey = "name" | "audience" | "voice";
-
 function BrandCheck({ brand, assets }: { brand: BrandVM; assets: AssetVM[] }) {
-  const [name, setName] = useState(brand.name);
-  const [audience, setAudience] = useState(plain(brand.brief?.audience ?? ""));
-  const [voice, setVoice] = useState(plain(brand.brief?.voice ?? ""));
+  const [words, setWords] = useState(() => wordsOf(brand));
   const [style, setStyle] = useState<BrandStyle>(() => styleOf(brand));
   const [language, setLanguage] = useState<Language>(brand.language);
-  const [facts, setFacts] = useState<BrandFact[]>(brand.facts);
+  const [facts, setFacts] = useState(brand.facts);
   const [hidden, setHidden] = useState<Record<string, boolean>>({});
-  const [checked, setChecked] = useState<Record<GuessKey, boolean>>({ name: false, audience: false, voice: false });
-  const [editing, setEditing] = useState<GuessKey | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [all, setAll] = useState(false);
+  const [busy, setBusy] = useState<"" | "confirm" | "again">("");
   const [error, setError] = useState("");
   const host = hostOf(brand.website);
-  const siteFacts = factCountFromSite({ ...brand, facts });
-  const left = (Object.keys(checked) as GuessKey[]).filter(key => !checked[key]).length;
-  const sentence = plain(brand.brief?.positioning[0] ?? facts[0]?.claim ?? "");
-  const voiceBasis = brand.brief?.voiceBasis;
-  const sample = brand.voiceSample ?? brand.brief?.sample ?? null;
-
-  const check = (key: GuessKey) => { setChecked(current => ({ ...current, [key]: true })); setEditing(null); };
 
   async function confirm() {
-    setBusy(true);
+    setBusy("confirm");
     setError("");
     try {
       for (const [assetId, value] of Object.entries(hidden)) await api.updateAsset(assetId, { hidden: value });
-      const brief: BrandBrief | undefined = brand.brief ? { ...brand.brief, audience: audience.trim() || brand.brief.audience, voice: voice.trim() || brand.brief.voice } : undefined;
-      const kit: BrandKit | undefined = brand.kit ? { ...brand.kit, style } : undefined;
       await api.updateBrand(brand.id, {
         facts,
-        ...(name.trim() && name.trim() !== brand.name ? { name: name.trim() } : {}),
+        ...changedWords(words, brand),
         ...(language !== brand.language ? { language } : {}),
-        ...(brief ? { brief } : {}),
-        ...(kit ? { kit } : {}),
+        ...(brand.kit ? { kit: { ...brand.kit, style } } : {}),
         confirm: true,
       });
       window.location.assign("/studio");
     } catch (failure) {
+      setError(`That didn't save. ${messageOf(failure)}`);
+      setBusy("");
+    }
+  }
+  async function readAgain() {
+    setBusy("again");
+    setError("");
+    try {
+      await api.analyzeBrand(brand.id, { style });
+      window.location.reload();
+    } catch (failure) {
       setError(messageOf(failure));
-      setBusy(false);
+      setBusy("");
     }
   }
 
   const shown = assets.map(asset => (asset.id in hidden ? { ...asset, meta: { ...asset.meta, hidden: hidden[asset.id], hiddenBy: hidden[asset.id] ? asset.meta.hiddenBy ?? ("owner" as const) : undefined } } : asset));
-  const guessCard = (key: GuessKey, label: string, source: string, value: React.ReactNode, editor: React.ReactNode, yes: string, change: string) => (
-    <div className={`s-guess${checked[key] ? " is-checked" : ""}`}>
-      <div className="s-label-row"><span className="ui-label">{label}</span><span className="caption" style={{ color: checked[key] ? "var(--success)" : "var(--gap)" }}>{checked[key] ? "Checked by you" : source}</span></div>
-      {editing === key ? editor : value}
-      <div className="s-row">
-        <Button variant="dark" size="small" onClick={() => check(key)}>{editing === key ? "Keep this" : yes}</Button>
-        {editing !== key && <Button variant="quiet" size="small" onClick={() => { setEditing(key); setChecked(current => ({ ...current, [key]: false })); }}>{change}</Button>}
-      </div>
-    </div>
-  );
-
   return (
     <>
-      <KelySays wide sub={`${left === 0 ? "All guesses checked" : `${left} guess${left === 1 ? "" : "es"} to check`} · ${siteFacts} fact${siteFacts === 1 ? "" : "s"} quoted${host ? ` from ${host}` : ""}`}>
-        Here&apos;s how I read {name || brand.name}. What I quoted{host ? " from your site" : ""} is folded away. I only need you to look at what I guessed.
-      </KelySays>
-      <section className="s-sheet s-stack" style={{ gap: 18 }} aria-label={`How Kely reads ${brand.name}`}>
-        {sentence && (
-          <>
-            <span className="caption muted">In one sentence</span>
-            <p className="post-text" style={{ fontSize: 24, lineHeight: "34px" }}>{sentence}</p>
-            <hr className="s-hr" />
-          </>
-        )}
-        {guessCard("name", "What it's called", host ? `My guess · from ${host}` : "From what you wrote",
-          <p className="ui-body">{name}</p>,
-          <div className="k-field"><label className="k-label k-visually-hidden" htmlFor="brand-name">Name</label><input className="k-input" id="brand-name" value={name} maxLength={100} onChange={event => setName(event.target.value)} /></div>,
-          "That's right", "Change it")}
-        {brand.brief && guessCard("audience", "Who it's for", "My guess",
-          <p className="ui-body">{audience}</p>,
-          <div className="k-field"><label className="k-label k-visually-hidden" htmlFor="audience">Who it's for</label><textarea className="k-textarea" id="audience" maxLength={600} value={audience} onChange={event => setAudience(event.target.value)} /></div>,
-          "That's right", "Change it")}
-        {brand.brief && guessCard("voice", `How ${name || brand.name} sounds`, voiceBasis === "examples" ? "My guess · from your example posts" : voiceBasis === "site" ? "My guess · from your site" : "My guess",
-          <>
-            {sample && <p className="post-text" style={{ fontSize: 19, lineHeight: "28px" }}>&ldquo;{sample}&rdquo;</p>}
-            <p className="ui-body">{voice}</p>
-            <p className="ui-small muted">{styleSummary(style)} Posts in {LANGUAGES[language]}. Change any of it later on the brand page.</p>
-          </>,
-          <div className="s-stack" style={{ gap: 16 }}>
-            <div className="k-field"><label className="k-label" htmlFor="voice">How posts should sound</label><textarea className="k-textarea" id="voice" maxLength={600} value={voice} onChange={event => setVoice(event.target.value)} /></div>
-            <VoiceControls brand={brand} style={style} language={language} onStyle={setStyle} onLanguage={setLanguage} />
-          </div>,
-          "Sounds like us", "Change the voice")}
-        <details className="s-details">
-          <summary className="s-fold" style={{ paddingInline: 0 }}><span>{facts.length} fact{facts.length === 1 ? "" : "s"} {siteFacts ? `quoted from ${host || "your site"}` : "from what you wrote"} <small>· remove any that are wrong</small></span></summary>
-          <FactList facts={facts} onRemove={id => setFacts(list => list.filter(fact => fact.id !== id))} />
-        </details>
-        <hr className="s-hr" />
-        <div className="s-stack">
-          <span className="caption muted">Colours, logo and pictures{host ? ` from ${host}` : ""}</span>
-          {brand.kit && <div className="s-row" style={{ gap: 18 }}><Swatches kit={brand.kit} /><Logo brand={brand} assets={assets} /></div>}
-          {brand.kit?.origin?.colors === "default" && <p className="ui-small muted">{host ? `I couldn't find colours on ${host}, so slides start in neutral colours.` : "Slides start in neutral colours."} Change them on the brand page.</p>}
-          {brand.kit && !brand.kit.logo.assetId && <Note>I couldn&apos;t find a logo. Slides will use the name &ldquo;{brand.kit.logo.wordmark}&rdquo; in text until you add one on the brand page.</Note>}
-          <ImageGrid assets={shown} onToggle={asset => setHidden(current => ({ ...current, [asset.id]: !asset.meta.hidden }))} />
-          {brandImages(assets).some(asset => asset.meta.hiddenBy === "model") && <p className="ui-small muted">Pictures I kept off look like stock or decoration. I won&apos;t put them on slides unless you say so.</p>}
-        </div>
-        <ReadingNotes notes={brand.readingNotes} host={host} divided />
-      </section>
-      {error && <InlineError title="That didn't save.">{error}</InlineError>}
-      <div className="k-actionbar-dock">
-        <div className="k-actionbar k-on-dark">
-          <span className="k-actionbar-text">{left === 0 ? "Everything checked." : `${left} guess${left === 1 ? "" : "es"} left to check`}</span>
-          <div className="k-actionbar-buttons">
-            <Button variant="primary" busy={busy} busyLabel="Saving…" disabled={facts.length === 0} onClick={() => void confirm()}>Looks right, write my first post</Button>
-          </div>
-        </div>
+      <BrandSentence brand={brand} words={words} disabled={Boolean(busy)} onChange={setWords} />
+      {error && <Problem>{error}</Problem>}
+      <div className="k-go">
+        <Button busy={busy === "confirm"} busyLabel="Saving…" disabled={Boolean(busy) || facts.length === 0 || !isComplete(words, brand)} onClick={() => void confirm()}>Looks right</Button>
+        {host && <Button variant="link" busy={busy === "again"} busyLabel="Starting…" disabled={Boolean(busy)} onClick={() => void readAgain()}>Read the site again</Button>}
       </div>
+
+      <section className="k-sec" style={{ gap: 0 }} aria-labelledby="facts-title">
+        <p id="facts-title">{host ? "Facts from your site that I can quote. Take out any that are wrong:" : "Facts I can quote. Take out any that are wrong:"}</p>
+        <ul className="k-chips" style={{ paddingTop: 18 }}>
+          {(all ? facts : facts.slice(0, CHIPS_SHOWN)).map(fact => (
+            <li key={fact.id} className="k-chip" title={fact.source === "user" ? undefined : `“${fact.quote}”`}>
+              {fact.claim}
+              <button type="button" className="k-chip-x" aria-label={`Take out: ${fact.claim}`} disabled={Boolean(busy)} onClick={() => setFacts(list => list.filter(item => item.id !== fact.id))}>
+                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" /></svg>
+              </button>
+            </li>
+          ))}
+        </ul>
+        {facts.length > CHIPS_SHOWN && <div style={{ paddingTop: 10 }}><Button variant="link" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${facts.length}`}</Button></div>}
+        {facts.length === 0 && <Problem small live={false}>I need at least one fact to write from. Read the site again to get them back.</Problem>}
+      </section>
+
+      <details className="k-sec k-more">
+        <summary>Pictures, logo and how posts are written</summary>
+        <div className="k-more-body">
+          {brand.kit && <div className="k-row"><Logo brand={brand} assets={assets} />{!brand.kit.logo.assetId && <p>I couldn&apos;t find a logo, so slides use the name in text. You can add one later on the brand page.</p>}</div>}
+          {brand.kit?.origin?.colors === "default" && <p>{host ? `I couldn't find colours on ${host}, so slides start in neutral colours.` : "Slides start in neutral colours."} You can change them later on the brand page.</p>}
+          <ImageGrid assets={shown} onToggle={asset => setHidden(current => ({ ...current, [asset.id]: !asset.meta.hidden }))} />
+          {brandImages(assets).some(asset => asset.meta.hiddenBy === "model") && <p>Pictures I kept off look like stock or decoration.</p>}
+          <VoiceControls brand={brand} style={style} language={language} onStyle={setStyle} onLanguage={setLanguage} />
+        </div>
+      </details>
+      <ReadingNotes notes={brand.readingNotes} host={host} />
     </>
   );
 }
 
 // ---------- The settled brand ----------
+
+const descriptionOf = (brand: BrandVM) => ({ audience: plain(brand.brief?.audience ?? ""), voice: plain(brand.brief?.voice ?? "") });
+
+/** Fields after a save: the saved form and every untouched field take the stored value, the rest keep what was typed. */
+const following = <T extends Record<string, string>>(typed: T, before: T, after: T, saved: boolean): T =>
+  Object.fromEntries(Object.keys(typed).map(key => [key, saved || typed[key] === before[key] ? after[key] : typed[key]])) as T;
 
 function BrandPage({ brand, assets, onBrand, onAssets }: { brand: BrandVM; assets: AssetVM[]; onBrand: (brand: BrandVM) => void; onAssets: (assets: AssetVM[]) => void }) {
   const router = useRouter();
@@ -229,19 +199,26 @@ function BrandPage({ brand, assets, onBrand, onAssets }: { brand: BrandVM; asset
   const [busyImage, setBusyImage] = useState("");
   const [reading, setReading] = useState(false);
   const [showAll, setShowAll] = useState(false);
-  const [brief, setBrief] = useState({ audience: plain(brand.brief?.audience ?? ""), voice: plain(brand.brief?.voice ?? "") });
+  const [words, setWords] = useState(() => wordsOf(brand));
+  const [brief, setBrief] = useState(() => descriptionOf(brand));
   const host = hostOf(brand.website);
   const style = styleOf(brand);
   const clearToast = useCallback(() => setToast(""), []);
+  const wordChanges = changedWords(words, brand);
+  const wordsDirty = Object.keys(wordChanges).length > 0;
 
-  async function patch(input: Parameters<typeof api.updateBrand>[1], done: string) {
+  async function patch(input: UpdateBrandRequest, done: string, saved?: "words" | "description") {
     setSaving(true);
     setError("");
     try {
-      onBrand(toBrandVM((await api.updateBrand(brand.id, input)).brand));
+      const next = toBrandVM((await api.updateBrand(brand.id, input)).brand);
+      onBrand(next);
+      // The sentence and the full description are saved apart: what is still being typed in the other one stays.
+      setWords(typed => following(typed, wordsOf(brand), wordsOf(next), saved === "words"));
+      setBrief(typed => following(typed, descriptionOf(brand), descriptionOf(next), saved === "description"));
       setToast(done);
     } catch (failure) {
-      setError(messageOf(failure));
+      setError(`That didn't save. ${messageOf(failure)}`);
     } finally {
       setSaving(false);
     }
@@ -281,58 +258,56 @@ function BrandPage({ brand, assets, onBrand, onAssets }: { brand: BrandVM; asset
 
   return (
     <>
-      <div className="s-head">
-        <h1 className="s-title">{brand.name}</h1>
-        <span className="s-row" style={{ gap: 12 }}>
-          <span className="ui-small muted" suppressHydrationWarning>{host ? `Read from ${host} · ${updated}` : `Updated ${updated}`}</span>
-          {host && <Button size="small" busy={reading} busyLabel="Starting…" onClick={() => void readAgain()}>Read the site again</Button>}
-        </span>
+      <BrandSentence brand={brand} words={words} disabled={saving} onChange={setWords} />
+      {failedRead && <Problem>I couldn&apos;t read {host || "the site"} this time. {errorDetail(brand.error)} Your facts, voice and pictures are as they were.</Problem>}
+      {error && <Problem>{error}</Problem>}
+      <div className="k-go">
+        {wordsDirty && <Button busy={saving} busyLabel="Saving…" disabled={!isComplete(words, brand)} onClick={() => void patch(wordChanges, "Saved. New posts will use it.", "words")}>Save the change</Button>}
+        {host && <Button variant={wordsDirty ? "link" : "plain"} busy={reading} busyLabel="Starting…" onClick={() => void readAgain()}>Read the site again</Button>}
+        <p suppressHydrationWarning>{host ? `Read from ${host}, last changed ${updated}.` : `Last changed ${updated}.`} Changes apply to new posts.</p>
       </div>
-      {failedRead && <InlineError title={`I couldn't read ${host || "the site"} this time.`}>{errorDetail(brand.error)} Your facts, voice and pictures are as they were. <button type="button" className="k-link" onClick={() => void readAgain()}>Try again</button></InlineError>}
-      {error && <InlineError title="That didn't save.">{error}</InlineError>}
       <ReadingNotes notes={brand.readingNotes} host={host} />
 
-      <section className="s-sheet s-stack" style={{ gap: 18 }} aria-labelledby="voice-title">
-        <h2 id="voice-title" className="s-section-title">How posts sound</h2>
-        {(brand.voiceSample ?? brand.brief?.sample) && <p className="post-text" style={{ fontSize: 19, lineHeight: "28px", background: "var(--surface-studio)", borderRadius: "var(--radius-l)", padding: "16px 18px" }}>&ldquo;{brand.voiceSample ?? brand.brief?.sample}&rdquo;</p>}
+      <section className="k-sec" aria-labelledby="facts-title">
+        <h2 id="facts-title">{brand.facts.length} fact{brand.facts.length === 1 ? "" : "s"} I can quote</h2>
+        <FactList facts={brand.facts} limit={showAll ? undefined : 6} disabled={saving} onRemove={id => void patch({ facts: brand.facts.filter(fact => fact.id !== id) }, "Fact removed. New posts won't use it.")} />
+        <div className="k-row">{brand.facts.length > 6 && <Button variant="link" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>{showAll ? "Show fewer" : `Show all ${brand.facts.length}`}</Button>}</div>
+        <details className="k-more is-small">
+          <summary>Add a fact</summary>
+          <div className="k-more-body"><AddFact brand={brand} disabled={saving} onAdded={facts => patch({ facts }, "Fact added. New posts can use it.")} /></div>
+        </details>
+      </section>
+
+      <section className="k-sec" aria-labelledby="voice-title">
+        <h2 id="voice-title">How posts are written</h2>
+        {(brand.voiceSample ?? brand.brief?.sample) && <p className="k-lead" style={{ padding: 0 }}>&ldquo;{brand.voiceSample ?? brand.brief?.sample}&rdquo;</p>}
         <VoiceControls brand={brand} style={style} language={brand.language} disabled={saving}
           onStyle={next => brand.kit && void patch({ kit: { ...brand.kit, style: next } }, "Voice saved. New posts will use it.")}
           onLanguage={next => void patch({ language: next }, "Language saved. New posts will use it.")} />
         {brand.brief && (
-          <details className="s-details">
-            <summary className="s-fold" style={{ paddingInline: 0 }}><span>How Kely describes {brand.name} <small>· who it&apos;s for and the voice</small></span></summary>
-            <div className="s-stack" style={{ gap: 14, paddingTop: 8 }}>
+          <details className="k-more is-small">
+            <summary>The full description the writer works from</summary>
+            <div className="k-more-body">
               <div className="k-field"><label className="k-label" htmlFor="b-audience">Who it&apos;s for</label><textarea className="k-textarea" id="b-audience" maxLength={600} value={brief.audience} onChange={event => setBrief({ ...brief, audience: event.target.value })} /></div>
               <div className="k-field"><label className="k-label" htmlFor="b-voice">How posts should sound</label><textarea className="k-textarea" id="b-voice" maxLength={600} value={brief.voice} onChange={event => setBrief({ ...brief, voice: event.target.value })} /></div>
-              <Button variant="dark" disabled={saving || !brief.audience.trim() || !brief.voice.trim()} style={{ alignSelf: "flex-start" }}
-                onClick={() => brand.brief && void patch({ brief: { ...brand.brief, audience: brief.audience.trim(), voice: brief.voice.trim() } }, "Saved. New posts will use it.")}>Save the description</Button>
+              <div><Button variant="plain" small disabled={saving || !brief.audience.trim() || !brief.voice.trim()}
+                onClick={() => brand.brief && void patch({ brief: { ...brand.brief, audience: brief.audience.trim(), voice: brief.voice.trim() } }, "Saved. Check that the sentence at the top still fits.", "description")}>Save the description</Button></div>
             </div>
           </details>
         )}
-        <p className="ui-small muted">Changes apply to new posts and save as you go.</p>
       </section>
 
-      <section className="s-sheet s-stack" style={{ gap: 12 }} aria-labelledby="facts-title">
-        <div className="s-label-row"><h2 id="facts-title" className="s-section-title">What Kely knows</h2><span className="ui-small muted">{brand.facts.length} fact{brand.facts.length === 1 ? "" : "s"} · each with its source</span></div>
-        <FactList facts={brand.facts} limit={showAll ? undefined : 6} disabled={saving} onRemove={id => void patch({ facts: brand.facts.filter(fact => fact.id !== id) }, "Fact removed. New posts won't use it.")} />
-        {brand.facts.length > 6 && <button type="button" className="k-link" style={{ alignSelf: "flex-start" }} onClick={() => setShowAll(!showAll)}>{showAll ? "Show fewer" : `Show all ${brand.facts.length}`}</button>}
-        <details className="s-details">
-          <summary className="s-fold" style={{ paddingInline: 0 }}><span>Add a fact</span></summary>
-          <AddFact brand={brand} disabled={saving} onAdded={facts => patch({ facts }, "Fact added. New posts can use it.")} />
-        </details>
-      </section>
-
-      <section className="s-sheet s-stack" style={{ gap: 14 }} aria-labelledby="look-title">
-        <h2 id="look-title" className="s-section-title">Colours, logo and pictures</h2>
+      <section className="k-sec" aria-labelledby="look-title">
+        <h2 id="look-title">Colours, logo and pictures</h2>
         {brand.kit && (
-          <div className="s-row" style={{ gap: 18 }}>
+          <div className="k-row">
             <Swatches kit={brand.kit} onChange={setColor} disabled={saving} />
             <Logo brand={brand} assets={assets} />
             <UploadButton label="Replace logo" kind="logo" brandId={brand.id} onError={setError} onUploaded={() => { router.refresh(); void api.getBrand(brand.id).then(next => onBrand(toBrandVM(next.brand))); setToast("Logo saved. New slides will use it."); }} />
           </div>
         )}
         {brand.kit && <ColourSave brand={brand} onSave={saveColors} saving={saving} />}
-        {brand.kit && <p className="ui-small muted">Slides use the {LOOK_NAMES[brand.kit.look]} look{brand.kit.postStyle?.decisions.lookApplied ? ", read from your published posts" : ""}.</p>}
+        {brand.kit && <p>Slides use the {LOOK_NAMES[brand.kit.look]} look{brand.kit.postStyle?.decisions.lookApplied ? ", read from your published posts" : ""}.</p>}
         <ImageGrid assets={assets} busyId={busyImage} onToggle={asset => void toggleImage(asset)} />
         <div><UploadButton label="Add photos" kind="photo" multiple brandId={brand.id} onError={setError} onUploaded={({ asset }) => { onAssets([...assets, asset]); setToast("Photo added. Kely can put it on slides."); }} /></div>
       </section>
@@ -342,16 +317,12 @@ function BrandPage({ brand, assets, onBrand, onAssets }: { brand: BrandVM; asset
   );
 }
 
-function ReadingNotes({ notes, host, divided }: { notes: string[]; host: string; divided?: boolean }) {
+function ReadingNotes({ notes, host }: { notes: string[]; host: string }) {
   if (!notes.length) return null;
   return (
-    <>
-      {divided && <hr className="s-hr" />}
-      <div className="s-stack" style={{ gap: 6 }} role="note" aria-label="Notes from the last reading">
-        <span className="caption muted">{host ? `Notes from reading ${host}` : "Notes from reading"}</span>
-        {notes.map(note => <p key={note} className="ui-small muted">{note}</p>)}
-      </div>
-    </>
+    <div className="k-aside" role="note" aria-label={host ? `Notes from reading ${host}` : "Notes from reading"}>
+      {notes.map(note => <p key={note}>{note}</p>)}
+    </div>
   );
 }
 
@@ -361,9 +332,9 @@ function ColourSave({ brand, onSave, saving }: { brand: BrandVM; onSave: () => v
   const dirty = JSON.stringify(brand.kit?.colors) !== saved.current;
   if (!dirty) return null;
   return (
-    <div className="s-row">
-      <Button variant="dark" size="small" busy={saving} busyLabel="Saving…" onClick={() => { saved.current = JSON.stringify(brand.kit?.colors); onSave(); }}>Save colours</Button>
-      <span className="ui-small muted">New slides use them; slides already drawn keep theirs.</span>
+    <div className="k-row">
+      <Button small busy={saving} busyLabel="Saving…" onClick={() => { saved.current = JSON.stringify(brand.kit?.colors); onSave(); }}>Save colours</Button>
+      <span>New slides use them; slides already drawn keep theirs.</span>
     </div>
   );
 }

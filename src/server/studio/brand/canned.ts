@@ -35,5 +35,7 @@ export function cannedBrief(name: string, examples: BrandExample[]): BriefOutput
     sample: "",
     avoid: ["game-changer", "revolutionary"],
     constraints: [`${CANNED} Placeholder constraint: make no claim beyond the facts.`],
+    short: { is: `${CANNED} a placeholder description`, audience: `${CANNED} placeholder readers`, voice: `${CANNED} like a placeholder` },
+    topics: [`${CANNED} the site has a first piece of news`, `${CANNED} the site has a second piece of news`, `${CANNED} a third thing could be told today`],
   };
 }

@@ -1,4 +1,4 @@
-import { brandStyle, gapsIn as sharedGaps, isAnswered, type Angle, type Asset, type Brand, type BrandFact, type BrandView, type BrandStyle, type CritiqueSpan, type Draft, type ListedPost, type Post, type PostView, type Variant } from "../../shared/studio";
+import { brandStyle, gapsIn as sharedGaps, isAnswered, type Angle, type Asset, type Brand, type BrandFact, type BrandView, type BrandStyle, type CritiqueSpan, type Draft, type ListedPost, type Post, type PostView, type Question, type Variant } from "../../shared/studio";
 
 /**
  * What the screens use from a post. Pages map the server view into this shape before it reaches the browser, so the
@@ -14,7 +14,7 @@ export type PostVM = Pick<Post, "id" | "brandId" | "platform" | "job" | "jobInfe
   variants: VariantVM[];
   assets: AssetVM[];
 };
-export type PostRowVM = Pick<Post, "id" | "idea" | "title" | "platform" | "status" | "questions" | "answers" | "error" | "progress" | "createdAt" | "updatedAt">;
+export type PostRowVM = Pick<Post, "id" | "idea" | "title" | "platform" | "status" | "questions" | "answers" | "error" | "progress" | "createdAt" | "updatedAt"> & { cover: string | null };
 export type BrandVM = Omit<BrandView, "examples"> & { exampleCount: number; voiceSample: string | null };
 
 export function toPostVM(post: PostView): PostVM {
@@ -35,7 +35,7 @@ export function toPostVM(post: PostView): PostVM {
 
 export const toPostRowVM = (post: ListedPost): PostRowVM => ({
   id: post.id, idea: post.idea, title: post.title, platform: post.platform, status: post.status, questions: post.questions, answers: post.answers, error: post.error,
-  progress: post.progress, createdAt: post.createdAt, updatedAt: post.updatedAt,
+  progress: post.progress, createdAt: post.createdAt, updatedAt: post.updatedAt, cover: post.slides?.assetIds[0] ? `/api/studio/assets/${post.slides.assetIds[0]}` : null,
 });
 
 /** What a post screen needs from its brand. */
@@ -66,7 +66,6 @@ export function postTitle(idea: string): string {
   return first.length <= 64 ? first.replace(/[.:]$/u, "") : `${first.slice(0, first.lastIndexOf(" ", 62) > 20 ? first.lastIndexOf(" ", 62) : 62)}…`;
 }
 
-export const wordCount = (text: string) => (text.trim().match(/\S+/gu) ?? []).length;
 
 export type Gap = { token: string; ask: string };
 export const gapsIn = (text: string): Gap[] => sharedGaps(text).map(gap => ({ token: gap.token, ask: gap.ask || "a detail only you know" }));
@@ -85,21 +84,11 @@ export const paragraphs = (text: string) => text.split(/\n{2,}|\n(?=\S)/u).map(p
 
 export { isAnswered };
 export const answerText = (post: Pick<Post, "answers">, questionId: string) => post.answers.find(answer => answer.questionId === questionId)?.answer ?? "";
+/** The whole sentence the owner finished: the question's opening and the answer after it. */
+export const finishedSentence = (question: Pick<Question, "opening">, answer: string) => (question.opening ? `${question.opening} ${answer}` : answer);
 export const answeredCount = (post: Pick<Post, "questions" | "answers">) => post.questions.filter(question => isAnswered(post, question)).length;
 
 // ---------- Variants ----------
-
-const FORM_LABELS: Record<NonNullable<Angle["form"]>, string> = {
-  story: "The story",
-  steps: "Step by step",
-  result_first: "The result first",
-  problem_solution: "Problem and fix",
-  detail_zoom: "One detail up close",
-  opinion: "The opinion",
-};
-export const angleLabel = (variant: VariantVM) => (variant.angle.form ? FORM_LABELS[variant.angle.form] : `Version ${variant.position + 1}`);
-/** "Version 2", or "Version 2 · The story" for a version written on a labelled form. */
-export const versionTitle = (variant: VariantVM, label: string) => (variant.angle.form ? `Version ${variant.position + 1} · ${label}` : label);
 
 export type SourceRef = { ref: string; title: string; quote: string; href?: string };
 
@@ -114,7 +103,7 @@ export function sourceOf(ref: string, post: Pick<Post, "questions" | "answers">,
     const index = post.questions.findIndex(question => question.id === questionId);
     const answer = answerText(post, questionId);
     if (index < 0 || !answer) return null;
-    return { ref, title: `Your answer ${index + 1}`, quote: answer };
+    return { ref, title: `Your answer ${index + 1}`, quote: finishedSentence(post.questions[index], answer) };
   }
   const fact = facts.find(item => item.id === ref);
   if (!fact) return null;
@@ -128,36 +117,22 @@ export function sourcesOf(variant: VariantVM, post: Pick<Post, "questions" | "an
   return [...new Set(refs)].flatMap(ref => sourceOf(ref, post, facts) ?? []).slice(0, 5);
 }
 
-export const factHost = hostPath;
-
 // ---------- Statuses ----------
 
-export type StatusTone = "pick" | "busy" | "ready" | "stopped" | "draft";
-
-export function postStatus(post: PostRowVM): { tone: StatusTone; label: string } {
+export function postStatus(post: PostRowVM): string {
   switch (post.status) {
-    case "draft": return { tone: "draft", label: "Preparing the questions" };
-    case "questions_ready": return { tone: "draft", label: `Waiting for your answers · ${answeredCount(post)} of ${post.questions.length}` };
-    case "generating": return { tone: "busy", label: "Writing the post" };
-    case "variants_ready": return { tone: "pick", label: "Written · read and pick" };
-    case "text_final": return { tone: "pick", label: "Slides not drawn yet" };
-    case "rendering": return { tone: "busy", label: "Drawing the slides" };
-    case "ready": return { tone: "ready", label: "Ready to download" };
+    case "draft": return "Preparing the questions";
+    case "questions_ready": return `${answeredCount(post)} of ${post.questions.length} sentences finished`;
+    case "generating": return "Writing the post";
+    case "variants_ready": return "Written, pick a version";
+    case "text_final": return "Slides not drawn yet";
+    case "rendering": return "Drawing the slides";
+    case "ready": return "Ready to download";
     case "failed": {
       const step = post.error?.step;
-      return { tone: "stopped", label: step === "questions" ? "Questions stopped · try again" : step === "generate" ? "Writing stopped · try again" : step === "render" ? "Slides stopped · try again" : "Stopped · try again" };
+      return step === "questions" ? "Questions stopped, try again" : step === "generate" ? "Writing stopped, try again" : step === "render" ? "Slides stopped, try again" : "Stopped, try again";
     }
   }
-}
-
-const DAY = 86_400_000;
-export function when(iso: string, now = Date.now()): string {
-  const date = new Date(iso);
-  const today = new Date(now);
-  const time = date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-  if (date.toDateString() === today.toDateString()) return `today, ${time}`;
-  if (date.toDateString() === new Date(now - DAY).toDateString()) return "yesterday";
-  return date.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 }
 
 // ---------- Sites ----------
@@ -186,12 +161,6 @@ export function nameFromSite(site: string): string {
   const words = label.replace(/[-_]+/gu, " ").trim();
   return words ? `${words[0].toUpperCase()}${words.slice(1)}`.slice(0, 100) : "My brand";
 }
-
-export const initials = (name: string, email: string) => {
-  const parts = name.trim().split(/\s+/u).filter(Boolean);
-  const letters = parts.length >= 2 ? `${parts[0][0]}${parts[parts.length - 1][0]}` : (parts[0] ?? email).slice(0, 2);
-  return letters.toUpperCase();
-};
 
 export { linesToFacts, MAX_FACTS } from "../../shared/studio";
 

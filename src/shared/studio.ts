@@ -57,6 +57,10 @@ export const brandBriefSchema = z.object({
   sample: required(300).optional(),
   /** What `voice` and `phrases` rest on: example posts, the site's own copy, or nothing yet. */
   voiceBasis: z.enum(["examples", "site", "none"]).optional(),
+  /** English phrases that finish "<Brand> is …", "It writes for …" and "sounds …" on the brand check; absent on older briefs. */
+  short: z.object({ is: required(120), audience: required(120), voice: required(80) }).strict().optional(),
+  /** News the facts support, each an English clause that finishes "Tell LinkedIn that …"; absent on older briefs. */
+  topics: z.array(required(120)).max(5).optional(),
 }).strict();
 export type BrandBrief = z.infer<typeof brandBriefSchema>;
 
@@ -210,6 +214,8 @@ export const questionIdSchema = z.string().regex(/^Q[1-9]$/u);
 export const questionSchema = z.object({
   id: questionIdSchema,
   question: required(600),
+  /** The first words of a sentence the owner finishes; the answer continues it. Absent when the question does not fit one. */
+  opening: required(120).optional(),
   purpose: questionPurposeSchema,
   use: required(400),
   /** Short answers the owner can tap instead of typing; only where the plausible answers are few and known. */
@@ -572,7 +578,7 @@ export const postSchema = z.object({
   slides: postSlidesSchema.nullable(),
   error: stepErrorSchema.nullable(),
   canned: z.boolean(),
-  /** "With pictures" at variant choice: brand and site images and generated illustrations may go on the slides. */
+  /** "With pictures", set with the idea or at variant choice: brand and site images and generated illustrations may go on the slides. */
   withPictures: z.boolean().default(true),
   /** A short title for lists and headings, written with the questions; null until then. */
   title: line(80).nullable().default(null),
@@ -659,6 +665,7 @@ export const createPostRequestSchema = z.object({
   platform: platformSchema.optional(),
   job: postJobSchema.optional(),
   idea: required(2000),
+  withPictures: z.boolean().optional(),
 }).strict();
 export type CreatePostRequest = z.infer<typeof createPostRequestSchema>;
 
@@ -672,8 +679,13 @@ export const swapQuestionRequestSchema = z.object({}).strict();
 /** Current versions a post can hold: the first one and what "Another version" adds. */
 export const MAX_VERSIONS = 5;
 
+/** How the owner wants the next version to differ; without one Kely takes another direction. */
+export const versionWishSchema = z.enum(["shorter", "longer", "more_personal", "more_direct"]);
+export type VersionWish = z.infer<typeof versionWishSchema>;
+
 /** POST posts/:id/variants: write one more version beside the current ones. */
-export const anotherVersionRequestSchema = z.object({}).strict();
+export const anotherVersionRequestSchema = z.object({ wish: versionWishSchema.optional() }).strict();
+export type AnotherVersionRequest = z.infer<typeof anotherVersionRequestSchema>;
 
 export const questionsRequestSchema = z.object({}).strict();
 export type QuestionsRequest = z.infer<typeof questionsRequestSchema>;

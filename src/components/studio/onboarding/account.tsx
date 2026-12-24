@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { api, messageOf, StudioRequestError } from "../client";
-import { Button, FieldError, KelySays, OwnerSays, Wordmark } from "../ui";
-import { nameFromSite, normaliseSite, siteHost } from "../view";
+import { Bar } from "../shell";
+import { Button, Problem } from "../ui";
+import { normaliseSite, siteHost } from "../view";
 
 /**
  * After an account exists: the one brand is created from the carried site and its reading starts at once.
@@ -20,28 +21,6 @@ export async function startFromSite(site: string | null) {
 }
 
 const withSite = (path: string, site: string | null) => (site ? `${path}?site=${encodeURIComponent(siteHost(site))}` : path);
-
-function WhatHappensNext({ site }: { site: string | null }) {
-  if (!site) {
-    return <KelySays>Create your account, then give me your site. I&apos;ll read it, show you what I found, and ask only about what isn&apos;t there.</KelySays>;
-  }
-  const host = siteHost(site);
-  return (
-    <>
-      <OwnerSays>{host}</OwnerSays>
-      <div className="k-wait">
-        <div className="k-wait-head"><span>— Kely will read {host}</span><span className="k-wait-time">usually 1–2 min</span></div>
-        <ol className="k-stages">
-          <li>Open the home page and the pages it links to</li>
-          <li>Pick out facts I can quote, each with its page</li>
-          <li>Take the colours, logo and pictures</li>
-          <li>Write down how {nameFromSite(site)} sounds</li>
-        </ol>
-        <span className="k-wait-leave">I start the moment your account exists. Until then nothing on {host} is opened.</span>
-      </div>
-    </>
-  );
-}
 
 export function AccountScreen({ mode, site: siteParam, signupEnabled, guest = false }: { mode: "sign-up" | "sign-in"; site: string | null; signupEnabled: boolean; guest?: boolean }) {
   const site = siteParam ? normaliseSite(siteParam) : null;
@@ -91,65 +70,45 @@ export function AccountScreen({ mode, site: siteParam, signupEnabled, guest = fa
   }
 
   const closed = signingUp && !signupEnabled;
+  const field = (key: keyof typeof values, label: string, input: { type: string; autoComplete: string; maxLength: number }, help?: string) => (
+    <div className="k-field">
+      <label className="k-label" htmlFor={key}>{label}</label>
+      <input className="k-input" id={key} {...input} value={values[key]} onChange={set(key)} aria-invalid={errors[key] ? true : undefined} aria-describedby={errors[key] ? `${key}-error` : help ? `${key}-help` : undefined} />
+      {errors[key] ? <Problem small id={`${key}-error`}>{errors[key]}</Problem> : help ? <span className="k-small" id={`${key}-help`}>{help}</span> : null}
+    </div>
+  );
   return (
-    <div className="s-page">
+    <div className="k-page">
       <a className="k-skip" href="#main">Skip to the form</a>
-      <header className="k-topbar" style={{ maxWidth: 1100 }}>
-        <Wordmark href="/" />
-        <span className="ui-small muted">
-          {signingUp
-            ? <>Already have an account? <Link className="k-link" href={withSite("/studio/sign-in", site)}>Sign in</Link></>
-            : guest ? <>New here? <Link className="k-link" href="/">Start with your site, no account needed</Link></>
-            : signupEnabled ? <>New here? <Link className="k-link" href={withSite("/studio/sign-up", site)}>Create an account</Link></> : null}
-        </span>
-      </header>
-      <main id="main" className="s-account" style={{ maxWidth: 1100, margin: "0 auto" }} tabIndex={-1}>
-        <div className="s-stack" style={{ gap: 16 }}>
-          {signingUp ? <WhatHappensNext site={site} /> : (
-            <KelySays>{site ? `Welcome back. If your account has no brand yet, I'll ask whether to read ${siteHost(site)} once you're in.` : "Welcome back. Your brand and posts are where you left them."}</KelySays>
-          )}
-        </div>
-        <section className="s-sheet s-stack" style={{ gap: 18 }} aria-labelledby="account-title">
-          <h1 id="account-title" className="s-title">{signingUp ? (site ? "Create your account and I'll start reading." : "Create your account.") : "Sign in to Kely."}</h1>
-          {closed ? (
-            <p className="ui-body muted">New accounts are closed on this server. Start it with <code>node scripts/studio-dev.mjs</code> to allow local sign-up, or sign in.</p>
-          ) : (
-            <form className="s-stack" style={{ gap: 18 }} onSubmit={event => void submit(event)} noValidate>
-              {signingUp && <p className="ui-body muted">Your brand and posts stay in this account. One brand for now.</p>}
-              {signingUp && (
-                <div className="k-field">
-                  <label className="k-label" htmlFor="name">Your name</label>
-                  <input className="k-input" id="name" autoComplete="name" maxLength={100} value={values.name} onChange={set("name")} aria-invalid={errors.name ? true : undefined} aria-describedby={errors.name ? "name-error" : undefined} />
-                  {errors.name && <FieldError id="name-error">{errors.name}</FieldError>}
-                </div>
+      <Bar>
+        {signingUp ? <Link className="k-link" href={withSite("/studio/sign-in", site)}>I have an account</Link>
+          : guest ? <Link className="k-link" href="/">Start with my site, no account needed</Link>
+          : signupEnabled ? <Link className="k-link" href={withSite("/studio/sign-up", site)}>Create an account</Link> : null}
+      </Bar>
+      <main id="main" className="k-main" tabIndex={-1}>
+        <h1 className="k-h is-m">{signingUp ? (site ? `Create your account and I'll start reading ${siteHost(site)}.` : "Create your account, then give me your site.") : "Sign in, and your brand and posts are where you left them."}</h1>
+        {closed ? (
+          <p className="k-aside">New accounts are closed on this server. Start it with <code>node scripts/studio-dev.mjs</code> to allow local sign-up, or sign in.</p>
+        ) : (
+          <form className="k-sec" style={{ maxWidth: 520 }} onSubmit={event => void submit(event)} noValidate>
+            {signingUp && field("name", "Your name", { type: "text", autoComplete: "name", maxLength: 100 })}
+            {field("email", "Email", { type: "email", autoComplete: "email", maxLength: 254 })}
+            {field("password", "Password", { type: "password", autoComplete: signingUp ? "new-password" : "current-password", maxLength: 128 }, signingUp ? "At least 10 characters." : undefined)}
+            {errors.form && <Problem small>{errors.form}</Problem>}
+            <div className="k-row">
+              {emailTaken ? (
+                <>
+                  <Link className="k-btn" href={withSite("/studio/sign-in", site)}>Sign in instead</Link>
+                  <Button variant="link" onClick={() => { setValues(current => ({ ...current, email: "" })); setEmailTaken(false); setErrors({}); document.getElementById("email")?.focus(); }}>Use another email</Button>
+                </>
+              ) : (
+                <Button type="submit" busy={busy} busyLabel={signingUp ? (site ? "Creating, then reading…" : "Creating…") : "Signing in…"}>
+                  {signingUp ? (site ? "Create account and read my site" : "Create account") : "Sign in"}
+                </Button>
               )}
-              <div className="k-field">
-                <label className="k-label" htmlFor="email">{signingUp ? "Work email" : "Email"}</label>
-                <input className="k-input" id="email" type="email" autoComplete="email" maxLength={254} value={values.email} onChange={set("email")} aria-invalid={errors.email ? true : undefined} aria-describedby={errors.email ? "email-error" : undefined} />
-                {errors.email && <FieldError id="email-error">{errors.email}</FieldError>}
-              </div>
-              <div className="k-field">
-                <label className="k-label" htmlFor="password">Password</label>
-                <input className="k-input" id="password" type="password" autoComplete={signingUp ? "new-password" : "current-password"} maxLength={128} value={values.password} onChange={set("password")}
-                  aria-invalid={errors.password ? true : undefined} aria-describedby={errors.password ? "password-error" : signingUp ? "password-help" : undefined} />
-                {errors.password ? <FieldError id="password-error">{errors.password}</FieldError> : signingUp ? <span className="k-help" id="password-help">At least 10 characters.</span> : null}
-              </div>
-              {errors.form && <p className="k-field-error" role="alert">{errors.form}</p>}
-              <div className="s-row">
-                {emailTaken ? (
-                  <>
-                    <Link className="k-btn k-btn-primary" href={withSite("/studio/sign-in", site)}>Sign in instead</Link>
-                    <Button onClick={() => { setValues(current => ({ ...current, email: "" })); setEmailTaken(false); setErrors({}); document.getElementById("email")?.focus(); }}>Use another email</Button>
-                  </>
-                ) : (
-                  <Button type="submit" variant="primary" busy={busy} busyLabel={signingUp ? (site ? "Creating, then reading…" : "Creating…") : "Signing in…"}>
-                    {signingUp ? (site ? "Create account and read my site" : "Create account") : "Sign in"}
-                  </Button>
-                )}
-              </div>
-            </form>
-          )}
-        </section>
+            </div>
+          </form>
+        )}
       </main>
     </div>
   );

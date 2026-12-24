@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { LANGUAGES, PLATFORMS, type Brand, type Post } from "../../../shared/studio";
 import { buildRequest, callModel, type ModelCall, type ModelMessage } from "../openai";
-import { answered } from "../post/material";
+import { answered, answerInFull } from "../post/material";
 import { EVAL_MODELS, JUDGE_IDS, type JudgeId } from "./config";
 
 export const CANNED_JUDGE = "[Canned]";
@@ -68,7 +68,7 @@ const interview = (subject: JudgeSubject) => {
   const byId = new Map(subject.post.answers.map(answer => [answer.questionId, answer]));
   return subject.post.questions.flatMap(question => {
     const answer = byId.get(question.id);
-    return answered(answer) ? [{ question: question.question, answer: answer.answer }] : [];
+    return answered(answer) ? [{ question: question.question, answer: answerInFull(question, answer) }] : [];
   });
 };
 

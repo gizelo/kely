@@ -9,11 +9,14 @@ export function answered(answer: Answer | undefined): answer is Answer {
   return Boolean(answer && !answer.skipped && answer.answer.trim());
 }
 
+/** An answer that finishes the question's opening means little alone, so every reader of it gets the whole sentence. */
+export const answerInFull = (question: Pick<Question, "opening">, answer: Answer) => `${question.opening ? `${question.opening} ` : ""}${answer.answer.trim()}`;
+
 export function materialItems(post: Pick<Post, "questions" | "answers">, brand: Pick<Brand, "facts">): MaterialItem[] {
   const byQuestion = new Map(post.answers.map(answer => [answer.questionId, answer]));
   const interview = post.questions.flatMap(question => {
     const answer = byQuestion.get(question.id);
-    return answered(answer) ? [{ id: `I${question.id.slice(1)}`, text: answer.answer.trim(), purpose: question.purpose, question: question.question }] : [];
+    return answered(answer) ? [{ id: `I${question.id.slice(1)}`, text: answerInFull(question, answer), purpose: question.purpose, question: question.question }] : [];
   });
   return [...interview, ...brand.facts.map(fact => ({ id: fact.id, text: fact.quote, purpose: "fact" as const, question: null }))];
 }

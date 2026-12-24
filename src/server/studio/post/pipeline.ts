@@ -25,6 +25,12 @@ export function step<S extends z.ZodType>(context: Context, kind: string, angleI
 
 // ---------- Interview ----------
 
+/** An opening the answer can continue, or "" for anything too long or already a finished sentence. */
+const openingOf = (raw: string) => {
+  const text = raw.replace(/\s+/gu, " ").trim().replace(/\s*(?:…|\.{2,}|_+)$/u, "");
+  return text.length <= 120 && !/[.!?]$/u.test(text) ? text : "";
+};
+
 /** With `jobInferred` the model also decides the kind of post; the returned `job` is then the one to store. */
 export async function writeQuestions(context: Context): Promise<{ questions: Question[]; job: PostJob; title: string | null; canned: boolean }> {
   const { brand, post } = context;
@@ -34,7 +40,7 @@ export async function writeQuestions(context: Context): Promise<{ questions: Que
   const result = await step(context, "questions", null, STUDIO_MODELS.questions, shared, questionsPrompt(language, brandStyle(brand), job), questionsOutputSchema, () => cannedQuestions(post));
   const candidates = groundedOptions(result.output.subject_candidates, brand.facts, post.idea);
   const drafted = result.output.questions
-    .map(item => ({ question: clip(item.question, 600), purpose: item.purpose, use: clip(item.use, 400) || "Material for the post.", why: clip(item.why, 240), options: groundedOptions(item.options, brand.facts, post.idea) }))
+    .map(item => ({ question: clip(item.question, 600), opening: openingOf(item.opening), purpose: item.purpose, use: clip(item.use, 400) || "Material for the post.", why: clip(item.why, 240), options: groundedOptions(item.options, brand.facts, post.idea) }))
     .filter(item => item.question)
     .slice(0, QUESTION_COUNT);
   if (drafted.length < QUESTION_COUNT) throw new AppError("model_invalid_output", "The model returned fewer than three usable questions.", 502);
@@ -42,7 +48,7 @@ export async function writeQuestions(context: Context): Promise<{ questions: Que
   const subject = drafted.find(item => item.purpose === "subject");
   if (subject && subject.options.length < 2 && candidates.length >= 2) subject.options = candidates;
   const questions = drafted.map((item, index) => ({
-    id: questionIdSchema.parse(`Q${index + 1}`), question: item.question, purpose: item.purpose, use: item.use,
+    id: questionIdSchema.parse(`Q${index + 1}`), question: item.question, ...(item.opening ? { opening: item.opening } : {}), purpose: item.purpose, use: item.use,
     ...(item.why ? { why: item.why } : {}), ...(item.options.length >= 2 ? { options: item.options } : {}), required: true,
   }));
   const title = clip(result.output.title.replace(/^["«“]|["»”.]$/gu, ""), 80) || null;
@@ -61,9 +67,10 @@ export async function swapQuestion(context: Context, asked: Question): Promise<{
   if (!text) throw new AppError("model_invalid_output", "The model returned no usable question.", 502);
   const options = groundedOptions(item.options, brand.facts, post.idea);
   const why = clip(item.why, 240);
+  const opening = openingOf(item.opening);
   return {
     question: {
-      id: asked.id, question: text, purpose: item.purpose, use: clip(item.use, 400) || asked.use,
+      id: asked.id, question: text, ...(opening ? { opening } : {}), purpose: item.purpose, use: clip(item.use, 400) || asked.use,
       ...(why ? { why } : {}), ...(options.length >= 2 ? { options } : {}), required: true, swappedFrom: clip(asked.question, 600),
     },
     canned: result.canned,

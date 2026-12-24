@@ -143,13 +143,13 @@ function postFromRow(row: Row): Post {
   });
 }
 
-export type NewPost = { brandId: string; platform: Platform; job: PostJob; jobInferred?: boolean; idea: string };
+export type NewPost = { brandId: string; platform: Platform; job: PostJob; jobInferred?: boolean; idea: string; withPictures?: boolean };
 
 export async function createPost(ownerId: string, input: NewPost): Promise<Post> {
   await requireBrand(ownerId, input.brandId);
   const { rows: [row] } = await pool.query(
-    "INSERT INTO studio_post(id,owner_id,brand_id,platform,job,job_inferred,idea) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *",
-    [randomUUID(), ownerId, input.brandId, input.platform, input.job, input.jobInferred ?? false, input.idea],
+    "INSERT INTO studio_post(id,owner_id,brand_id,platform,job,job_inferred,idea,with_pictures) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *",
+    [randomUUID(), ownerId, input.brandId, input.platform, input.job, input.jobInferred ?? false, input.idea, input.withPictures ?? true],
   );
   return postFromRow(row);
 }

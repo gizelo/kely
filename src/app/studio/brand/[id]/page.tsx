@@ -1,7 +1,6 @@
 import { notFound } from "next/navigation";
 import { z } from "zod";
 import { BrandScreen } from "@/components/studio/brand/brand-screen";
-import { StudioShell } from "@/components/studio/shell";
 import { toBrandVM } from "@/components/studio/view";
 import { AppError } from "@/server/errors";
 import { brandView, listAssets } from "@/server/studio/store";
@@ -20,9 +19,5 @@ export default async function StudioBrandPage({ params }: { params: Promise<{ id
   const assets = (await listAssets(user.id, { brandId: brand.id }))
     .filter(asset => asset.kind === "logo" || asset.kind === "photo" || asset.kind === "image")
     .map(asset => ({ id: asset.id, kind: asset.kind, url: asset.url, meta: asset.meta }));
-  return (
-    <StudioShell user={user} brand={brand.status === "ready" || brand.brief ? { id: brand.id, name: brand.name } : null} current="brand">
-      <BrandScreen initial={toBrandVM(brand)} initialAssets={assets} />
-    </StudioShell>
-  );
+  return <BrandScreen user={user} initial={toBrandVM(brand)} initialAssets={assets} />;
 }

@@ -63,9 +63,11 @@ async function answeredPost(viewer: { id: string; name: string; email: string },
 
 test("a post without a kind or platform takes the last post's platform and gets its kind, title and reasons with the questions", async () => {
   const { viewer, brandId } = await owner();
-  await posts.startPost(viewer, { brandId, idea: "An earlier post for Instagram.", platform: "instagram", job: "case" });
+  await posts.startPost(viewer, { brandId, idea: "An earlier post for Instagram.", platform: "instagram", job: "case", withPictures: false });
   const { post } = await posts.startPost(viewer, { brandId, idea: "We added a weekly report for every client." });
   assert.equal(post.platform, "instagram");
+  assert.equal(post.withPictures, true);
+  assert.equal((await store.listPosts(viewer.id)).find(item => item.id !== post.id)?.withPictures, false);
   assert.equal(post.jobInferred, true);
   const { post: asked } = await posts.prepareQuestions(viewer, post.id, {});
   assert.ok(asked.title);
