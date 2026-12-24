@@ -43,16 +43,16 @@ export function CodeScreen({ site: siteParam }: { site: string | null }) {
   return (
     <div className="k-page">
       <a className="k-skip" href="#main">Skip to the form</a>
-      <Bar><Link className="k-link" href="/">I don&apos;t have a code</Link></Bar>
+      <Bar><span className="k-space" /><Link className="k-link" href="/">I don&apos;t have a code</Link></Bar>
       <main id="main" className="k-main" tabIndex={-1}>
-        <form onSubmit={event => void submit(event)} noValidate>
+        <form className="k-box" onSubmit={event => void submit(event)} noValidate>
           <h1 className="k-h">
             My code is <span className="k-nowrap"><input ref={field} className="k-f k-code" style={{ width: "9.6em" }} aria-label="Your code" type="text" name="code" autoComplete="one-time-code" autoCapitalize="characters" autoCorrect="off" spellCheck={false} placeholder="KELY-XXXXX-XXXXX"
               value={code} maxLength={100} aria-invalid={error ? true : undefined} aria-describedby={error ? "code-error" : "code-help"} onChange={event => { setCode(event.target.value); setError(null); }} />.</span>
           </h1>
           {error && <Problem id="code-error">{error.wrongCode ? "That code doesn't open a workspace. Check it letter by letter against your invitation." : error.text}</Problem>}
           <div className="k-go">
-            <Button type="submit" busy={busy} busyLabel="Opening…">{error ? "Try again" : "Open my workspace"}</Button>
+            <Button type="submit" icon="check" busy={busy} busyLabel="Opening…">{error ? "Try again" : "Open my workspace"}</Button>
             <p id="code-help">{site ? `The code came with your invitation. Once it opens, I start reading ${siteHost(site)}.` : "The code came with your invitation. It opens the same workspace on any device."}</p>
           </div>
         </form>

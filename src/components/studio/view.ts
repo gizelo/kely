@@ -1,4 +1,4 @@
-import { brandStyle, gapsIn as sharedGaps, isAnswered, type Angle, type Asset, type Brand, type BrandFact, type BrandView, type BrandStyle, type CritiqueSpan, type Draft, type ListedPost, type Post, type PostView, type Question, type Variant } from "../../shared/studio";
+import { brandStyle, gapsIn as sharedGaps, isAnswered, isDesign, type Angle, type Asset, type Brand, type BrandFact, type BrandView, type BrandStyle, type CritiqueSpan, type Draft, type ListedPost, type Post, type PostView, type Question, type Variant } from "../../shared/studio";
 
 /**
  * What the screens use from a post. Pages map the server view into this shape before it reaches the browser, so the
@@ -38,14 +38,23 @@ export const toPostRowVM = (post: ListedPost): PostRowVM => ({
   progress: post.progress, createdAt: post.createdAt, updatedAt: post.updatedAt, cover: post.slides?.assetIds[0] ? `/api/studio/assets/${post.slides.assetIds[0]}` : null,
 });
 
+export type BrandRef = { id: string; name: string; logoUrl: string | null };
+export const brandRef = (brand: Pick<Brand, "id" | "name" | "kit">): BrandRef => ({ id: brand.id, name: brand.name, logoUrl: brand.kit?.logo.assetId ? `/api/studio/assets/${brand.kit.logo.assetId}` : null });
+
 /** What a post screen needs from its brand. */
-export type BrandForPost = { id: string; name: string; facts: BrandFact[]; style: BrandStyle };
-export const brandForPost = (brand: Pick<Brand, "id" | "name" | "facts" | "language" | "kit">): BrandForPost => ({ id: brand.id, name: brand.name, facts: brand.facts, style: brandStyle(brand) });
+export type BrandForPost = BrandRef & { facts: BrandFact[]; style: BrandStyle };
+export const brandForPost = (brand: Pick<Brand, "id" | "name" | "facts" | "language" | "kit">): BrandForPost => ({ ...brandRef(brand), facts: brand.facts, style: brandStyle(brand) });
 
 export function toBrandVM(brand: BrandView): BrandVM {
   const { examples, ...rest } = brand;
   const sample = examples.find(example => example.text.trim())?.text.trim() ?? null;
   return { ...rest, exampleCount: examples.length, voiceSample: sample ? firstSentences(sample, 220) : null };
+}
+
+/** Whether any slide shows a photo or a graphic. For a designed set only the server knows, since the markup stays there. */
+export function showsPictures(slides: PostVM["slides"]): boolean {
+  if (!slides) return false;
+  return isDesign(slides) ? slides.pictures === true : slides.slides.some(slide => slide.image);
 }
 
 // ---------- Text ----------
@@ -96,8 +105,9 @@ const hostPath = (url: string) => {
   try { const parsed = new URL(url); return `${parsed.hostname.replace(/^www\./u, "")}${parsed.pathname === "/" ? "" : parsed.pathname}`; } catch { return url; }
 };
 
-/** Where a reference in a draft comes from: one of the owner's answers or a fact quoted from the site. */
-export function sourceOf(ref: string, post: Pick<Post, "questions" | "answers">, facts: BrandFact[]): SourceRef | null {
+/** Where a reference in a draft comes from: the idea itself, one of the owner's answers or a fact quoted from the site. */
+export function sourceOf(ref: string, post: Pick<Post, "idea" | "questions" | "answers">, facts: BrandFact[]): SourceRef | null {
+  if (ref === "I0") return { ref, title: "Your idea", quote: post.idea };
   if (ref.startsWith("I")) {
     const questionId = `Q${ref.slice(1)}`;
     const index = post.questions.findIndex(question => question.id === questionId);
@@ -112,7 +122,7 @@ export function sourceOf(ref: string, post: Pick<Post, "questions" | "answers">,
 }
 
 /** The angle's own reference first, then every other reference the draft used, each once. */
-export function sourcesOf(variant: VariantVM, post: Pick<Post, "questions" | "answers">, facts: BrandFact[]): SourceRef[] {
+export function sourcesOf(variant: VariantVM, post: Pick<Post, "idea" | "questions" | "answers">, facts: BrandFact[]): SourceRef[] {
   const refs = [variant.angle.ref_id, ...variant.draft.used_refs.filter(ref => ref !== variant.angle.ref_id)];
   return [...new Set(refs)].flatMap(ref => sourceOf(ref, post, facts) ?? []).slice(0, 5);
 }
@@ -122,9 +132,9 @@ export function sourcesOf(variant: VariantVM, post: Pick<Post, "questions" | "an
 export function postStatus(post: PostRowVM): string {
   switch (post.status) {
     case "draft": return "Preparing the questions";
-    case "questions_ready": return `${answeredCount(post)} of ${post.questions.length} sentences finished`;
+    case "questions_ready": return post.questions.length ? `${answeredCount(post)} of ${post.questions.length} details added` : "Ready to write";
     case "generating": return "Writing the post";
-    case "variants_ready": return "Written, pick a version";
+    case "variants_ready": return "Written, take a version";
     case "text_final": return "Slides not drawn yet";
     case "rendering": return "Drawing the slides";
     case "ready": return "Ready to download";

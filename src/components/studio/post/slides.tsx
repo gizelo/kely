@@ -1,9 +1,10 @@
 "use client";
 
-import { useRef, useState, type ReactNode, type RefObject } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { ARCHETYPE_SLOTS, isDesign, MAX_SLIDE_REDESIGNS, type LookId, type RenderRequest, type SlideSpec } from "../../../shared/studio";
 import { api, PHOTO_TYPES } from "../client";
-import { Blank, Button, Pick, Problem, Segmented } from "../ui";
+import { Icon } from "../icons";
+import { Blank, Button, GrowingText, IconButton, Pick, Problem, Segmented } from "../ui";
 import { gapsIn, type PostVM } from "../view";
 import type { PostUpdate } from "./post-screen";
 
@@ -24,7 +25,7 @@ export type SlideTarget = `${number}` | "all";
 export type SlideDrafts = Record<string, { texts?: string[]; slots?: Record<string, string> }>;
 
 /** "On the first slide, make the headline shorter.": one paid change of the drawn slides, in the owner's words. */
-export function ChangeSentence({ post, update, count, target, onTarget, disabled, ideas }: { post: PostVM; update: PostUpdate; count: number; target: SlideTarget; onTarget: (target: SlideTarget) => void; disabled: boolean; ideas?: boolean }) {
+export function ChangeSentence({ post, update, count, target, onTarget, disabled }: { post: PostVM; update: PostUpdate; count: number; target: SlideTarget; onTarget: (target: SlideTarget) => void; disabled: boolean }) {
   const [request, setRequest] = useState("");
   const [error, setError] = useState("");
   const left = post.slideChanges.wordEdits;
@@ -38,20 +39,20 @@ export function ChangeSentence({ post, update, count, target, onTarget, disabled
     if (await update.run(() => api.reviseSlides(post.id, `${where}: ${request.trim()}`))) setRequest("");
   }
 
-  if (left === 0) return <p className="k-h">This post has used its changes by request. You can still type over the words on each slide.</p>;
+  if (left === 0) return <h2>This post has used its changes by request. You can still type over the words on each slide.</h2>;
   return (
     <>
-      <p className="k-h">
+      <p className="k-h is-s">
         On {count === 1 ? "the slide" : <span className="k-nowrap"><Pick label="Which slide" value={target} options={places} disabled={disabled} onChange={onTarget} />,</span>}{count === 1 ? ", " : " "}
         <Blank label="What to change on the slide" value={request} placeholder={IDEAS[0]} disabled={disabled} invalid={Boolean(error)} describedBy={error ? "change-error" : undefined} maxLength={MAX_REQUEST}
           onChange={value => { setRequest(value); setError(""); }} onEnter={() => void change()} />.
       </p>
       {error && <Problem small id="change-error">{error}</Problem>}
-      <div className={ideas ? "k-go" : "k-row"}>
-        <Button disabled={disabled} busy={update.busy} busyLabel="Starting…" onClick={() => void change()}>Change it</Button>
-        {left <= 5 && <span>{left === 1 ? "One change" : `${left} changes`} left for this post</span>}
+      <div className="k-chips" role="group" aria-label="Things you can ask for">{IDEAS.filter(idea => post.withPictures || !idea.includes("picture")).map(idea => <button key={idea} type="button" className="k-chip" aria-pressed={request.trim() === idea} disabled={disabled} onClick={() => { setRequest(idea); setError(""); }}>{idea[0].toUpperCase()}{idea.slice(1)}</button>)}</div>
+      <div className="k-tools">
+        <Button variant={request.trim() ? "primary" : "plain"} small icon="pen" disabled={disabled} busy={update.busy} busyLabel="Starting…" onClick={() => void change()}>Change it</Button>
+        {left <= 5 && <span className="k-small">{left === 1 ? "One change" : `${left} changes`} left for this post</span>}
       </div>
-      {ideas && <div className="k-chips" role="group" aria-label="Things you can ask for">{IDEAS.filter(idea => post.withPictures || !idea.includes("picture")).map(idea => <button key={idea} type="button" className="k-chip" disabled={disabled} onClick={() => { setRequest(idea); setError(""); }}>{idea}</button>)}</div>}
     </>
   );
 }
@@ -97,7 +98,7 @@ function SlotEditor({ slide, kept, onDraft, disabled, onSave }: { slide: SlideSp
         </div>
       ))}
       {problems.length > 0 && <Problem small>{problems.join(" ")}</Problem>}
-      <div><Button type="submit" variant="plain" small disabled={disabled || problems.length > 0}>Redraw this slide</Button></div>
+      <div><Button type="submit" variant="plain" small icon="again" disabled={disabled || problems.length > 0}>Redraw this slide</Button></div>
     </form>
   );
 }
@@ -109,14 +110,16 @@ function TextsEditor({ texts, kept, onDraft, disabled, onSave }: { texts: string
   const changed = draft.some((text, index) => text !== texts[index]);
   return (
     <form className="k-stack" onSubmit={event => { event.preventDefault(); if (changed) onSave(draft); }}>
-      {draft.map((text, index) => <input key={index} className="k-input" aria-label={`Words on the slide, part ${index + 1}`} value={text} maxLength={1000} disabled={disabled} onChange={event => setDraft(draft.map((item, at) => (at === index ? event.target.value : item)))} />)}
-      <div><Button type="submit" variant="plain" small disabled={disabled || !changed}>Redraw this slide</Button></div>
+      <div className="k-words">
+        {draft.map((text, index) => <GrowingText key={index} className="k-input" aria-label={`Words on the slide, part ${index + 1}`} value={text} maxLength={1000} disabled={disabled} onChange={event => setDraft(draft.map((item, at) => (at === index ? event.target.value.replace(/\n+/gu, " ") : item)))} />)}
+      </div>
+      <div><Button type="submit" variant="plain" small icon="again" disabled={disabled || !changed}>Redraw this slide</Button></div>
     </form>
   );
 }
 
 /** One slide large, the others beside it, and everything that can change it. */
-export function SlideEditor({ post, update, slides, index, onIndex, drafts, locked, wait, trouble }: { drafts: RefObject<SlideDrafts>; post: PostVM; update: PostUpdate; slides: (string | null)[]; index: number; onIndex: (index: number) => void; locked: boolean; wait: ReactNode; trouble: ReactNode }) {
+export function SlideEditor({ post, update, slides, index, onIndex, onClose, drafts, locked, wait, trouble }: { drafts: SlideDrafts; post: PostVM; update: PostUpdate; slides: (string | null)[]; index: number; onIndex: (index: number) => void; onClose: () => void; locked: boolean; wait: ReactNode; trouble: ReactNode }) {
   const plan = post.slides;
   const design = isDesign(plan) ? plan : null;
   const template = isDesign(plan) ? null : plan;
@@ -140,54 +143,55 @@ export function SlideEditor({ post, update, slides, index, onIndex, drafts, lock
     if (photoInput.current) photoInput.current.value = "";
   }
 
+  const show = (at: number) => { onIndex((at + count) % count); setEvery(false); };
   return (
-    <main id="main" className="k-ed" tabIndex={-1}>
+    <div className="k-ed">
       <section className="k-ed-l" aria-label="Slides">
-        <div className="k-thumbs">
-          {slides.map((url, at) => <button key={at} type="button" className={`k-slide${old}`} aria-pressed={at === index} aria-label={`Slide ${at + 1} of ${count}`} onClick={() => { onIndex(at); setEvery(false); }}><img src={url ?? ""} alt="" /></button>)}
+        <div className="k-ed-top">
+          <Button variant="plain" small icon="back" onClick={onClose}>Back to the post</Button>
+          {count > 1 && <span className="k-ed-turn"><IconButton icon="left" label="Previous slide" onClick={() => show(index - 1)} /><b>{index + 1} of {count}</b><IconButton icon="right" label="Next slide" onClick={() => show(index + 1)} /></span>}
         </div>
         <div className={`k-slide${old}`}><img src={slides[index] ?? ""} alt={`Slide ${index + 1} of ${count}`} width={1080} height={1350} /></div>
-      </section>
-      <section className="k-ed-r is-tinted" aria-label="Change this slide">
-        {trouble}
-        {wait || (design && <ChangeSentence ideas post={post} update={update} count={count} target={every ? "all" : `${index}`} onTarget={target => { setEvery(target === "all"); if (target !== "all") onIndex(Number(target)); }} disabled={off} />)}
-        {!wait && (
-          <div className="k-stack" style={{ paddingTop: 34 }}>
-            <details className="k-more is-small" open={Boolean(template || drafts.current[version])}>
-              <summary>Type over the words on this slide</summary>
-              <div className="k-more-body">
-                {template
-                  ? <SlotEditor key={version} kept={drafts.current[version]?.slots} onDraft={slots => { drafts.current[version] = { slots }; }} slide={template.slides[index]} disabled={off} onSave={slots => render({ slides: template.slides.map((spec, at) => (at === index ? { ...spec, slots } : spec)) })} />
-                  : design && <TextsEditor key={version} kept={drafts.current[version]?.texts} onDraft={texts => { drafts.current[version] = { texts }; }} texts={design.texts[index] ?? []} disabled={off} onSave={texts => render({ texts: design.texts.map((slide, at) => (at === index ? texts : slide)) })} />}
-              </div>
-            </details>
-            {template && <Segmented label="Look" value={template.look} disabled={off} options={LOOKS} onChange={look => { if (look !== template.look) render({ look }); }} />}
-            {post.withPictures && (
-              <details className="k-more is-small">
-                <summary>Add your own picture</summary>
-                <div className="k-more-body">
-                  {photos.length > 0 && (
-                    <ul className="k-images">
-                      {photos.map(photo => <li key={photo.id}><figure><img src={photo.url} alt={photo.meta.label ?? "Your picture"} /><figcaption>{photo.meta.label} <button type="button" className="k-link is-inline" disabled={off} onClick={() => void update.run(() => api.hidePostImage(post.id, photo.id))}>Don&apos;t use</button></figcaption></figure></li>)}
-                    </ul>
-                  )}
-                  <div><Button variant="plain" small disabled={off} onClick={() => photoInput.current?.click()}>Add a photo or screenshot</Button></div>
-                  <input ref={photoInput} type="file" hidden accept={PHOTO_TYPES} onChange={event => void addPhoto(event.target.files?.[0])} />
-                  {photoError && <Problem small>{photoError}</Problem>}
-                  {photos.length > 0 && <p>Design all slides again to place a new picture.</p>}
-                </div>
-              </details>
-            )}
-            <details className="k-more is-small">
-              <summary>Design all slides again</summary>
-              <div className="k-more-body">
-                <p>New slides are designed from your text, and changes you made on slides are replaced. {redesigns} of {MAX_SLIDE_REDESIGNS} left for this post.</p>
-                <div><Button variant="plain" small disabled={off || waiting || redesigns === 0} onClick={() => render({ replan: true })}>Design them again</Button></div>
-              </div>
-            </details>
+        {count > 1 && (
+          <div className="k-thumbs">
+            {slides.map((url, at) => <button key={at} type="button" className={`k-slide${old}`} aria-pressed={at === index} aria-label={`Slide ${at + 1} of ${count}`} onClick={() => show(at)}><img src={url ?? ""} alt="" /></button>)}
           </div>
         )}
       </section>
-    </main>
+      <div className="k-ed-r">
+        {trouble}
+        {(wait || design) && (
+          <section className="k-box is-low" aria-label="Change this slide">
+            {wait || <ChangeSentence post={post} update={update} count={count} target={every ? "all" : `${index}`} onTarget={target => { setEvery(target === "all"); if (target !== "all") onIndex(Number(target)); }} disabled={off} />}
+          </section>
+        )}
+        {!wait && (
+          <>
+            <section className="k-tile" aria-labelledby="words-title">
+              <h2 id="words-title"><Icon name="text" />Words on this slide</h2>
+              {template
+                ? <SlotEditor key={version} kept={drafts[version]?.slots} onDraft={slots => { drafts[version] = { slots }; }} slide={template.slides[index]} disabled={off} onSave={slots => render({ slides: template.slides.map((spec, at) => (at === index ? { ...spec, slots } : spec)) })} />
+                : design && <TextsEditor key={version} kept={drafts[version]?.texts} onDraft={texts => { drafts[version] = { texts }; }} texts={design.texts[index] ?? []} disabled={off} onSave={texts => render({ texts: design.texts.map((slide, at) => (at === index ? texts : slide)) })} />}
+            </section>
+            {template && <Segmented label="Look" value={template.look} disabled={off} options={LOOKS} onChange={look => { if (look !== template.look) render({ look }); }} />}
+            <section className="k-tile" aria-labelledby="all-title">
+              <h2 id="all-title"><Icon name="slides" />All slides</h2>
+              {post.withPictures && photos.length > 0 && (
+                <ul className="k-images is-small">
+                  {photos.map(photo => <li key={photo.id}><figure><img src={photo.url} alt={photo.meta.label ?? "Your picture"} /><IconButton icon="x" label={`Don't use ${photo.meta.label ?? "this picture"}`} disabled={off} onClick={() => void update.run(() => api.hidePostImage(post.id, photo.id))} /></figure></li>)}
+                </ul>
+              )}
+              {photoError && <Problem small>{photoError}</Problem>}
+              <div className="k-tools">
+                {post.withPictures && <Button variant="plain" small icon="upload" disabled={off} onClick={() => photoInput.current?.click()}>Add your own picture</Button>}
+                <Button variant="plain" small icon="again" disabled={off || waiting || redesigns === 0} onClick={() => render({ replan: true })}>Design all slides again</Button>
+                <input ref={photoInput} type="file" hidden accept={PHOTO_TYPES} onChange={event => void addPhoto(event.target.files?.[0])} />
+              </div>
+              <p className="k-small">{photos.length > 0 ? "Design the slides again to place a new picture. " : ""}New slides replace the changes you made on these. {redesigns} of {MAX_SLIDE_REDESIGNS} redesigns left.</p>
+            </section>
+          </>
+        )}
+      </div>
+    </div>
   );
 }

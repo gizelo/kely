@@ -10,7 +10,7 @@ import { styleViolations } from "./style";
 
 export type Context = { ownerId: string; post: Post; brand: Brand };
 
-export const QUESTION_COUNT = 3;
+export const MAX_QUESTIONS = 3;
 // A post a few words under the setting reads the same; expanding it would only invite filler.
 export const LENGTH_TOLERANCE = 0.9;
 export const clip = (value: string, max: number) => value.trim().slice(0, max).trim();
@@ -42,14 +42,13 @@ export async function writeQuestions(context: Context): Promise<{ questions: Que
   const drafted = result.output.questions
     .map(item => ({ question: clip(item.question, 600), opening: openingOf(item.opening), purpose: item.purpose, use: clip(item.use, 400) || "Material for the post.", why: clip(item.why, 240), options: groundedOptions(item.options, brand.facts, post.idea) }))
     .filter(item => item.question)
-    .slice(0, QUESTION_COUNT);
-  if (drafted.length < QUESTION_COUNT) throw new AppError("model_invalid_output", "The model returned fewer than three usable questions.", 502);
+    .slice(0, MAX_QUESTIONS);
   // The owner should tap which named thing the post is about rather than type it, whenever the facts name several.
   const subject = drafted.find(item => item.purpose === "subject");
   if (subject && subject.options.length < 2 && candidates.length >= 2) subject.options = candidates;
   const questions = drafted.map((item, index) => ({
     id: questionIdSchema.parse(`Q${index + 1}`), question: item.question, ...(item.opening ? { opening: item.opening } : {}), purpose: item.purpose, use: item.use,
-    ...(item.why ? { why: item.why } : {}), ...(item.options.length >= 2 ? { options: item.options } : {}), required: true,
+    ...(item.why ? { why: item.why } : {}), ...(item.options.length >= 2 ? { options: item.options } : {}),
   }));
   const title = clip(result.output.title.replace(/^["«“]|["»”.]$/gu, ""), 80) || null;
   return { questions, job: job ?? result.output.job, title, canned: result.canned };
@@ -71,7 +70,7 @@ export async function swapQuestion(context: Context, asked: Question): Promise<{
   return {
     question: {
       id: asked.id, question: text, ...(opening ? { opening } : {}), purpose: item.purpose, use: clip(item.use, 400) || asked.use,
-      ...(why ? { why } : {}), ...(options.length >= 2 ? { options } : {}), required: true, swappedFrom: clip(asked.question, 600),
+      ...(why ? { why } : {}), ...(options.length >= 2 ? { options } : {}), swappedFrom: clip(asked.question, 600),
     },
     canned: result.canned,
   };
@@ -100,7 +99,7 @@ export function toSpans(output: z.output<typeof critiqueOutputSchema>, post: str
     const closest = raw.closest_ref.trim();
     spans.push({
       id: `S${spans.length + 1}`, text, type: raw.type, category: raw.category, reason: clip(raw.reason, 400),
-      closest_ref: /^([IF][1-9][0-9]?|none)$/u.test(closest) ? closest : "",
+      closest_ref: /^(I0|[IF][1-9][0-9]?|none)$/u.test(closest) ? closest : "",
       found_in_draft: post.includes(text), replacement: null, applied: false,
     });
   }

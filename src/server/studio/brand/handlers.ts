@@ -61,7 +61,7 @@ export async function updateBrandDetails(user: StudioUser, brandId: string, inpu
   return { brand: await withReadingNotes(user.id, brand) };
 }
 
-const LIMITS: Record<ImagePurpose, number> = { logo: 5, photo: 12 };
+const LIMITS: Record<Exclude<ImagePurpose, "site">, number> = { logo: 5, photo: 12 };
 
 export type BrandAssetResponse = { asset: Asset; brand: BrandView };
 

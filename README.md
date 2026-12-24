@@ -6,10 +6,10 @@ Status: a private beta by link, run on free hosting. Accounts are browser-bound 
 
 ## The flow
 
-1. **Site.** The owner enters the business's website on the landing page. Kely creates a guest account and reads the site: facts, name, language, logo, colours, photos.
+1. **Site.** The owner enters the business's website on the landing page. Kely creates a guest account and reads the site: facts, name, language, logo, colours, photos, graphics and the look of the pages.
 2. **Brand check.** Kely shows what it understood (what the business does, the voice, the look) and the owner confirms or corrects each part.
 3. **Idea.** The owner says what the post is about in a sentence.
-4. **Three questions.** Kely asks exactly three questions, one at a time, about what it lacks for this post: a concrete detail, who it is for, what should happen next.
+4. **Up to three questions.** Kely asks only what the post would be weaker without, one question at a time; each can be skipped, and with none it writes at once.
 5. **One finished post.** Kely writes the post, checks it for unsupported claims and stock phrasing, and opens it in full. "Another version" tells it a different way and keeps the earlier ones.
 6. **Choose and edit.** The owner picks one, optionally "With pictures". The text sits beside the rendered slides; edits redraw the slides.
 7. **Export.** PNG per slide, a PDF carousel and the caption text.
@@ -18,8 +18,8 @@ Status: a private beta by link, run on free hosting. Accounts are browser-bound 
 
 - Next.js 16 and React 19, TypeScript throughout. Postgres with plain SQL; Drizzle only as the Better Auth adapter.
 - Better Auth with email accounts (local only) and anonymous guests (cloud).
-- Text generation through the OpenAI Responses API. Every model response is a strict JSON schema validated with zod; the model supplies content, code owns layout, and a model never emits HTML, CSS, coordinates or URLs.
-- Slides are HTML templates rendered to PNG by Playwright Chromium, with every network request blocked; images go through sharp; exports through `pdf-lib` and `fflate`.
+- Text generation through the OpenAI Responses API. Every model response is a strict JSON schema validated with zod; the model supplies content, code owns layout, and only the slide design steps emit HTML and CSS, which pass an allow-list, and no model emits URLs to fetch.
+- Slides are designed per post from the brand's own pictures, graphics and look, and rendered to PNG by Playwright Chromium, with every network request blocked; images go through sharp; exports through `pdf-lib` and `fflate`.
 - Long steps (site reading, drafting, rendering) run in-process in the background with run fencing, so an interrupted step is detected and can be restarted.
 - Every model call passes a spend guard (`src/server/studio/spend.ts`) with a global and a per-owner ceiling. Every query is scoped by owner.
 

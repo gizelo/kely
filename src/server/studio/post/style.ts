@@ -8,8 +8,11 @@ const WORDS: Record<Platform, Record<BrandStyle["length"], [number, number]>> = 
 export const lengthRange = (style: BrandStyle, platform: Platform) => WORDS[platform][style.length];
 export const wordCount = (text: string) => (text.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu) ?? []).length;
 const HASHTAGS: Record<Platform, string> = { linkedin: "two or three", instagram: "three to five" };
-const FIRST_PERSON_EXAMPLES: Record<Language, string> = { en: "\"I\", \"me\", \"my\"", de: "\"ich\", \"mich\", \"mein\"" };
-const GERMAN_ADDRESS = { formal: "Address readers formally with Sie (Ihnen, Ihr).", informal: "Address readers informally with du, or ihr for a group." };
+const FIRST_PERSON_EXAMPLES: Record<Language, string> = { en: "\"I\", \"me\", \"my\"", de: "\"ich\", \"mich\", \"mein\"", uk: "\"я\", \"мені\", \"мій\", and verbs in the first person singular" };
+const ADDRESS_RULES: Partial<Record<Language, Record<NonNullable<BrandStyle["address"]>, string>>> = {
+  de: { formal: "Address readers formally with Sie (Ihnen, Ihr).", informal: "Address readers informally with du, or ihr for a group." },
+  uk: { formal: "Address readers with ви (вас, ваш), lower case, and verbs to match.", informal: "Address one reader informally with ти (тебе, твій), and verbs to match." },
+};
 
 /** Who the interview is with, as the prompts name them. */
 export const speaker = (style: BrandStyle) => (style.person === "founder" ? "the founder" : "the person answering for the company");
@@ -34,7 +37,8 @@ export function styleLines(style: BrandStyle, platform: Platform, language: Lang
       "- Person: the posts speak as the person who answered the interview, in the first person singular (\"I\", \"my\"). Use \"we\" only for what the team does together, and the brand name where the post refers to the company.",
     );
   }
-  if (style.address && language === "de") lines.push(`- Form of address: ${GERMAN_ADDRESS[style.address]}`);
+  const address = style.address && ADDRESS_RULES[language]?.[style.address];
+  if (address) lines.push(`- Form of address: ${address}`);
   lines.push(
     style.emoji === "none" ? "- Emoji: none at all." : "- Emoji: at most three in the whole post, only where they add meaning; never as bullet points and never more than one per line.",
     style.hashtags === "none"
@@ -50,6 +54,7 @@ export function styleLines(style: BrandStyle, platform: Platform, language: Lang
 const FIRST_PERSON: Record<Language, RegExp> = {
   en: /(?<![\p{L}'’])(?:I|I['’](?:m|ve|d|ll)|[Mm]e|[Mm]y|[Mm]ine|[Mm]yself)(?![\p{L}'’])/u,
   de: /(?<!\p{L})(?:ich|mich|mir|mein|meine|meinen|meinem|meiner|meines)(?!\p{L})/iu,
+  uk: /(?<!\p{L})(?:я|мене|мені|мною|мій|моя|моє|мої|мого|моєї|моєму|моїй|мою|моїм|моїх|моїми|моєю)(?!\p{L})/iu,
 };
 // Quoted words belong to whoever is quoted, and placeholders are notes to the owner; neither is the post's own voice.
 const NOT_OWN_VOICE = /«[^»]*»|„[^“”]*[“”]|“[^”]*”|"[^"\n]*"|\[NEEDS:[^\]]*\]/gu;
@@ -69,6 +74,7 @@ export function firstPersonSentences(text: string, language: Language): string[]
 const COMPANY_PRIVATE_LIFE: Record<Language, RegExp> = {
   en: /\b(?:our|we\s+\p{L}+\s+(?:a|our))\s+(?:(?:close|good|old|best)\s+)?(?:friend|wife|husband|girlfriend|boyfriend|mother|mom|mum|father|dad|sister|brother|son|daughter|cousin|neighbou?r)s?\b/iu,
   de: /(?<!\p{L})(?:unser(?:e|en|em|er)?|wir\s+\p{L}+\s+(?:eine?n?|unsere?n?))\s+(?:gute[nr]?\s+)?(?:Freund(?:in)?|Frau|Mann|Mutter|Vater|Schwester|Bruder|Sohn|Tochter|Nachbar(?:in)?)(?!\p{L})/iu,
+  uk: /(?<!\p{L})наш(?:а|ого|ої|ому|ій|у|им|ою)?\s+(?:друг|подруг|дружин|чоловік|мам|матір|тат|батьк|сестр|брат|син|доньк|дочк|сусід)\p{L}{0,3}(?!\p{L})/iu,
 };
 
 export type StyleSpan = Pick<CritiqueSpan, "text" | "reason" | "replacement">;

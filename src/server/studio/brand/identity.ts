@@ -9,9 +9,10 @@ export function languageFromTag(tag: string): Language | "other" | null {
   return parsed.success ? parsed.data : "other";
 }
 
-const WORDS: Record<"de" | "en", RegExp> = {
+const WORDS: Record<Language, RegExp> = {
   de: /(?<!\p{L})(?:der|die|das|und|ist|nicht|mit|für|auf|wir|sie|ihre|ihr|unsere?|eine?n?|bei|zum|zur|auch|sind|werden|oder)(?!\p{L})/giu,
   en: /(?<!\p{L})(?:the|and|is|are|with|for|our|your|you|we|this|that|from|have|will|not|of|to|in)(?!\p{L})/giu,
+  uk: /(?<!\p{L})(?:і|й|та|що|це|від|як|або|є|щоб|із|для|на|в|у|з|не|до|за|ми|ви)(?!\p{L})/giu,
 };
 
 /** The page text's language among the supported ones, or null when it is none of them (or too short to tell). */
@@ -20,6 +21,8 @@ export function languageFromText(text: string): Language | null {
   const letters = sample.match(/\p{L}/gu)?.length ?? 0;
   if (letters < 200) return null;
   const words = sample.match(/\p{L}+/gu)?.length ?? 1;
+  // Other Cyrillic languages share the short words but not these letters.
+  if ((sample.match(/[іїєґ]/giu)?.length ?? 0) / letters >= 0.02 && (sample.match(WORDS.uk)?.length ?? 0) / words >= 0.06) return "uk";
   const de = sample.match(WORDS.de)?.length ?? 0;
   const en = sample.match(WORDS.en)?.length ?? 0;
   // Function words are a large share of running text in their own language; a few borrowed words stay far below 6%.
@@ -88,7 +91,8 @@ export function siteName(identity: SiteIdentity, website: string, text = ""): st
   const segments = clean(identity.title).split(/\s+[|–—·:-]\s+|\s*[|–—·]\s*/u).map(clean).filter(usable);
   const alt = clean(identity.logoAlt).replace(/\s*(?:logo|логотип)\s*$/iu, "");
   const matching = [named, ...segments, alt].filter(usable).find(candidate => spellsHost(candidate, host)) ?? nameInText(text, host);
-  if (matching) return matching;
+  // "IT courses at Acme" describes the business around its name; a site name or a short segment is taken whole.
+  if (matching) return (matching !== named && matching.split(/\s+/u).length > 3 && nameInText(matching, host)) || matching;
   if (usable(named)) return named;
   // A title segment of five words or more is a description of the business, not its name.
   const short = segments.find(segment => segment.split(/\s+/u).length <= 4);

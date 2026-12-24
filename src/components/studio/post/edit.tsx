@@ -1,14 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { isDesign } from "../../../shared/studio";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { isDesign, PLATFORMS } from "../../../shared/studio";
 import { api } from "../client";
 import { startedAtOf, stagesFor } from "../progress";
+import { Icon, PLATFORM_ICON } from "../icons";
 import { Button, GrowingText, Problem, Steps, Toast, WaitActions } from "../ui";
-import { errorDetail, fillGap, gapsIn, type BrandForPost, type PostVM } from "../view";
+import { errorDetail, fillGap, gapsIn, showsPictures, type BrandForPost, type PostVM } from "../view";
 import { copyText, downloadsFor } from "./export";
 import type { Frame, PostUpdate } from "./post-screen";
 import { ChangeSentence, SlideEditor, type SlideDrafts, type SlideTarget } from "./slides";
+import { Byline } from "./variants";
+
+/** What the owner typed and has not saved, kept while other stages of the post are open. `text` belongs to the saved text it was typed over. */
+export type Unsaved = { text?: { over: string; typed: string }; slides: SlideDrafts };
 
 /** One gap in the text: the owner types the detail, or leaves it out. */
 function GapField({ ask, onFill, onLeave, index }: { ask: string; onFill: (value: string) => void; onLeave: () => void; index: number }) {
@@ -17,33 +22,33 @@ function GapField({ ask, onFill, onLeave, index }: { ask: string; onFill: (value
   const id = `gap-${index}`;
   const fill = () => (value.trim() ? onFill(value) : setError("Type the detail, or leave it out."));
   return (
-    <div className="k-field">
+    <div className="k-field k-fill">
       <label className="k-label" htmlFor={id}>Only you know this: {ask.replace(/\?*$/u, "")}?</label>
       <input className="k-input" id={id} value={value} maxLength={300} onChange={event => { setValue(event.target.value); setError(""); }}
         onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); fill(); } }} aria-invalid={error ? true : undefined} aria-describedby={error ? `${id}-error` : undefined} />
       {error && <Problem small id={`${id}-error`}>{error}</Problem>}
-      <div className="k-row"><Button variant="plain" small onClick={fill}>Put it in</Button><Button variant="link" onClick={onLeave}>Leave it out</Button></div>
+      <div className="k-row"><Button variant="plain" small icon="check" onClick={fill}>Put it in</Button><Button variant="link" onClick={onLeave}>Leave it out</Button></div>
     </div>
   );
 }
 
 /**
- * The finished post: slides beside the text, which can be typed over, and a sentence that changes a slide. Opening a
- * slide replaces the page with its editor. Download waits until gaps are filled and the slides match the text.
+ * The finished post in blocks: the slides with a sentence that changes one, what to take away, and the text, which can be
+ * typed over. Opening a slide replaces the page with its editor. Download waits until gaps are filled and the slides match the text.
  */
-export function Result({ post, brand, update, frame, onVersions }: { post: PostVM; brand: BrandForPost; update: PostUpdate; frame: Frame; onVersions: () => void }) {
+export function Result({ post, brand, update, frame, onVersions, unsaved }: { unsaved: RefObject<Unsaved>; post: PostVM; brand: BrandForPost; update: PostUpdate; frame: Frame; onVersions: () => void }) {
   const saved = post.finalText ?? "";
-  const [text, setText] = useState(saved);
+  const [text, setText] = useState(() => (unsaved.current.text?.over === saved ? unsaved.current.text.typed : saved));
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
   const [open, setOpen] = useState<number | null>(null);
   const [target, setTarget] = useState<SlideTarget>("0");
   const clearToast = useCallback(() => setToast(""), []);
-  const slideDrafts = useRef<SlideDrafts>({});
   const lastSaved = useRef(saved);
   useEffect(() => {
     if (saved !== lastSaved.current) { lastSaved.current = saved; setText(saved); }
   }, [saved]);
+  useEffect(() => { unsaved.current.text = { over: saved, typed: text }; }, [unsaved, saved, text]);
   const editing = open !== null;
   useEffect(() => { window.scrollTo(0, 0); }, [editing]);
 
@@ -72,14 +77,11 @@ export function Result({ post, brand, update, frame, onVersions }: { post: PostV
     await update.run(() => api.updateText(post.id, text.trim(), redraws));
   }
 
-  const download = ready
-    ? <a className="k-btn is-small" href={main.href} download>{main.label}</a>
-    : <Button small disabled>{main.label}</Button>;
   const wait = rendering && (
-    <>
+    <div className="k-stack">
       <Steps stages={stagesFor("render", post.progress, brand.name)} />
       <WaitActions since={startedAtOf(post.progress)} usually={post.progress?.counts.reuse ? "usually under a minute" : "usually 1 to 2 minutes"} slow={{ after: 20, text: "this can take a minute or two" }} />
-    </>
+    </div>
   );
   const trouble = (
     <>
@@ -90,68 +92,82 @@ export function Result({ post, brand, update, frame, onVersions }: { post: PostV
   );
 
   if (open !== null && drawn) {
-    return frame(
-      <><Button variant="link" onClick={() => setOpen(null)}>Back to the post</Button>{download}</>,
-      <SlideEditor post={post} update={update} slides={slides} index={Math.min(open, count - 1)} onIndex={setOpen} drafts={slideDrafts} locked={locked} wait={wait} trouble={trouble} />,
-    );
+    return frame(<SlideEditor post={post} update={update} slides={slides} index={Math.min(open, count - 1)} onIndex={setOpen} onClose={() => setOpen(null)} drafts={unsaved.current.slides} locked={locked} wait={wait} trouble={trouble} />);
   }
 
-  const aside = (
+  const copy = () => void copyText(text).then(ok => setToast(ok ? "Text copied." : "Copy didn't work here. Select the text and copy it."));
+  const toDo = gaps.length ? "Fill in the marked words first." : dirty ? "Save the text first, so the slides match it." : rendering ? "The slides are being drawn." : "";
+  return frame(
     <>
-      <Button variant="link" disabled={locked} onClick={onVersions}>{post.variants.length > 1 ? "Other versions" : "Another version"}</Button>
-      <Button variant="link" onClick={() => void copyText(text).then(ok => setToast(ok ? "Text copied." : "Copy didn't work here. Select the text and copy it."))}>Copy text</Button>
-      {download}
-    </>
-  );
-  return frame(aside, (
-    <main id="main" className="k-flow" tabIndex={-1}>
       <div className="k-res">
-        <section className="k-stack" aria-label="Slides" aria-busy={rendering || undefined}>
+        <section className="k-res-slides" aria-label="Slides" aria-busy={rendering || undefined}>
           {trouble}
-          {!drawn && !failed && <p className="k-h is-s">{rendering ? "I'm drawing the slides from your text and brand." : gaps.length || dirty ? "Finish the text, and I'll draw the slides from it." : "The slides aren't drawn yet."}</p>}
-          {wait}
-          {!drawn && !failed && !rendering && !gaps.length && !dirty && <div><Button busy={update.busy} busyLabel="Starting…" onClick={draw}>Draw the slides</Button></div>}
-          {drawn && (
+          {(wait || !drawn) && (
+            <div className="k-box is-low">
+              {!drawn && !failed && <h2>{rendering ? "Drawing the slides from your text and brand" : gaps.length || dirty ? "Finish the text, and Kely draws the slides from it" : "The slides aren't drawn yet"}</h2>}
+              {wait}
+              {!drawn && !failed && !rendering && !gaps.length && !dirty && <div><Button icon="slides" busy={update.busy} busyLabel="Starting…" onClick={draw}>Draw the slides</Button></div>}
+            </div>
+          )}
+          {drawn ? (
             <div className="k-car" data-count={count}>
               {slides.map((url, index) => (
                 <button key={index} type="button" className={`k-slide${dirty || rendering || plan?.stale ? " is-old" : ""}`} aria-label={`Change slide ${index + 1} of ${count}`} onClick={() => setOpen(index)}>
                   <img src={url ?? ""} alt="" width={1080} height={1350} />
+                  <i aria-hidden="true"><Icon name="pen" size={18} /></i>
                 </button>
               ))}
             </div>
+          ) : <div className="k-car is-empty" data-count="3" aria-hidden="true">{[0, 1, 2].map(index => <span key={index} className="k-slide"><Icon name="slides" size={30} /></span>)}</div>}
+          {drawn && showsPictures(plan) && <p className="k-small">Check that each photo shows who and what the slide says. Kely can&apos;t recognise people, animals or places by name.</p>}
+        </section>
+        <section className="k-box is-low k-take" aria-label="Take the post">
+          <h2><Icon name={PLATFORM_ICON[post.platform]} size={24} />{ready ? `Ready for ${PLATFORMS[post.platform]}` : `For ${PLATFORMS[post.platform]}`}</h2>
+          <div className="k-tools">
+            {ready ? <a className="k-btn" href={main.href} download><Icon name="download" />{main.label}</a> : <Button icon="download" disabled>{main.label}</Button>}
+            <Button variant="plain" icon="copy" onClick={copy}>Copy text</Button>
+          </div>
+          {toDo && <p className="k-small">{toDo}</p>}
+          {ready && (
+            <>
+              <p className="k-small">{how}</p>
+              <details className="k-more">
+                <summary>Other formats<Icon name="down" size={18} /></summary>
+                <div className="k-more-body k-files">{more.map(item => <a key={item.href} className="k-chip" href={item.href} download><Icon name="download" size={18} />{item.label}</a>)}</div>
+              </details>
+            </>
           )}
         </section>
-        <section className="k-stack" aria-label="Text">
+        <section className="k-card k-res-text" aria-label="Text">
+          <Byline brand={brand} platform={post.platform} />
           <label className="k-visually-hidden" htmlFor="post-text">Post text, type over it to change it</label>
           <GrowingText id="post-text" className="k-editor" value={text} maxLength={10000} disabled={!editable} onChange={event => { setText(event.target.value); setError(""); }} />
           {error && <Problem small>{error}</Problem>}
           {editable && gaps.map((gap, index) => (
             <GapField key={`${gap.token}-${index}`} index={index} ask={gap.ask} onFill={value => setText(current => fillGap(current, gap.token, value))} onLeave={() => setText(current => fillGap(current, gap.token, ""))} />
           ))}
-          {dirty && (
-            <>
-              <div className="k-row">
-                <Button small busy={update.busy} busyLabel="Saving…" disabled={!editable} onClick={() => void save()}>{!redraws ? "Save the text" : plan ? "Save and redraw the slides" : "Save and draw the slides"}</Button>
-                <Button variant="link" disabled={!editable} onClick={() => setText(saved)}>Undo my changes</Button>
-              </div>
-              {plan && <p className="k-small">{redraws ? "New slides are designed from the new text; words you changed on slides by hand are replaced." : gaps.length ? "The slides stay as they are until the gaps are filled." : "The slides stay as they are: this post has used its redesigns."}</p>}
-            </>
-          )}
-          {editable && !dirty && chosen && text !== chosen.text && <div><Button variant="link" onClick={() => setText(chosen.text)}>Go back to the text Kely wrote</Button></div>}
-          {ready && (
-            <details className="k-more is-small">
-              <summary>How to post it, and other formats</summary>
-              <div className="k-more-body"><p>{how}</p><div className="k-row">{more.map(item => <a key={item.href} href={item.href} download>{item.label}</a>)}</div></div>
-            </details>
-          )}
+          <div className="k-card-end">
+            {dirty ? (
+              <>
+                <Button small icon="check" busy={update.busy} busyLabel="Saving…" disabled={!editable} onClick={() => void save()}>{!redraws ? "Save the text" : plan ? "Save and redraw the slides" : "Save and draw the slides"}</Button>
+                <Button variant="link" icon="undo" disabled={!editable} onClick={() => setText(saved)}>Undo my changes</Button>
+                {plan && <p className="k-small">{redraws ? "New slides are designed from the new text; words you changed on slides by hand are replaced." : gaps.length ? "The slides stay as they are until the gaps are filled." : "The slides stay as they are: this post has used its redesigns."}</p>}
+              </>
+            ) : (
+              <>
+                <Button variant="link" icon="text" disabled={locked} onClick={onVersions}>{post.variants.length > 1 ? "Other versions" : "Another version"}</Button>
+                {editable && chosen && text !== chosen.text && <Button variant="link" icon="undo" onClick={() => setText(chosen.text)}>Back to the text Kely wrote</Button>}
+              </>
+            )}
+          </div>
         </section>
+        {drawn && !dirty && isDesign(plan) && (
+          <section className="k-box is-low k-res-change" aria-label="Change a slide">
+            <ChangeSentence post={post} update={update} count={count} target={aimed} onTarget={setTarget} disabled={locked || post.status !== "ready"} />
+          </section>
+        )}
       </div>
-      {drawn && !dirty && isDesign(plan) && (
-        <section className="k-fix is-tinted" aria-label="Change a slide">
-          <ChangeSentence post={post} update={update} count={count} target={aimed} onTarget={setTarget} disabled={locked || post.status !== "ready"} />
-        </section>
-      )}
       <Toast message={toast} onDone={clearToast} />
-    </main>
-  ));
+    </>,
+  );
 }

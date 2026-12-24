@@ -1,5 +1,6 @@
 import path from "node:path";
-import type { Browser, BrowserContext, Route } from "@playwright/test";
+import type { Browser, BrowserContext, Page, Route } from "@playwright/test";
+import { z } from "zod";
 import { AppError } from "../../errors";
 import { chromiumEnv, studioSiteRender } from "../env";
 import type { StyleProbe } from "./kit";
@@ -9,15 +10,21 @@ export type SitePage = { url: string; title: string; text: string; via: "static"
 export type LogoCandidate = { kind: "svg"; svg: string } | { kind: "img"; src: string; alt?: string };
 /** What the home page says about itself: `<html lang>`, `og:site_name`, `<title>` and the logo's alt text. Untrusted text. */
 export type SiteIdentity = { lang: string; siteName: string; title: string; logoAlt: string };
-/** A picture on the home page worth offering for slides: the share image, or a large content image. `srcs` are tried in order. */
-export type ImageCandidate = { srcs: string[]; label: string; via: "og" | "img" | "background" };
-export type SiteReading = { home: string; pages: SitePage[]; probe: StyleProbe | null; logos: LogoCandidate[]; images: ImageCandidate[]; identity: SiteIdentity; notes: string[] };
+/**
+ * A picture on the site worth keeping for slides: the share image, a content image, or a piece of the site's own graphics
+ * (`graphic`: inline SVG, canvas, SVG file or CSS background). `srcs` are tried in order; inline graphics are data URLs.
+ */
+export type ImageCandidate = { srcs: string[]; label: string; via: "og" | "img" | "background" | "inline"; graphic?: boolean };
+export type SiteReading = { home: string; pages: SitePage[]; probe: StyleProbe | null; logos: LogoCandidate[]; images: ImageCandidate[]; identity: SiteIdentity; notes: string[]; /** The top of the home page as a visitor sees it, a JPEG 1440 px wide. */ screenshot?: Buffer | null };
 
 const MAX_PAGES = 5;
 const PAGE_TEXT_LIMIT = 40_000;
 const HTML_LIMIT = 3 * 1024 * 1024;
 const SUBRESOURCE_LIMIT = 6 * 1024 * 1024;
 const THIN_TEXT = 600;
+/** With fewer pictures than this from the home page, inner pages are opened in the browser for theirs. */
+const ENOUGH_IMAGES = 6;
+const SCREENSHOT_HEIGHT = 5_400;
 const READ_BUDGET_MS = 110_000;
 const READ_DEADLINE_MS = 140_000;
 const UNWIND_MS = 5_000;
@@ -87,17 +94,19 @@ function staticLinks(html: string) {
 }
 
 // Passed as a string so the bundler and tsx leave it alone; it runs inside the page.
-const PROBE = `((brandName) => {
+export const PROBE = `((brandName) => {
   const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
   const transparent = (c) => !c || c === "transparent" || /rgba\\([^)]*,\\s*0\\)$/.test(c);
   const add = (map, key, value) => { map[key] = (map[key] || 0) + value; };
   const bg = {}, fg = {}, actions = {}, bodyFonts = {}, backdrops = [];
   const cookie = "[class*=cookie i],[id*=cookie i],[class*=consent i],[id*=consent i],[class*=gdpr i],[id*=usercentrics i]";
+  // Sites mark <html> or <body> with such a class while the banner is open; that is the page, not the banner.
+  const inBanner = (el) => { const box = el.closest(cookie); return !!box && box !== document.documentElement && !box.contains(document.body) && !box.querySelector("main, h1"); };
   const nodes = Array.from(document.querySelectorAll("body, body *")).slice(0, 4000);
   for (const el of nodes) {
     const s = getComputedStyle(el);
     if (s.display === "none" || s.visibility === "hidden" || Number(s.opacity) === 0) continue;
-    if (el.closest(cookie)) continue;
+    if (inBanner(el)) continue;
     const r = el.getBoundingClientRect();
     const area = Math.min(r.width, 2400) * Math.min(r.height, 6000);
     if (area <= 0) continue;
@@ -109,12 +118,12 @@ const PROBE = `((brandName) => {
       if (/^(P|LI|SPAN|DIV|TD|DD)$/.test(el.tagName)) add(bodyFonts, s.fontFamily, own);
     }
     if (el.matches("a, button, [role=button], input[type=submit]") && !transparent(s.backgroundColor) && area < 120000) add(actions, s.backgroundColor, area);
-    if (s.backgroundImage && s.backgroundImage.indexOf("url(") !== -1 && r.width >= 480 && r.height >= 240) {
-      const m = s.backgroundImage.match(/url\\(["']?([^"')]+)["']?\\)/);
-      if (m && !/^data:/.test(m[1])) backdrops.push({ el, src: new URL(m[1], location.href).href, area });
+    if (s.backgroundImage && s.backgroundImage.indexOf("url(") !== -1 && r.width >= 480 && r.height >= 180) {
+      const m = s.backgroundImage.match(/url\\("([^"]+)"\\)/);
+      if (m) backdrops.push({ el, src: new URL(m[1], location.href).href, area });
     }
   }
-  const heading = Array.from(document.querySelectorAll("h1, h2")).find((el) => visible(el) && !el.closest(cookie));
+  const heading = Array.from(document.querySelectorAll("h1, h2")).find((el) => visible(el) && !inBanner(el));
   const hs = heading ? getComputedStyle(heading) : null;
   const bodyFont = Object.entries(bodyFonts).sort((a, b) => b[1] - a[1])[0];
   const rootBg = [document.body, document.documentElement].map((el) => getComputedStyle(el).backgroundColor).find((c) => !transparent(c)) || "rgb(255, 255, 255)";
@@ -123,6 +132,22 @@ const PROBE = `((brandName) => {
   const hay = (el) => [el, el.parentElement, el.parentElement && el.parentElement.parentElement].filter(Boolean)
     .map((n) => [n.id, n.getAttribute("class"), n.getAttribute("alt"), n.getAttribute("aria-label"), n.getAttribute("title"), n.tagName === "IMG" ? n.getAttribute("src") : ""].join(" ")).join(" ").toLowerCase();
   const name = (brandName || "").toLowerCase();
+  const svgMarkup = (el) => {
+    const r = el.getBoundingClientRect();
+    const clone = el.cloneNode(true);
+    const originals = el.querySelectorAll("*");
+    clone.querySelectorAll("*").forEach((node, i) => {
+      const cs = getComputedStyle(originals[i]);
+      if (cs.fill && cs.fill !== "none" && !/url\\(/.test(cs.fill)) node.setAttribute("fill", cs.fill);
+      if (cs.stroke && cs.stroke !== "none" && !/url\\(/.test(cs.stroke)) node.setAttribute("stroke", cs.stroke);
+    });
+    const rootFill = getComputedStyle(el).fill;
+    if (!clone.getAttribute("fill") && rootFill && rootFill !== "none" && !/url\\(/.test(rootFill)) clone.setAttribute("fill", rootFill);
+    if (!clone.getAttribute("viewBox")) clone.setAttribute("viewBox", "0 0 " + Math.round(r.width) + " " + Math.round(r.height));
+    clone.setAttribute("width", String(Math.round(r.width)));
+    clone.setAttribute("height", String(Math.round(r.height)));
+    return clone.outerHTML;
+  };
   const candidates = [];
   for (const el of Array.from(document.querySelectorAll("img, svg")).slice(0, 400)) {
     const tag = el.tagName.toLowerCase();
@@ -142,19 +167,7 @@ const PROBE = `((brandName) => {
     if (r.width / r.height > 10 || r.width / r.height < 0.4) score -= 2;
     if (score < 5) continue;
     if (tag === "svg") {
-      const clone = el.cloneNode(true);
-      const originals = el.querySelectorAll("*");
-      clone.querySelectorAll("*").forEach((node, i) => {
-        const cs = getComputedStyle(originals[i]);
-        if (cs.fill && cs.fill !== "none" && !/url\\(/.test(cs.fill)) node.setAttribute("fill", cs.fill);
-        if (cs.stroke && cs.stroke !== "none" && !/url\\(/.test(cs.stroke)) node.setAttribute("stroke", cs.stroke);
-      });
-      const rootFill = getComputedStyle(el).fill;
-      if (!clone.getAttribute("fill") && rootFill && rootFill !== "none" && !/url\\(/.test(rootFill)) clone.setAttribute("fill", rootFill);
-      if (!clone.getAttribute("viewBox")) clone.setAttribute("viewBox", "0 0 " + Math.round(r.width) + " " + Math.round(r.height));
-      clone.setAttribute("width", String(Math.round(r.width)));
-      clone.setAttribute("height", String(Math.round(r.height)));
-      candidates.push({ score, kind: "svg", svg: clone.outerHTML.slice(0, 250000) });
+      candidates.push({ score, kind: "svg", svg: svgMarkup(el).slice(0, 250000) });
     } else {
       const src = el.currentSrc || el.src;
       if (src) candidates.push({ score, kind: "img", src, alt: (el.getAttribute("alt") || "").slice(0, 200) });
@@ -162,7 +175,7 @@ const PROBE = `((brandName) => {
   }
   candidates.sort((a, b) => b.score - a.score);
 
-  const skipImage = /logo|icon|sprite|avatar|badge|flag|emoji|pixel|track|spacer|placeholder|payment|app-?store|google-?play|qr-?code|gravatar|captcha|fade|gradient|overlay|pattern|texture|divider|blob|wave|decor/;
+  const skipImage = /logo|icon|sprite|avatar|badge|flag|emoji|pixel|track|spacer|placeholder|payment|app-?store|google-?play|qr-?code|gravatar|captcha|fade|overlay|divider/;
   const contextOf = (el) => {
     const figure = el.closest("figure");
     const caption = figure && figure.querySelector("figcaption");
@@ -172,6 +185,16 @@ const PROBE = `((brandName) => {
     return heading ? heading.innerText : "";
   };
   const pictures = [];
+  const graphics = [];
+  // A row of team portraits or blog covers must not crowd out everything else.
+  const alike = {};
+  const crowded = (el, r) => {
+    const section = el.closest("section") || document.body;
+    if (!section.dataset.kelySection) section.dataset.kelySection = String(Object.keys(alike).length + 1);
+    const key = section.dataset.kelySection + ":" + Math.round(r.width / 20) + "x" + Math.round(r.height / 20);
+    alike[key] = (alike[key] || 0) + 1;
+    return alike[key] > 3;
+  };
   const share = document.querySelector('meta[property="og:image"], meta[property="og:image:url"], meta[name="og:image"], meta[name="twitter:image"]');
   if (share && share.content) {
     try {
@@ -180,20 +203,35 @@ const PROBE = `((brandName) => {
     } catch (e) {}
   }
   for (const el of Array.from(document.querySelectorAll("img")).slice(0, 600)) {
-    if (el.closest(cookie) || el.closest("svg")) continue;
+    if (inBanner(el) || el.closest("svg")) continue;
     const r = el.getBoundingClientRect();
+    const file = el.currentSrc || el.src || "";
+    if (/^data:image\\/svg|\\.svg(?:[?#]|$)/i.test(file)) {
+      if (r.width >= 100 && r.height >= 100 && !skipImage.test(hay(el)) && !crowded(el, r)) graphics.push({ srcs: [file], label: (el.getAttribute("alt") || "").trim() || contextOf(el), via: "img", graphic: true, area: r.width * r.height });
+      continue;
+    }
     if (r.width < 200 || r.height < 140 || r.width / r.height > 4 || r.width / r.height < 0.25) continue;
     if ((el.naturalWidth || 0) < 320 || (el.naturalHeight || 0) < 200) continue;
     if (skipImage.test(hay(el))) continue;
-    const srcs = [el.currentSrc, el.src].filter((src) => src && !/^data:/.test(src));
-    if (!srcs.length) continue;
+    const srcs = [el.src, el.currentSrc].filter((src) => src && !/^data:/.test(src));
+    if (!srcs.length || crowded(el, r)) continue;
     pictures.push({ srcs: Array.from(new Set(srcs)), label: (el.getAttribute("alt") || "").trim() || contextOf(el), via: "img", area: r.width * r.height });
   }
   for (const item of backdrops) {
     if (skipImage.test(hay(item.el)) || skipImage.test(item.src.toLowerCase())) continue;
-    pictures.push({ srcs: [item.src], label: contextOf(item.el), via: "background", area: item.area });
+    const drawn = /^data:image\\/svg|\\.svg(?:[?#]|$)/i.test(item.src);
+    (drawn ? graphics : pictures).push({ srcs: [item.src], label: contextOf(item.el), via: "background", ...(drawn ? { graphic: true } : {}), area: item.area });
   }
-  pictures.sort((a, b) => b.area - a.area);
+  for (const el of Array.from(document.querySelectorAll("svg, canvas")).slice(0, 400)) {
+    const r = el.getBoundingClientRect();
+    if (r.width < 100 || r.height < 100 || r.width / r.height > 8 || inBanner(el)) continue;
+    if (el.parentElement && el.parentElement.closest("svg, header, nav, footer")) continue;
+    if (skipImage.test(hay(el)) || crowded(el, r)) continue;
+    let src = "";
+    try { src = el.tagName.toLowerCase() === "canvas" ? el.toDataURL("image/png") : "data:image/svg+xml," + encodeURIComponent(svgMarkup(el)); } catch (e) {}
+    if (src.length > 200 && src.length < 1500000) graphics.push({ srcs: [src], label: contextOf(el), via: "inline", graphic: true, area: r.width * r.height });
+  }
+  const once = (list) => { const seen = new Set(); return list.sort((a, b) => b.area - a.area).filter((item) => !seen.has(item.srcs[0]) && seen.add(item.srcs[0])); };
   const links = Array.from(document.querySelectorAll("a[href]")).slice(0, 600).map((a) => ({ href: a.href, nav: !!a.closest("header, nav") }));
   return {
     probe: {
@@ -205,7 +243,7 @@ const PROBE = `((brandName) => {
       rootBackground: rootBg,
     },
     logos: candidates.slice(0, 3).map(({ score, ...rest }) => rest),
-    images: pictures.slice(0, 16).map(({ area, ...rest }) => rest),
+    images: [...once(pictures).slice(0, 18), ...once(graphics).slice(0, 10)].map(({ area, ...rest }) => rest),
     identity: {
       lang: (document.documentElement.getAttribute("lang") || "").slice(0, 40),
       siteName: ((document.querySelector('meta[property="og:site_name"], meta[name="og:site_name"], meta[name="application-name"]') || {}).content || "").slice(0, 200),
@@ -217,12 +255,32 @@ const PROBE = `((brandName) => {
 })`;
 
 const SCROLL = `(async () => {
-  for (let i = 0; i < 8; i += 1) { window.scrollBy(0, window.innerHeight); await new Promise((r) => setTimeout(r, 250)); }
+  for (let i = 0; i < 16 && window.scrollY + window.innerHeight < document.documentElement.scrollHeight; i += 1) { window.scrollBy(0, window.innerHeight); await new Promise((r) => setTimeout(r, 200)); }
   window.scrollTo(0, 0);
   await new Promise((r) => setTimeout(r, 300));
 })()`;
 
-type Rendered = { url: string; title: string; text: string; probe: StyleProbe; logos: LogoCandidate[]; images: ImageCandidate[]; identity: SiteIdentity; links: { href: string; nav: boolean }[] };
+/** Leaves the page itself on the screenshot: consent banners, chat buttons and other floating boxes go. */
+const HIDE_FLOATING = `(() => {
+  for (const el of Array.from(document.querySelectorAll("body *")).slice(0, 6000)) {
+    if (getComputedStyle(el).position !== "fixed" || el.closest("header, nav") || el.querySelector("main, h1")) continue;
+    const r = el.getBoundingClientRect();
+    if (r.top > 120 || r.height < 600) el.style.setProperty("display", "none", "important");
+  }
+})()`;
+
+/** The probe runs beside the page's own scripts, so what it says about pictures is checked again here. */
+const MAX_PAGE_IMAGES = 28;
+const imageCandidateSchema = z.object({
+  srcs: z.array(z.string().max(1_500_000)).min(1).max(12), label: z.string().transform(label => label.slice(0, 500)),
+  via: z.enum(["og", "img", "background", "inline"]), graphic: z.boolean().optional(),
+});
+const checkedImages = (value: unknown): ImageCandidate[] => (Array.isArray(value) ? value.slice(0, MAX_PAGE_IMAGES) : []).flatMap(item => {
+  const parsed = imageCandidateSchema.safeParse(item);
+  return parsed.success ? [parsed.data] : [];
+});
+
+type Rendered = { url: string; title: string; text: string; probe: StyleProbe; logos: LogoCandidate[]; images: ImageCandidate[]; identity: SiteIdentity; links: { href: string; nav: boolean }[]; screenshot: Buffer | null };
 
 // Resolved at run time from the project root: the bundler would otherwise rewrite the require and break Playwright's own loading.
 const requireFromRoot = (specifier: string) => process.getBuiltinModule("node:module").createRequire(path.join(process.cwd(), "package.json"))(specifier);
@@ -299,7 +357,7 @@ class SiteBrowser {
     }
   }
 
-  async render(url: URL, brandName: string): Promise<Rendered> {
+  async render(url: URL, brandName: string, withScreenshot = false): Promise<Rendered> {
     const context = await this.open();
     const page = await context.newPage();
     try {
@@ -317,11 +375,23 @@ class SiteBrowser {
       await page.waitForLoadState("networkidle", { timeout: 3_000 }).catch(() => undefined);
       const finalUrl = new URL(page.url());
       if (!sameSite(this.base, finalUrl)) throw new AppError("site_blocked", "The site sent Kely to another website.", 422);
-      const result = await page.evaluate(`${PROBE}(${JSON.stringify(brandName)})`) as Omit<Rendered, "url" | "title" | "text">;
+      const result = await page.evaluate(`${PROBE}(${JSON.stringify(brandName)})`) as Omit<Rendered, "url" | "title" | "text" | "screenshot">;
       const text = await page.evaluate("document.body ? document.body.innerText : ''") as string;
-      return { url: finalUrl.href, title: (await page.title()).slice(0, 200), text: text.slice(0, PAGE_TEXT_LIMIT), ...result };
+      const title = (await page.title()).slice(0, 200);
+      const screenshot = withScreenshot ? await this.screenshot(page) : null;
+      return { ...result, images: checkedImages(result.images), url: finalUrl.href, title, text: text.slice(0, PAGE_TEXT_LIMIT), screenshot };
     } finally {
       await page.close().catch(() => undefined);
+    }
+  }
+
+  private async screenshot(page: Page): Promise<Buffer | null> {
+    try {
+      await page.evaluate(HIDE_FLOATING);
+      const height = await page.evaluate("document.documentElement.scrollHeight") as number;
+      return await page.screenshot({ type: "jpeg", quality: 78, fullPage: true, clip: { x: 0, y: 0, width: 1440, height: Math.max(900, Math.min(height, SCREENSHOT_HEIGHT)) }, timeout: 15_000 });
+    } catch {
+      return null;
     }
   }
 
@@ -414,11 +484,11 @@ async function collect(start: URL, brandName: string, fetcher: SafeFetcher, brow
   await fetcher.addresses(start.hostname);
   let home = start;
 
-  const render = async (url: URL) => {
+  const render = async (url: URL, { screenshot = false, optional = false } = {}) => {
     if (!browser || expired() || Date.now() - started > READ_BUDGET_MS) return null;
-    try { return await browser.render(url, brandName); }
+    try { return await browser.render(url, brandName, screenshot); }
     catch (error) {
-      if (!expired()) notes.push(error instanceof AppError ? error.message : `Rendering ${url.pathname} failed.`);
+      if (!expired() && !optional) notes.push(error instanceof AppError ? error.message : `Rendering ${url.pathname} failed.`);
       return null;
     }
   };
@@ -426,12 +496,13 @@ async function collect(start: URL, brandName: string, fetcher: SafeFetcher, brow
   let first: Awaited<ReturnType<typeof staticPage>> | null = null;
   try { first = await staticPage(fetcher, start); home = first.url; }
   catch (error) { notes.push(error instanceof AppError ? error.message : "The home page could not be fetched directly."); }
-  const rendered = await render(home);
+  const rendered = await render(home, { screenshot: true });
   if (!first && !rendered) throw new AppError("site_unreachable", "Kely could not open your website. Check the address.", 422);
   if (rendered) {
     reading.probe = rendered.probe;
     reading.logos = rendered.logos;
-    reading.images = rendered.images ?? [];
+    reading.images = rendered.images;
+    reading.screenshot = rendered.screenshot;
     home = new URL(rendered.url);
   }
   reading.home = home.href;
@@ -455,12 +526,16 @@ async function collect(start: URL, brandName: string, fetcher: SafeFetcher, brow
       const fetched = await staticPage(fetcher, url);
       if (sameSite(start, fetched.url) && fetched.text.length >= THIN_TEXT) page = { url: fetched.url.href, title: fetched.title, text: tidy(fetched.text), via: "static" };
     } catch { /* fall through to rendering */ }
-    if (!page) {
-      const shown = await render(url);
-      if (shown && shown.text.trim().length > 0) page = { url: shown.url, title: shown.title, text: tidy(shown.text), via: "rendered" };
+    const keep = (found: SitePage) => { if (!pages.some(existing => existing.url === found.url || existing.text === found.text)) pages.push(found); };
+    if (page) keep(page);
+    if (!page || (reading.probe && reading.images.filter(image => !image.graphic).length < ENOUGH_IMAGES)) {
+      const shown = await render(url, { optional: page !== null });
+      if (shown) {
+        const known = new Set(reading.images.flatMap(image => image.srcs));
+        reading.images.push(...shown.images.filter(image => image.via !== "og" && !image.srcs.some(src => known.has(src))));
+      }
+      if (!page && shown && shown.text.trim().length > 0 && !expired()) keep({ url: shown.url, title: shown.title, text: tidy(shown.text), via: "rendered" });
     }
-    if (expired()) break;
-    if (page && !pages.some(existing => existing.url === page.url || existing.text === page.text)) pages.push(page);
   }
 }
 
@@ -490,9 +565,11 @@ export function shareImage(html: string, base: URL): string | null {
 
 export async function fetchImage(fetcher: SafeFetcher, src: string, limit = 2 * 1024 * 1024): Promise<Buffer | null> {
   if (src.startsWith("data:")) {
-    const match = src.match(/^data:image\/(?:png|jpeg|webp|svg\+xml)(;base64)?,(.*)$/su);
+    const match = src.match(/^data:image\/(?:png|jpeg|webp|svg\+xml)((?:;[^;,]*)*),(.*)$/su);
     if (!match) return null;
-    const bytes = match[1] ? Buffer.from(match[2], "base64") : Buffer.from(decodeURIComponent(match[2]), "utf8");
+    // Hand-written SVG backgrounds often hold a bare "%", as in width='100%'.
+    const plain = () => { try { return decodeURIComponent(match[2].replace(/%(?![0-9a-f]{2})/giu, "%25")); } catch { return ""; } };
+    const bytes = /;\s*base64$/iu.test(match[1]) ? Buffer.from(match[2], "base64") : Buffer.from(plain(), "utf8");
     return bytes.length <= 2 * 1024 * 1024 ? bytes : null;
   }
   try {

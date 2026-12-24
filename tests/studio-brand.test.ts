@@ -48,15 +48,58 @@ test("site image labels are short plain text, and the share image is found whate
   assert.equal(shareImage(html, new URL("https://example.com/de/")), "https://example.com/img/share.jpg?v=2&w=1200");
 });
 
-test("a picture's description replaces the page-text label, hides decorative pictures, and never overrides the owner", async () => {
+test("a picture's description replaces the page-text label, hides what is not the brand's, and never overrides the owner", async () => {
   const { describedMeta, needsDescription } = await import("../src/server/studio/brand/vision");
-  const site = (labelBy: "site" | "model" | "owner") => ({ id: "a", postId: null, brandId: "b", kind: "image" as const, contentType: "image/jpeg" as const, sizeBytes: 1, url: "/api/studio/assets/a", createdAt: "", meta: { source: "site" as const, labelBy, label: "x" } });
-  assert.deepEqual((["site", "model", "owner"] as const).map(by => needsDescription(site(by))), [true, false, false]);
-  const answer = (decorative: boolean) => ({ id: "M1", description: "Two dark blue Girex payment cards", decorative, reason: "Abstract blue gradient.", same_as: "" });
-  assert.deepEqual(describedMeta({ label: "Your card. You're in control.", labelBy: "site", context: "Your card. You're in control." }, answer(false)), { label: "Two dark blue Girex payment cards", labelBy: "model" });
-  assert.equal(describedMeta({ label: "x", labelBy: "site" }, answer(true))?.hiddenBy, "model");
-  assert.equal(describedMeta({ label: "x", labelBy: "site", hidden: false, hiddenBy: "owner" }, answer(true))?.hidden, undefined);
+  const site = (role?: "photo") => ({ id: "a", postId: null, brandId: "b", kind: "image" as const, contentType: "image/jpeg" as const, sizeBytes: 1, url: "/api/studio/assets/a", createdAt: "", meta: { source: "site" as const, label: "x", ...(role ? { role } : {}) } });
+  assert.deepEqual([needsDescription(site()), needsDescription(site("photo"))], [true, false]);
+  const answer = (usable: boolean) => ({ id: "M1", description: "Two dark blue Girex payment cards", role: "product" as const, usable, reason: "Another company's badge.", same_as: "" });
+  assert.deepEqual(describedMeta({ label: "Your card. You're in control.", labelBy: "site", context: "Your card. You're in control." }, answer(true)), { role: "product", label: "Two dark blue Girex payment cards", labelBy: "model" });
+  assert.equal(describedMeta({ label: "x", labelBy: "site" }, answer(false))?.hiddenBy, "model");
+  const owners = describedMeta({ label: "x", labelBy: "owner", hidden: false, hiddenBy: "owner" }, answer(false));
+  assert.deepEqual([owners?.hidden, owners?.label], [undefined, undefined]);
   assert.equal(describedMeta({ label: "x" }, undefined), null);
+});
+
+test("a site's inline SVG with a bare percent sign is drawn; one that nests layers to exhaust the server is refused", async () => {
+  const { fetchImage } = await import("../src/server/studio/brand/site");
+  const { SafeFetcher } = await import("../src/server/studio/brand/net");
+  const svg = (inner: string) => `<svg xmlns='http://www.w3.org/2000/svg' width='6000' height='6000'>${inner}</svg>`;
+  const fetcher = new SafeFetcher();
+  const bytes = await fetchImage(fetcher, `data:image/svg+xml;charset=utf-8,${svg("<rect width='50%' height='100%' fill='red'/>")}`);
+  fetcher.close();
+  const drawn = await prepareImage(bytes!, "site");
+  assert.deepEqual([drawn.contentType, drawn.width], ["image/webp", 1600]);
+  const nested = svg(`${"<g opacity='.9'>".repeat(20)}<rect width='6000' height='6000'/>${"</g>".repeat(20)}`);
+  await assert.rejects(prepareImage(Buffer.from(nested), "site"), { code: "invalid_image" });
+});
+
+test("a subject on a flat ground is cut out with its inside intact; a busy or full picture is left alone", async () => {
+  const { cutOut } = await import("../src/server/studio/media/cutout");
+  const draw = (svg: string) => sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300">${svg}</svg>`)).jpeg({ quality: 92 }).toBuffer();
+  const cut = await cutOut(await draw('<rect width="400" height="300" fill="#f4f4f4"/><circle cx="200" cy="150" r="90" fill="#1a3fd0"/><circle cx="200" cy="150" r="30" fill="#f4f4f4"/>'));
+  assert.ok(cut);
+  assert.ok(Math.abs(cut.width - 180) <= 6 && Math.abs(cut.height - 180) <= 6, `${cut.width}x${cut.height}`);
+  const { data, info } = await sharp(cut.bytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const alpha = (x: number, y: number) => data[(y * info.width + x) * 4 + 3];
+  assert.deepEqual([alpha(2, 2), alpha(info.width >> 1, info.height >> 1)], [0, 255]);
+  assert.equal(await cutOut(await draw('<rect width="200" height="300" fill="#f4f4f4"/><rect x="200" width="200" height="300" fill="#204020"/>')), null);
+});
+
+test("a consent class on <html> does not hide the page, and the site's graphics are collected beside its pictures", async () => {
+  const { PROBE } = await import("../src/server/studio/brand/site");
+  const { chromium } = await import("@playwright/test");
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await page.setContent(`<html class="has-consent-banner"><body style="background:#ffffff"><main><section style="background:#123456;height:400px"><h1>Acme</h1>
+      <svg width="240" height="240" viewBox="0 0 24 24"><path d="M0 0h24v24z" fill="#b4ff39"/><path d="M2 2h8v8z"/><path d="M4 4h9v9z"/><path d="M1 1h3v3z"/></svg></section></main>
+      <div class="cookie-banner"><svg width="200" height="200" viewBox="0 0 24 24"><path d="M0 0h24v24z" fill="#ff0000"/><path d="M2 2h8v8z"/><path d="M4 4h9v9z"/><path d="M1 1h3v3z"/></svg></div></body></html>`);
+    const seen = await page.evaluate(`${PROBE}("Acme")`) as { probe: { backgrounds: unknown[] }; images: { srcs: string[]; graphic?: boolean }[] };
+    assert.ok(seen.probe.backgrounds.length > 0);
+    assert.deepEqual(seen.images.map(image => [image.graphic, /b4ff39|180, 255, 57/iu.test(decodeURIComponent(image.srcs[0]))]), [[true, true]]);
+  } finally {
+    await browser.close();
+  }
 });
 
 test("published-post traits set the look and illustration style; site colours and the owner's own look win", async () => {
@@ -94,6 +137,8 @@ test("a brand's language and name come from its site, unless the owner set them"
   const french = "Bienvenue dans notre cabinet. Nous prenons le temps de vous conseiller et de vous soigner avec attention. ".repeat(6);
   assert.equal(siteLanguage({ lang: "en" }, german), "de");
   assert.equal(siteLanguage({ lang: "fr" }, french), "en");
+  const ukrainian = "Ми навчаємо розробників і тімлідів. Програма триває п’ять тижнів, а заняття відбуваються онлайн для команд, що працюють з AI. ".repeat(6);
+  assert.equal(siteLanguage({ lang: "en" }, ukrainian), "uk");
 
   const identity = { lang: "de", siteName: "", title: "Zahnarzt Heidelberg | House of Smile", logoAlt: "" };
   assert.equal(siteName(identity, "https://houseofsmile.de/de/"), "House of Smile");
@@ -101,6 +146,7 @@ test("a brand's language and name come from its site, unless the owner set them"
   const kavarnia = { lang: "uk-UA", siteName: "", title: "Свіжообсмажена кава з доставкою додому та в офіс", logoAlt: "Visa" };
   assert.equal(siteName(kavarnia, "https://kavarnia.example/", "Каварня обсмажує зерно щотижня. Спробуйте Каварня Еспресо. Партнер: Visa."), "Каварня");
   assert.equal(siteName(kavarnia, "https://kavarnia.example/", ""), "Kavarnia");
+  assert.equal(siteName({ ...kavarnia, title: "IT Магістратура в Neoversity — сучасна освіта" }, "https://neoversity.example/"), "Neoversity");
 
   const reading = { home: "https://houseofsmile.de/de/", identity, pages: [{ text: german }] };
   const fresh = { name: "Houseofsmile", website: "https://houseofsmile.de/de/", language: "en" as const, kit: null, brief: null };

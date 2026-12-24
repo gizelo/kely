@@ -1,7 +1,9 @@
 import sharp from "sharp";
 import { z } from "zod";
-import { brandStyle, LANGUAGES, PLATFORMS, type Asset, type Brand, type Post, type SlideDesign } from "../../../shared/studio";
+import { ADDRESS_WORDS, brandStyle, IDENTITY_ROLES, LANGUAGES, PLATFORMS, type Asset, type Brand, type Post, type SlideDesign } from "../../../shared/studio";
 import { AppError } from "../../errors";
+import { screenshotSlices } from "../brand/look";
+import { groundBehind } from "../media/vision";
 import { callModel, STUDIO_MODELS, type ModelContentPart, type ModelMessage } from "../openai";
 import { answered, answerInFull } from "../post/material";
 import { cannedDesign, cannedRevision, cannedWordEdit } from "./canned";
@@ -11,7 +13,9 @@ import { sanitiseDesign } from "./sanitize";
 import { FALLBACK_KIT } from "./tokens";
 
 /** Pictures offered besides the logo. Each one is sent to the model, so this bounds the price of a design. */
-export const MAX_DESIGN_IMAGES = 4;
+export const MAX_DESIGN_IMAGES = 9;
+/** Of these, at most this many pieces of the brand's own graphics (shapes, patterns, letterforms, backdrops). */
+const MAX_IDENTITY_IMAGES = 4;
 const PICTURE_PX = 760;
 const FACTS_CHARS = 4_000;
 const ANSWER_CHARS = 1_500;
@@ -21,14 +25,19 @@ export const SLIDE_DESIGN_PROMPT = `You are the art director and copywriter of a
 What makes a post good here
 - It tells one story the reader wants to finish. Decide the story first, then how many slides it needs. Every slide earns its place and adds something new. The first slide must work alone in a busy feed.
 - Each slide shows its point instead of announcing it. Draw the idea: a real object, a photo used boldly, a comparison to true scale, a timeline, an interface, a receipt, a conversation. A headline over a decorative background is a failure.
-- Slides of one post belong together but do not repeat one layout. Vary scale, background and composition the way a designer would.
-- The design comes from this brand: its colours, photos, product and tone. It must not look as if another company could use it.
+- Slides of one post are one set: laid side by side, a stranger sees at once that they are one post. Settle its system before you draw: one family of grounds, one scale of type, and one running device (an object, a shape or a line that moves on from slide to slide). Vary composition and scale inside that system; change the ground only where the story turns, and then carry the device and the type across.
+- A slide is a flat picture that nobody can press. No buttons, no link arrows, no "learn more" pills. Where the reader should go is said in plain words as part of the text. An interface may appear only as the thing the slide is about.
+- The feed shows the slide edge to edge, so its ground fills all 1080x1350 to the four edges and square corners. No rounded outer panel, no border or page margin around the whole slide.
+- The design is this brand's own. You get its site as pictures, notes on its visual identity and pieces of its graphics. A follower who knows the site should recognise the company with the logo covered. Carry over what makes it recognisable: its materials and motifs, how it crops and lights pictures, its shapes, spacing and type contrast. Do not settle for its palette on a generic layout, and do not copy the site's page layout either: a slide is a poster, not a web section.
+- Build with the brand's own pictures and graphics before drawing something new. Use them as they are, crop them hard, let them bleed off the edge, set a transparent one in front of or behind the type, scale a small graphic up into the ground of a slide, carry one across slides. Take the ones that serve this story and leave the rest; a picture that has nothing to do with the point is worse than none.
+- What you draw yourself (SVG, shapes, interfaces) follows the same visual language as those graphics.
 - Type is big and confident and readable on a phone: headlines from 84px, supporting text from 36px, nothing under 28px. Few words per slide.
 - The copy is specific and plain, in the voice of the owner. No slogans that fit anyone, no hype, no "not X but Y", no rhetorical filler, no exclamation marks, no emoji. The caption adds to the slides and does not repeat them line by line.
 - No page numbers, no "swipe" hints, no small decorative labels above headlines, no made-up badges, no footer with the brand name on every slide.
 
 Truth
 - Use only the facts and answers given. Never invent numbers, quotes, people, features or results. An illustrative scene (a sample conversation, sample data) must be recognisable as an example.
+- A picture shows what its description says and nothing more: do not present a person, place or product in it as something the material does not say.
 - True scale: a chart or drawn quantity must match its numbers.
 - A part of the caption in the form [NEEDS: ...] is a detail the owner has not given yet. Leave it off the slides.
 
@@ -75,9 +84,22 @@ type Ids = { ownerId: string; postId: string };
 
 const EXTENSIONS: Partial<Record<Asset["contentType"], string>> = { "image/svg+xml": "svg", "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
 
+/** What the designer sees of the brand besides its assets: the site's home page and the slides of the post before this one. */
+export type BrandLook = { site: Buffer | null; previous: Buffer[] };
+
 export type DesignImageChoice = Omit<DesignImage, "resource">;
 
-/** The logo, then the post's own pictures, then brand pictures whose label fits the text, then the remaining ones. */
+const isIdentity = (asset: Asset) => Boolean(asset.meta.role && IDENTITY_ROLES.includes(asset.meta.role) && asset.meta.role !== "illustration");
+
+function imageLabel(asset: Asset) {
+  const notes = [asset.meta.role, asset.meta.cutout ? "cut out" : "", asset.meta.source === "generated" ? "drawn earlier for this brand" : ""].filter(Boolean).join(", ");
+  return `${asset.meta.label?.trim() || "no description"}${notes ? ` (${notes})` : ""}`;
+}
+
+/**
+ * The logo, the post's own pictures, brand pictures whose label fits the text, pieces of the brand's graphics, then the
+ * remaining pictures until the set is full.
+ */
 export function chooseDesignImages(brand: Pick<Brand, "name" | "website" | "kit">, brandAssets: Asset[], postAssets: Asset[], text: string, withPictures: boolean): DesignImageChoice[] {
   const chosen: DesignImageChoice[] = [];
   const logo = brandAssets.find(asset => asset.id === brand.kit?.logo.assetId);
@@ -85,9 +107,12 @@ export function chooseDesignImages(brand: Pick<Brand, "name" | "website" | "kit"
   if (!withPictures) return chosen;
   const assets = placeableImages(brandAssets, postAssets);
   const fitting = photosFrom(brandAssets, brand, postAssets, text).map(photo => assets.find(asset => asset.id === photo.assetId)!);
-  for (const asset of [...new Set([...fitting, ...assets])].slice(0, MAX_DESIGN_IMAGES)) {
-    const own = Boolean(asset.postId);
-    chosen.push({ name: `picture-${chosen.length + 1}.${EXTENSIONS[asset.contentType]}`, assetId: asset.id, own, label: asset.meta.label?.trim() || "no description" });
+  const graphics = assets.filter(isIdentity).slice(0, MAX_IDENTITY_IMAGES);
+  const pictures = [...new Set([...fitting, ...assets])].filter(asset => !isIdentity(asset));
+  const own = pictures.filter(asset => asset.postId);
+  const rest = pictures.filter(asset => !asset.postId).slice(0, Math.max(0, MAX_DESIGN_IMAGES - graphics.length - own.length));
+  for (const asset of [...own, ...rest, ...graphics].slice(0, MAX_DESIGN_IMAGES)) {
+    chosen.push({ name: `${isIdentity(asset) ? "graphic" : "picture"}-${chosen.length + 1}.${EXTENSIONS[asset.contentType]}`, assetId: asset.id, own: Boolean(asset.postId), label: imageLabel(asset) });
   }
   return chosen;
 }
@@ -95,7 +120,7 @@ export function chooseDesignImages(brand: Pick<Brand, "name" | "website" | "kit"
 async function picture(bytes: Buffer, contentType: string): Promise<ModelContentPart> {
   const meta = await sharp(bytes).metadata();
   const density = contentType === "image/svg+xml" ? Math.min(400, Math.max(72, Math.round((72 * PICTURE_PX) / Math.max(meta.width ?? PICTURE_PX, meta.height ?? PICTURE_PX)))) : undefined;
-  const jpeg = await sharp(bytes, { limitInputPixels: 40_000_000, ...(density ? { density } : {}) }).flatten({ background: "#777777" }).resize(PICTURE_PX, PICTURE_PX, { fit: "inside" }).jpeg({ quality: 82 }).toBuffer();
+  const jpeg = await sharp(bytes, { limitInputPixels: 40_000_000, ...(density ? { density } : {}) }).flatten({ background: await groundBehind(bytes) }).resize(PICTURE_PX, PICTURE_PX, { fit: "inside" }).jpeg({ quality: 82 }).toBuffer();
   return { type: "input_image", image_url: `data:image/jpeg;base64,${jpeg.toString("base64")}`, detail: "high" };
 }
 
@@ -105,7 +130,7 @@ export function designBrief({ brand, post, caption }: Omit<DesignBrief, "images"
   const style = brandStyle(brand);
   const kit = brand.kit;
   const { colors, fonts } = kit ?? FALLBACK_KIT;
-  const language = `${LANGUAGES[brand.language]}${style.address ? `, ${style.address === "formal" ? "formal Sie" : "informal du"}` : ""}${style.person === "founder" ? ", first person singular (the founder writes)" : ", speaking as the company"}`;
+  const language = `${LANGUAGES[brand.language]}${style.address ? `, ${style.address} ${ADDRESS_WORDS[brand.language]?.[style.address]}` : ""}${style.person === "founder" ? ", first person singular (the founder writes)" : ", speaking as the company"}`;
   const answers = post.questions.flatMap(question => {
     const answer = post.answers.find(item => item.questionId === question.id);
     return answered(answer) ? [`- ${question.question} — ${answerInFull(question, answer).slice(0, ANSWER_CHARS)}`] : [];
@@ -131,13 +156,18 @@ export function designBrief({ brand, post, caption }: Omit<DesignBrief, "images"
       ? "How the brand looks: no colours were found on its site. Choose a restrained palette that suits the business."
       : `How the brand looks: background ${colors.background}, second surface ${colors.surface}, text ${colors.text}, accent ${colors.accent}.`,
     ...(kit ? [`Its type: headings ${fonts.heading}, text ${fonts.body}. Use the closest available font.`] : []),
+    ...(kit?.identity ? [
+      "", "Its visual identity, from its site:", kit.identity.summary,
+      ...kit.identity.devices.map(device => `- ${device}`),
+      ...([["Shapes", kit.identity.shapes], ["Pictures", kit.identity.photos], ["Type", kit.identity.type], ["Foreign to it", kit.identity.avoid.join("; ")]] as const).flatMap(([name, value]) => (value ? [`${name}: ${value}`] : [])),
+    ] : []),
     ...(caption === null ? [] : ["", "The caption is finished: the owner chose and edited it. Do not return a caption. The slides tell the same story and claim nothing that is missing from the caption, the answers and the facts.", "Caption:", caption]),
   ].join("\n");
 }
 
 async function assetParts(images: DesignImage[]): Promise<ModelContentPart[]> {
   if (!images.length) return [text("Assets: none. Draw everything with type, colour and inline SVG, and use no images.")];
-  const parts = [text("Assets, each name followed by its picture (shown on grey if transparent):")];
+  const parts = [text("Assets, each name followed by its picture (a transparent one is shown on a plain ground that is not part of it):")];
   for (const image of images) {
     const { width, height } = await sharp(image.resource.body).metadata();
     const scales = image.resource.contentType === "image/svg+xml" ? ", scales without loss" : "";
@@ -157,8 +187,23 @@ function sanitised(css: string, slides: string[], images: Pick<DesignImage, "nam
   return clean;
 }
 
-export async function designSlides(ids: Ids, brief: DesignBrief): Promise<Designed> {
-  const content = [text(designBrief(brief)), ...(await assetParts(brief.images))];
+async function lookParts({ site, previous }: BrandLook): Promise<ModelContentPart[]> {
+  const parts: ModelContentPart[] = [];
+  if (site) parts.push(text("The brand's home page, from the top down. This is the look to stay true to, not a layout to copy:"), ...await screenshotSlices(site, 3));
+  if (previous.length) parts.push(text("The slides of the brand's last post, made by you. The new post belongs to the same family (type, treatment of pictures, level of finish) and is clearly a different post: other compositions, other opening, no reused layout:"), await contactSheet(previous));
+  return parts;
+}
+
+async function contactSheet(pngs: Buffer[]): Promise<ModelContentPart> {
+  const shown = pngs.slice(0, 6);
+  const [width, height, gap] = [244, 305, 14];
+  const tiles = await Promise.all(shown.map(async (png, index) => ({ input: await sharp(png).resize(width, height).toBuffer(), left: (index % 3) * (width + gap), top: Math.floor(index / 3) * (height + gap) })));
+  const sheet = await sharp({ create: { width: 3 * width + 2 * gap, height: shown.length > 3 ? 2 * height + gap : height, channels: 3, background: "#ffffff" } }).composite(tiles).png().toBuffer();
+  return picture(sheet, "image/png");
+}
+
+export async function designSlides(ids: Ids, brief: DesignBrief, look: BrandLook = { site: null, previous: [] }): Promise<Designed> {
+  const content = [text(designBrief(brief)), ...(await lookParts(look)), ...(await assetParts(brief.images))];
   const shared = { step: "slide_design", ...STUDIO_MODELS.slideDesign, messages: conversation(content), ...ids };
   const canned = () => cannedDesign(brief);
   const result = brief.caption === null
@@ -187,7 +232,7 @@ export async function reviseSlides(ids: Ids, brief: DesignBrief, design: Markup 
   const writesCaption = brief.caption === null;
   const content = [
     text(`${designBrief(brief)}\n\nAssets:\n${assetNames(brief.images)}\n\nYou designed this post. ${markupText(design)}${writesCaption ? `\n\nCaption:\n${design.caption ?? ""}` : ""}`),
-    text(`These are the rendered slides. Automatic checks: ${checksText(findings)}. Look at each picture as a strict art director: overlaps, cut or tiny text, bad crops, weak contrast, empty areas, a slide that only states its point, claims without support. Fix what is wrong and send back only the slides that change, in full. If a slide is good, leave it.`),
+    text(`These are the rendered slides. Automatic checks: ${checksText(findings)}. Look at each picture as a strict art director: overlaps, cut or tiny text, bad crops, weak contrast, empty areas, a ground that stops short of the edges, a drawn button, a slide that does not belong to the same set as the others, a slide that only states its point, claims without support, a slide any other company could have posted. Fix what is wrong and send back only the slides that change, in full. If a slide is good, leave it.`),
     ...(await renderedSlides(pngs)),
   ];
   const shared = { step: "slide_revision", ...STUDIO_MODELS.slideRevision, messages: conversation(content), ...ids };

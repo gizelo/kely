@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import sharp from "sharp";
 import { AppError } from "../../errors";
 import { type Asset, type Brand, type BrandBrief, type BrandFact, type BrandKit, type BrandStyle } from "../../../shared/studio";
 import { callModel, STUDIO_MODELS } from "../openai";
@@ -8,6 +9,7 @@ import { cannedBrief, cannedFacts } from "./canned";
 import { cleanLabel, differenceHash, hashDistance, prepareImage } from "../media/images";
 import { identityOrigin, resolveIdentity } from "./identity";
 import { refreshPostStyle } from "./post-style";
+import { readIdentity, storeSitePage } from "./look";
 import { describeSiteImages } from "./vision";
 import { buildKit } from "./kit";
 import { SafeFetcher } from "./net";
@@ -18,9 +20,11 @@ import { fetchImage, readSite, siteNotesForOwner, type ImageCandidate, type Logo
 const MAX_SITE_FACTS = 12;
 const MIN_FACTS = 3;
 const MIN_TEXT_FOR_MODEL = 300;
-const MAX_SITE_IMAGES = 6;
+const MAX_SITE_IMAGES = 20;
+const MAX_SITE_GRAPHICS = 6;
 const SITE_IMAGE_BYTES = 6 * 1024 * 1024;
 const MIN_SITE_IMAGE_BYTES = 10 * 1024;
+const MIN_SITE_GRAPHIC_BYTES = 200;
 // Re-encodes of one file land 2–3 bits apart of 64, but two different light slides can land 6 apart, and a skipped
 // picture is never stored. So only near-identical bits at nearly the same proportions are skipped here; other crops of
 // one photo are left to the image description (`same_as`), which hides and keeps.
@@ -81,6 +85,7 @@ function keepOwnerEdits(next: BrandKit, previous: BrandKit | null): BrandKit {
   if (!previous?.origin) return previous?.style ? { ...next, style: previous.style } : next;
   return {
     ...next,
+    ...(previous.identity ? { identity: previous.identity } : {}),
     ...(previous.style ? { style: previous.style } : {}),
     colors: previous.origin.colors === "user" ? previous.colors : next.colors,
     fonts: previous.origin.fonts === "user" ? previous.fonts : next.fonts,
@@ -102,9 +107,15 @@ function fallbackLabel(brandName: string, home: string) {
   try { return `${brandName}: image from ${new URL(home).hostname.replace(/^www\./u, "")}`; } catch { return `${brandName}: image from the website`; }
 }
 
+/** True for a graphic without a visible mark: an empty or one-colour canvas, or an SVG whose parts live elsewhere in the page. */
+async function drawsNothing(bytes: Buffer): Promise<boolean> {
+  const { channels } = await sharp(bytes).stats();
+  return channels.length === 4 ? channels[3].max < 40 : channels.every(channel => channel.stdev < 1);
+}
+
 /**
- * Stores up to six large pictures from the home page as brand images. Every file goes through the SafeFetcher and is
- * re-encoded like an upload; small files, duplicates and anything that is not a raster photo are skipped. Images kept
+ * Stores the site's pictures and graphics as brand images. Every file goes through the SafeFetcher and is re-encoded or,
+ * for SVG, sanitised and drawn; small files, duplicates and graphics that draw nothing are skipped. Images kept
  * from an earlier analysis (hidden or not) are not fetched again.
  */
 export async function collectSiteImages(ownerId: string, brand: Pick<Brand, "id" | "name">, home: string, candidates: ImageCandidate[], logoAssetId: string | null): Promise<Asset[]> {
@@ -122,33 +133,38 @@ export async function collectSiteImages(ownerId: string, brand: Pick<Brand, "id"
       if (hash !== null) seen.push({ hash, aspect: asset.meta.width / asset.meta.height });
     }
   }
-  let room = MAX_SITE_IMAGES - existing.filter(asset => asset.kind === "image" && asset.meta.source === "site").length;
+  let room = MAX_SITE_IMAGES - existing.filter(asset => asset.kind === "image" && asset.meta.source === "site" && !asset.meta.cutout).length;
+  // Graphics go first: there are few, and they must not lose their place to the fifteenth photo.
+  const ordered = [...candidates.filter(candidate => candidate.graphic).slice(0, MAX_SITE_GRAPHICS), ...candidates.filter(candidate => !candidate.graphic)];
   const started = Date.now();
   const stored: Asset[] = [];
   const fetcher = new SafeFetcher();
   try {
-    for (const candidate of candidates) {
+    for (const candidate of ordered) {
       if (room <= 0 || Date.now() - started > SITE_IMAGE_BUDGET_MS) break;
       if (candidate.srcs.some(src => knownUrls.has(src))) continue;
       for (const src of candidate.srcs) {
         let url: URL;
         try { url = new URL(src); } catch { continue; }
-        if (url.protocol !== "https:") continue;
-        const bytes = await fetchImage(fetcher, url.href, SITE_IMAGE_BYTES);
-        if (!bytes || bytes.length < MIN_SITE_IMAGE_BYTES) continue;
-        const prepared = await prepareImage(bytes, "photo").catch(() => null);
-        if (!prepared || Math.min(prepared.width, prepared.height) < 250 || Math.max(prepared.width, prepared.height) < 400) break;
+        const inline = url.protocol === "data:";
+        if (url.protocol !== "https:" && !(inline && candidate.graphic)) continue;
+        const bytes = await fetchImage(fetcher, src, SITE_IMAGE_BYTES);
+        if (!bytes || bytes.length < (candidate.graphic ? MIN_SITE_GRAPHIC_BYTES : MIN_SITE_IMAGE_BYTES)) continue;
+        const prepared = await prepareImage(bytes, "site").catch(() => null);
+        const [short, long] = candidate.graphic ? [60, 90] : [250, 400];
+        if (!prepared || Math.min(prepared.width, prepared.height) < short || Math.max(prepared.width, prepared.height) < long) break;
+        if (candidate.graphic && await drawsNothing(prepared.bytes)) break;
         const hash = sha(prepared.bytes);
         const looks = { hash: await differenceHash(prepared.bytes), aspect: prepared.width / prepared.height };
         const repeated = seen.some(other => hashDistance(other.hash, looks.hash) <= NEAR_DUPLICATE_BITS && Math.abs(other.aspect - looks.aspect) <= NEAR_DUPLICATE_ASPECT * looks.aspect);
         if (known.has(hash) || repeated) break;
         known.add(hash);
         seen.push(looks);
-        knownUrls.add(url.href);
+        if (!inline) knownUrls.add(url.href);
         const context = cleanLabel(candidate.label);
         await heartbeat();
         stored.push(await createAsset(ownerId, { brandId: brand.id, kind: "image", contentType: prepared.contentType, bytes: prepared.bytes, meta: {
-          width: prepared.width, height: prepared.height, label: context || fallbackLabel(brand.name, home), labelBy: "site", ...(context ? { context } : {}), source: "site", url: url.href.slice(0, 2000),
+          width: prepared.width, height: prepared.height, label: context || fallbackLabel(brand.name, home), labelBy: "site", ...(context ? { context } : {}), source: "site", ...(inline || url.href.length > 2000 ? {} : { url: url.href }),
         } }));
         room -= 1;
         break;
@@ -296,6 +312,19 @@ export async function runAnalysis(ownerId: string, brandId: string, options: { r
     }
     await appendEvent(ownerId, { brandId, type: "brand_analysis_short", payload: { ...summary, code: siteError?.code ?? "site_too_thin" } });
     throw shortfall(brand, reading, siteError, siteFacts.length);
+  }
+
+  // Only a reading that passed the check above: a bot check must not become the look every later design follows.
+  if (reading?.screenshot && !storageFull) {
+    try {
+      await storeSitePage(ownerId, brandId, reading.screenshot);
+      const identity = await readIdentity(ownerId, { id: brandId, name: brand.name, website: brand.website }, reading.screenshot);
+      if (identity) kit.identity = identity;
+    } catch (error) {
+      if (error instanceof StaleRun) throw error;
+      if (!isStorageFull(error)) logFailure("reading the brand's look", { step: "analyze", brandId }, error);
+      note("Kely could not study the look of your site this time; the slides rest on its colours, fonts and pictures.");
+    }
   }
 
   reportStage("brief", { facts: facts.length });

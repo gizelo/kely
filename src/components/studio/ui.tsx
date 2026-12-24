@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useRef, type ButtonHTMLAttributes, type ReactNode, type Ref, type TextareaHTMLAttributes } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type Ref, type TextareaHTMLAttributes } from "react";
+import { Icon, type IconName } from "./icons";
 import { clock, useElapsed, useNotificationOffer } from "./tab-signal";
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -9,13 +10,14 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   small?: boolean;
   busy?: boolean;
   busyLabel?: string;
+  icon?: IconName;
 };
 
-export function Button({ variant = "primary", small, busy, busyLabel, children, className, disabled, ...rest }: ButtonProps) {
+export function Button({ variant = "primary", small, busy, busyLabel, icon, children, className, disabled, ...rest }: ButtonProps) {
   const look = variant === "link" ? "k-link" : `k-btn${variant === "plain" ? " is-plain" : ""}${small ? " is-small" : ""}`;
   return (
     <button type="button" {...rest} className={`${look}${className ? ` ${className}` : ""}`} disabled={disabled || busy} aria-busy={busy || undefined}>
-      {busy && variant !== "link" && <span className="k-spin" aria-hidden="true" />}
+      {busy ? <span className="k-spin" aria-hidden="true" /> : icon && <Icon name={icon} size={small || variant === "link" ? 20 : 22} />}
       {busy && busyLabel ? busyLabel : children}
     </button>
   );
@@ -30,16 +32,17 @@ const flat = (text: string) => text.replace(/\s+/gu, " ");
 export function Blank({ label, value, onChange, placeholder, onEnter, maxLength, disabled, invalid, describedBy, id }: { label: string; value: string; onChange: (value: string) => void; maxLength: number; placeholder?: string; onEnter?: () => void; disabled?: boolean; invalid?: boolean; describedBy?: string; id?: string }) {
   const field = useRef<HTMLSpanElement>(null);
   const first = useRef(value);
-  useEffect(() => {
-    // Browsers without plaintext-only throw or ignore it and stay on plain editing; pasted text is flattened either way.
-    try { if (field.current && !disabled) field.current.contentEditable = "plaintext-only"; } catch { /* Stays "true". */ }
-  }, [disabled]);
+  // Plain-text editing only while typing: in that mode the browser also underlines the space a line breaks at.
+  const editAs = (mode: "true" | "plaintext-only") => {
+    try { if (field.current && !disabled) field.current.contentEditable = mode; } catch { /* Without plaintext-only it stays "true". */ }
+  };
   useEffect(() => {
     if (field.current && flat(field.current.textContent ?? "") !== flat(value)) field.current.textContent = value;
   }, [value]);
   return (
     <span ref={field} id={id} className="k-f k-blank" role="textbox" tabIndex={disabled ? -1 : 0} contentEditable={!disabled} suppressContentEditableWarning spellCheck={false}
       aria-label={label} aria-placeholder={placeholder} aria-disabled={disabled || undefined} aria-invalid={invalid || undefined} aria-describedby={describedBy} data-placeholder={placeholder}
+      onFocus={() => editAs("plaintext-only")} onBlur={() => editAs("true")}
       onInput={event => {
         const typed = flat(event.currentTarget.textContent ?? "");
         const text = typed.slice(0, maxLength);
@@ -80,25 +83,68 @@ export function Pick<V extends string>({ label, value, options, onChange, disabl
   );
 }
 
+export function IconButton({ icon, label, ...rest }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "aria-label" | "title" | "children"> & { icon: IconName; label: string }) {
+  return <button type="button" className="k-round" {...rest} aria-label={label} title={label}><Icon name={icon} /></button>;
+}
+
+export function Switch({ icon, on, onChange, disabled, children }: { icon: IconName; on: boolean; onChange: (on: boolean) => void; disabled?: boolean; children: ReactNode }) {
+  return <button type="button" role="switch" aria-checked={on} className="k-chip k-switch" disabled={disabled} onClick={() => onChange(!on)}><Icon name={icon} />{children}<i aria-hidden="true" /></button>;
+}
+
+/** The brand's logo in a small square. A missing, broken or very wide logo would be unreadable there, so its initial stands in. */
+export function BrandMark({ brand, size = 32 }: { brand: { name: string; logoUrl: string | null }; size?: number }) {
+  const [plain, setPlain] = useState(!brand.logoUrl);
+  const image = useRef<HTMLImageElement>(null);
+  const judge = useCallback((node: HTMLImageElement) => setPlain(node.naturalWidth === 0 || node.naturalWidth > node.naturalHeight * 1.7), []);
+  // The picture may have loaded before React attached its handlers.
+  useEffect(() => {
+    if (!brand.logoUrl) return setPlain(true);
+    if (image.current?.complete) judge(image.current); else setPlain(false);
+  }, [brand.logoUrl, judge]);
+  return (
+    <span className={`k-mark${plain ? " is-letter" : ""}`} style={{ width: size, height: size, fontSize: size * 0.52 }} aria-hidden="true">
+      {plain || !brand.logoUrl ? [...brand.name.trim()][0]?.toUpperCase() : <img ref={image} src={brand.logoUrl} alt="" onLoad={event => judge(event.currentTarget)} onError={() => setPlain(true)} />}
+    </span>
+  );
+}
+
 export type Stage = { label: string; state?: "done" | "now" | "todo" };
 
-const STAGE_ICONS: Record<NonNullable<Stage["state"]>, ReactNode> = {
-  done: <path d="M5 14l5.5 5.5L21 8" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" />,
-  now: <circle cx="13" cy="13" r="9.5" fill="var(--accent)" stroke="currentColor" strokeWidth="3" />,
-  todo: <circle cx="13" cy="13" r="8" fill="none" stroke="currentColor" strokeWidth="2.5" />,
-};
 const STAGE_WORDS: Record<NonNullable<Stage["state"]>, string> = { done: "Done: ", now: "Now: ", todo: "Later: " };
 
 export function Steps({ stages }: { stages: Stage[] }) {
   return (
     <ul className="k-steps" role="status">
       {stages.map(({ label, state = "todo" }) => (
-        <li key={label} className={state}>
-          <svg viewBox="0 0 26 26" aria-hidden="true">{STAGE_ICONS[state]}</svg>
+        <li key={label} className={`is-${state}`}>
+          <i aria-hidden="true">{state === "done" ? <Icon name="check" size={18} /> : state === "now" ? <span className="k-spin" /> : null}</i>
           <span><span className="k-visually-hidden">{STAGE_WORDS[state]}</span>{label}</span>
         </li>
       ))}
     </ul>
+  );
+}
+
+/** A long step: what Kely does now, its real stages, and beside them an empty shape of what will come out. */
+export function Wait({ title, stages, since, usually, art, children }: { title: string; stages: Stage[]; since: number | null; usually: string; art: ReactNode; children?: ReactNode }) {
+  return (
+    <section className="k-box k-wait" aria-label="Work under way">
+      <div>
+        <h2 className="k-h is-s">{title}</h2>
+        <Steps stages={stages} />
+        <WaitActions since={since} usually={usually}>{children}</WaitActions>
+      </div>
+      <div className="k-art" aria-hidden="true">{art}</div>
+    </section>
+  );
+}
+
+export function SiteFrame({ host, children }: { host: string; children?: ReactNode }) {
+  return (
+    <div className="k-site">
+      <div className="k-site-bar"><i /><i /><i /><span><Icon name="globe" size={16} /><b>{host}</b></span></div>
+      {children ?? <div className="k-bones"><i className="is-pic" /><i style={{ width: "72%" }} className="is-title" /><i /><i style={{ width: "88%" }} /><i style={{ width: "46%" }} /></div>}
+    </div>
   );
 }
 
@@ -111,10 +157,10 @@ export function WaitActions({ since, usually, slow, children }: { since: number 
   const notify = useNotificationOffer();
   const expected = slow && elapsed !== null && elapsed >= slow.after ? slow.text : usually;
   return (
-    <div className="k-go">
-      {notify && <Button onClick={() => void notify()}>Tell me when it&apos;s done</Button>}
+    <div className="k-row">
+      {notify && <Button variant="plain" small icon="bell" onClick={() => void notify()}>Tell me when it&apos;s done</Button>}
       {children}
-      <p><span suppressHydrationWarning>{elapsed === null ? "" : `${clock(elapsed)} so far, `}{expected}.</span> You can close this page; the work goes on.</p>
+      <p className="k-small"><span suppressHydrationWarning>{elapsed === null ? "" : `${clock(elapsed)} so far, `}{expected}.</span> You can close this page; the work goes on.</p>
     </div>
   );
 }
@@ -138,7 +184,7 @@ export function Toast({ message, onDone }: { message: string; onDone: () => void
   return <div className="k-toast-region" role="status" aria-live="polite">{message ? <div className="k-toast">{message}</div> : null}</div>;
 }
 
-export function Segmented<V extends string>({ label, value, options, disabled, onChange }: { label: string; value: V; options: { value: V; label: string }[]; disabled?: boolean; onChange: (value: V) => void }) {
+export function Segmented<V extends string>({ label, quiet, value, options, disabled, onChange }: { label: string; quiet?: boolean; value: V; options: { value: V; label: string; icon?: IconName }[]; disabled?: boolean; onChange: (value: V) => void }) {
   const id = useId();
   function move(event: React.KeyboardEvent, index: number) {
     const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
@@ -150,11 +196,11 @@ export function Segmented<V extends string>({ label, value, options, disabled, o
   }
   return (
     <div className="k-field">
-      <span className="k-label" id={id}>{label}</span>
+      <span className={quiet ? "k-visually-hidden" : "k-label"} id={id}>{label}</span>
       <div className="k-seg" role="radiogroup" aria-labelledby={id}>
         {options.map((option, index) => (
           <button key={option.value} type="button" role="radio" className="k-chip" aria-checked={option.value === value} tabIndex={option.value === value ? 0 : -1} disabled={disabled}
-            onClick={() => onChange(option.value)} onKeyDown={event => move(event, index)}>{option.label}</button>
+            onClick={() => onChange(option.value)} onKeyDown={event => move(event, index)}>{option.icon && <Icon name={option.icon} size={20} />}{option.label}</button>
         ))}
       </div>
     </div>

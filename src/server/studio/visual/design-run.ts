@@ -1,10 +1,11 @@
 import sharp from "sharp";
-import { gapsIn, isDesign, MAX_SLIDE_REDESIGNS, MAX_SLIDE_WORD_EDITS, type Brand, type Post, type PostResponse, type PostSlides, type RenderRequest, type ReviseSlidesRequest, type SlideCheck, type SlideDesign } from "../../../shared/studio";
+import { gapsIn, isDesign, MAX_SLIDE_REDESIGNS, MAX_SLIDE_WORD_EDITS, type Asset, type Brand, type Post, type PostResponse, type PostSlides, type RenderRequest, type ReviseSlidesRequest, type SlideCheck, type SlideDesign } from "../../../shared/studio";
 import { AppError } from "../../errors";
 import { heartbeat, logFailure, newRunId, reportStage, runPostStepInBackground, startableFrom, startProgress, type StudioUser } from "../background";
+import { sitePage } from "../brand/look";
 import { studioLive } from "../env";
-import { appendEvent, assertAssetRoom, createAssets, listAssets, postView, readAssetBytes, requireBrand, requirePost, slideChangesLeft, StaleRun, updatePost } from "../store";
-import { changeSlides, chooseDesignImages, designSlides, reviseSlides, type Designed, type DesignBrief, type DesignImage, type DesignImageChoice } from "./design";
+import { appendEvent, assertAssetRoom, createAssets, lastDrawnSlides, listAssets, postView, readAssetBytes, requireBrand, requirePost, slideChangesLeft, StaleRun, updatePost } from "../store";
+import { changeSlides, chooseDesignImages, designSlides, reviseSlides, type BrandLook, type Designed, type DesignBrief, type DesignImage, type DesignImageChoice } from "./design";
 import { renderDesign, SLIDE_HEIGHT, SLIDE_WIDTH, type DesignRender } from "./renderer";
 import { withSlideTexts } from "./sanitize";
 
@@ -108,14 +109,23 @@ async function drawAndRevise(run: Run, design: SlideDesign, images: DesignImage[
   await finish(run, best.design, best.render, "design", canned, best.revised);
 }
 
+async function lookOf({ ownerId, post, brand }: Run, brandAssets: Asset[]): Promise<BrandLook> {
+  const bytes = async (assetId: string) => (await readAssetBytes(ownerId, assetId).catch(() => null))?.bytes ?? null;
+  const page = sitePage(brandAssets);
+  const previous = await Promise.all((await lastDrawnSlides(ownerId, brand.id, post.id)).map(bytes));
+  return { site: page ? await bytes(page.id) : null, previous: previous.filter(png => png !== null) };
+}
+
 async function designAgain(run: Run) {
   const { ownerId, post, brand } = run;
   await assertAssetRoom(ownerId, DESIGN_ROOM_BYTES);
   const postAssets = (await listAssets(ownerId, { postId: post.id })).filter(asset => !(studioLive() && asset.kind === "illustration" && asset.meta.canned));
-  const choices = chooseDesignImages(brand, await listAssets(ownerId, { brandId: brand.id }), postAssets, post.finalText ?? "", post.withPictures);
+  const brandAssets = await listAssets(ownerId, { brandId: brand.id });
+  const choices = chooseDesignImages(brand, brandAssets, postAssets, post.finalText ?? "", post.withPictures);
   const images = await loadImages(ownerId, choices);
   const brief = await briefFor(run, images);
-  const designed = await counted(run, "slide_design_used", () => designSlides({ ownerId, postId: post.id }, brief));
+  const look = await lookOf(run, brandAssets);
+  const designed = await counted(run, "slide_design_used", () => designSlides({ ownerId, postId: post.id }, brief, look));
   const design: SlideDesign = { kind: "design", css: designed.css, slides: designed.slides, images: images.map(({ name, assetId }) => ({ name, assetId })), assetIds: post.slides?.assetIds ?? [], todo: "revise" };
   await keep(run, design, designed.canned);
   await drawAndRevise(run, design, images, { removed: designed.removed, canned: designed.canned, secondAttempt: false });

@@ -14,9 +14,11 @@ export async function assertUploadRoom(ownerId: string, incoming: number) {
 const MAX_INPUT_PIXELS = 40_000_000;
 const MAX_SIDE = 12_000;
 const MAX_SVG_BYTES = 300 * 1024;
+const LONG_SIDE = { photo: 2400, site: 1600, logo: 1200 };
+const SVG_DRAW_SECONDS = 8;
 
 export type ImageType = "png" | "jpeg" | "webp" | "svg";
-export type PreparedImage = { bytes: Buffer; contentType: "image/png" | "image/jpeg" | "image/svg+xml"; width: number; height: number; singleColour: boolean };
+export type PreparedImage = { bytes: Buffer; contentType: "image/png" | "image/jpeg" | "image/webp" | "image/svg+xml"; width: number; height: number; singleColour: boolean };
 
 const reject = (message: string) => new AppError("invalid_image", message, 422);
 
@@ -129,9 +131,25 @@ export function recolourSingleColour(svg: string): { svg: string; singleColour: 
   return { svg: svg.replace(pattern, "$1currentColor"), singleColour: true };
 }
 
+/** Nested layers, masks and repeated `use` cost memory and time out of all proportion to the file's size. */
+function costlyToDraw(svg: string): boolean {
+  let depth = 0;
+  let deepest = 0;
+  let elements = 0;
+  for (const [, closing, selfClosing] of svg.matchAll(/<(\/?)[a-z][^>]*?(\/?)>/giu)) {
+    if (closing) { depth -= 1; continue; }
+    elements += 1;
+    deepest = Math.max(deepest, depth + 1);
+    if (!selfClosing) depth += 1;
+  }
+  const count = (pattern: RegExp) => svg.match(pattern)?.length ?? 0;
+  return deepest > 14 || elements > 6_000 || count(/<mask\b/giu) > 4 || count(/<use\b/giu) > 8 || count(/\bmask\s*[=:]/giu) > 20;
+}
+
 // ---------- Validation ----------
 
-export type ImagePurpose = "logo" | "photo";
+/** "site" is a picture or graphic taken from the brand's own website: transparency is kept as WebP, and an SVG is drawn once, here, so nothing later has to. */
+export type ImagePurpose = "logo" | "photo" | "site";
 
 /**
  * Validates an untrusted image by signature, size and pixel count, then re-encodes it: rasters lose metadata and any
@@ -143,8 +161,10 @@ export async function prepareImage(bytes: Buffer, purpose: ImagePurpose): Promis
   const type = sniffImage(bytes);
   if (!type) throw reject("Upload a PNG, JPEG or WebP image" + (purpose === "logo" ? ", or an SVG logo." : "."));
   if (type === "svg") {
-    if (purpose !== "logo") throw reject("Photos must be PNG, JPEG or WebP.");
-    const cleaned = recolourSingleColour(sanitizeSvg(bytes.toString("utf8")));
+    if (purpose === "photo") throw reject("Photos must be PNG, JPEG or WebP.");
+    const safe = sanitizeSvg(bytes.toString("utf8"));
+    if (purpose === "site") return drawSvg(safe);
+    const cleaned = recolourSingleColour(safe);
     const svgBytes = Buffer.from(cleaned.svg, "utf8");
     const meta = await sharp(svgBytes, { limitInputPixels: MAX_INPUT_PIXELS }).metadata().catch(() => { throw reject("That SVG could not be drawn."); });
     if (!meta.width || !meta.height) throw reject("That SVG has no size.");
@@ -153,18 +173,28 @@ export async function prepareImage(bytes: Buffer, purpose: ImagePurpose): Promis
   const input = sharp(bytes, { limitInputPixels: MAX_INPUT_PIXELS, failOn: "error", animated: false });
   const meta = await input.metadata().catch(() => { throw reject("That image could not be read."); });
   if (!meta.width || !meta.height || meta.width > MAX_SIDE || meta.height > MAX_SIDE || meta.width * meta.height > MAX_INPUT_PIXELS) throw reject("That image has too many pixels.");
-  const longSide = purpose === "photo" ? 2400 : 1200;
+  const longSide = LONG_SIDE[purpose];
+  const opaque = !meta.hasAlpha || (purpose === "site" && (await sharp(bytes, { limitInputPixels: MAX_INPUT_PIXELS }).stats()).isOpaque);
   const pipeline = input.rotate().resize({ width: longSide, height: longSide, fit: "inside", withoutEnlargement: true });
-  const encoded = purpose === "photo" && !meta.hasAlpha
+  const encoded = purpose !== "logo" && opaque
     ? await pipeline.jpeg({ quality: 86, mozjpeg: true }).toBuffer({ resolveWithObject: true })
+    : purpose === "site" ? await pipeline.webp({ quality: 88, alphaQuality: 100 }).toBuffer({ resolveWithObject: true })
     : await pipeline.png({ compressionLevel: 9 }).toBuffer({ resolveWithObject: true });
   return {
     bytes: encoded.data,
-    contentType: encoded.info.format === "jpeg" ? "image/jpeg" : "image/png",
+    contentType: encoded.info.format === "jpeg" ? "image/jpeg" : encoded.info.format === "webp" ? "image/webp" : "image/png",
     width: encoded.info.width,
     height: encoded.info.height,
     singleColour: false,
   };
+}
+
+async function drawSvg(svg: string): Promise<PreparedImage> {
+  if (costlyToDraw(svg)) throw reject("That SVG is too complex to draw.");
+  const { data, info } = await sharp(Buffer.from(svg, "utf8"), { limitInputPixels: MAX_INPUT_PIXELS })
+    .resize({ width: LONG_SIDE.site, height: LONG_SIDE.site, fit: "inside" }).timeout({ seconds: SVG_DRAW_SECONDS })
+    .webp({ quality: 90, alphaQuality: 100 }).toBuffer({ resolveWithObject: true }).catch(() => { throw reject("That SVG could not be drawn."); });
+  return { bytes: data, contentType: "image/webp", width: info.width, height: info.height, singleColour: false };
 }
 
 const FILE_NAME = /^(?:[\w-]+\.(?:jpe?g|png|webp|gif|avif|svg)|img[_-]?\d+|dsc[_-]?\d+|image|photo|picture|bild|foto|untitled)$/iu;
@@ -186,7 +216,7 @@ export function cleanLabel(text: string, max = 100): string {
  * same picture (another size, compression or a light edit) land a few bits apart; different pictures land about 32 apart.
  */
 export async function differenceHash(bytes: Buffer): Promise<bigint> {
-  const pixels = await sharp(bytes, { limitInputPixels: 40_000_000 }).greyscale().resize(9, 8, { fit: "fill" }).raw().toBuffer();
+  const pixels = await sharp(bytes, { limitInputPixels: 40_000_000 }).flatten({ background: "#808080" }).greyscale().resize(9, 8, { fit: "fill" }).raw().toBuffer();
   let hash = 0n;
   for (let row = 0; row < 8; row += 1) for (let column = 0; column < 8; column += 1) hash = (hash << 1n) | (pixels[row * 9 + column] > pixels[row * 9 + column + 1] ? 1n : 0n);
   return hash;

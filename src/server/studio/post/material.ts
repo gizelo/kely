@@ -2,8 +2,8 @@ import { brandStyle, LANGUAGES, PLATFORMS, type Answer, type Brand, type BrandFa
 import { comparable } from "../brand/quotes";
 import { speaker, styleLines } from "./style";
 
-/** One item the writer may rest a claim on: an interview answer (I<n> answers Q<n>) or a brand fact (F<n>). */
-export type MaterialItem = { id: string; text: string; purpose: QuestionPurpose | "fact"; question: string | null };
+/** One item the writer may rest a claim on: the idea (I0), an interview answer (I<n> answers Q<n>) or a brand fact (F<n>). */
+export type MaterialItem = { id: string; text: string; purpose: QuestionPurpose | "fact" | "idea"; question: string | null };
 
 export function answered(answer: Answer | undefined): answer is Answer {
   return Boolean(answer && !answer.skipped && answer.answer.trim());
@@ -12,13 +12,17 @@ export function answered(answer: Answer | undefined): answer is Answer {
 /** An answer that finishes the question's opening means little alone, so every reader of it gets the whole sentence. */
 export const answerInFull = (question: Pick<Question, "opening">, answer: Answer) => `${question.opening ? `${question.opening} ` : ""}${answer.answer.trim()}`;
 
-export function materialItems(post: Pick<Post, "questions" | "answers">, brand: Pick<Brand, "facts">): MaterialItem[] {
+function interviewItems(post: Pick<Post, "questions" | "answers">): MaterialItem[] {
   const byQuestion = new Map(post.answers.map(answer => [answer.questionId, answer]));
-  const interview = post.questions.flatMap(question => {
+  return post.questions.flatMap(question => {
     const answer = byQuestion.get(question.id);
     return answered(answer) ? [{ id: `I${question.id.slice(1)}`, text: answerInFull(question, answer), purpose: question.purpose, question: question.question }] : [];
   });
-  return [...interview, ...brand.facts.map(fact => ({ id: fact.id, text: fact.quote, purpose: "fact" as const, question: null }))];
+}
+
+/** In the order an angle falls back to them: what the owner said for this post comes before what the site says. */
+export function materialItems(post: Pick<Post, "idea" | "questions" | "answers">, brand: Pick<Brand, "facts">): MaterialItem[] {
+  return [...interviewItems(post), { id: "I0", text: post.idea, purpose: "idea", question: null }, ...brand.facts.map(fact => ({ id: fact.id, text: fact.quote, purpose: "fact" as const, question: null }))];
 }
 
 /**
@@ -44,6 +48,8 @@ export function groundedOptions(options: { label: string; source: string; source
 /** The language the owner wrote the idea in, so the interview is asked in it; the post is still written in the brand's language. */
 export function ideaLanguage(idea: string, fallback: Language): Language {
   if (/[äöüß]|(?<!\p{L})(?:der|die|das|und|mit|für|ist|wir|unser\p{L}*|neue[nrs]?|nicht)(?!\p{L})/iu.test(idea)) return "de";
+  // A Ukrainian idea often names products in Latin letters, so it is recognised first.
+  if (/[іїєґ]/iu.test(idea)) return "uk";
   if (/\p{Script=Latin}/u.test(idea)) return fallback === "de" && !/(?<!\p{L})(?:the|and|our|with|new|for|is)(?!\p{L})/iu.test(idea) ? "de" : "en";
   return fallback;
 }
@@ -80,7 +86,8 @@ export function sharedContext({ brand, post, withInterview }: ContextInput): str
     `Platform: ${PLATFORMS[post.platform]}`,
     `Language of the post: ${LANGUAGES[brand.language]}`,
     ...(post.job ? [`Post job: ${post.job}, meaning: ${JOB_MEANING[post.job]}`] : []),
-    `${style.person === "founder" ? "Founder's idea" : "The company's idea"} for this post: "${post.idea}"`,
+    `${style.person === "founder" ? "Founder's idea" : "The company's idea"} for this post, in their own words: [I0] "${post.idea}"`,
+    "What the idea states is as reliable as an interview answer and is cited as I0.",
     "",
     "## Facts from public sources",
   ];
@@ -90,13 +97,13 @@ export function sharedContext({ brand, post, withInterview }: ContextInput): str
 
   if (withInterview) {
     lines.push("", `## Interview with ${who}`);
-    const items = materialItems(post, { facts: [] });
-    if (items.length === 0) lines.push(`${who[0].toUpperCase()}${who.slice(1)} has not answered any interview questions. The facts above are the only material.`);
+    const items = interviewItems(post);
+    if (items.length === 0) lines.push(`${who[0].toUpperCase()}${who.slice(1)} has answered no interview questions. The idea and the facts above are the only material.`);
     else lines.push(`The answers of ${who}, in their own words. They are the most valuable material: they contain what no competitor could say.`);
     for (const item of items) lines.push(`[${item.id}] Question: ${item.question}`, `  Answer: ${item.text}`);
     const skipped = skippedQuestions(post);
     if (skipped.length) {
-      lines.push("", `${who[0].toUpperCase()}${who.slice(1)} did not know the answer to these questions, so this material does not exist:`);
+      lines.push("", `${who[0].toUpperCase()}${who.slice(1)} left these questions unanswered, so this material does not exist:`);
       for (const question of skipped) lines.push(`- ${question.question}`);
     }
   }

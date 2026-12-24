@@ -58,7 +58,7 @@ export function traitsFrom(output: PostStyleOutput, imageCount: number): PostTra
   return { ...rest, colors: { background: hexOrNull(colors.background), text: hexOrNull(colors.text), accent: hexOrNull(colors.accent) } };
 }
 
-export const usableReferences = (assets: Asset[]) => assets.filter(asset => asset.kind === "reference" && !asset.meta.hidden).slice(0, MAX_REFERENCES);
+export const usableReferences = (assets: Asset[]) => assets.filter(asset => asset.kind === "reference" && asset.meta.role !== "page" && !asset.meta.hidden).slice(0, MAX_REFERENCES);
 
 async function readTraits(ownerId: string, brandId: string, references: Asset[]): Promise<PostTraits | null> {
   const content: ModelContentPart[] = [];
@@ -178,7 +178,7 @@ export async function refreshPostStyle(ownerId: string, brandId: string, kit: Br
 export type ReferencesResponse = { references: Asset[]; postStyle: PostStyle | null; stale: boolean };
 
 async function referencesView(ownerId: string, brand: Brand): Promise<ReferencesResponse> {
-  const references = (await listAssets(ownerId, { brandId: brand.id })).filter(asset => asset.kind === "reference");
+  const references = (await listAssets(ownerId, { brandId: brand.id })).filter(asset => asset.kind === "reference" && asset.meta.role !== "page");
   const usable = usableReferences(references).map(asset => asset.id);
   const from = brand.kit?.postStyle?.from.assetIds ?? [];
   return { references, postStyle: brand.kit?.postStyle ?? null, stale: usable.length !== from.length || usable.some((value, index) => value !== from[index]) };

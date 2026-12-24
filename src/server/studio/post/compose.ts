@@ -43,7 +43,6 @@ function openDirections(output: Composed, items: MaterialItem[], after: number):
 async function compose(context: Context, id: string, number: number, promptFor: (writer: string) => Prompt, wish?: VersionWish) {
   const { brand, post } = context;
   const items = materialItems(post, brand);
-  if (items.length === 0) throw new AppError("no_material", "Kely has nothing to write from yet. Answer the questions and write again.", 422);
   const shared = sharedContext({ brand, post, withInterview: true });
   const writer = composeDeveloper(post.platform, brand.language, brand.examples.length > 0);
   const style = brandStyle(brand);

@@ -3,10 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { IllustrationStyle, LookId, PostStyle } from "../../../shared/studio";
 import { api, messageOf, PHOTO_TYPES, UPLOAD_LIMIT_BYTES, type ReferencesView } from "../client";
-import { Button, Problem } from "../ui";
+import { Button, IconButton, Problem } from "../ui";
 
 const MAX_POSTS = 6;
-export const LOOK_NAMES: Record<LookId, string> = { editorial: "Editorial", index: "Index", block: "Block" };
+const LOOK_NAMES: Record<LookId, string> = { editorial: "Editorial", index: "Index", block: "Block" };
 const MADE_OF: Record<PostStyle["traits"]["made_of"], string> = { photos: "photo-led", illustration: "illustration-led", type_only: "type only", mixed: "photos and illustrations mixed" };
 const BACKGROUND: Record<PostStyle["traits"]["background"], string> = { light: "light backgrounds", dark: "dark backgrounds", colour_fields: "colour fields" };
 const WEIGHT: Record<PostStyle["traits"]["type_weight"], string> = { light: "light type", regular: "regular type", heavy: "bold type" };
@@ -17,7 +17,7 @@ const PICTURES: Record<IllustrationStyle, string> = {
 };
 
 /** One plain line from what Kely read, in the words the brand page uses. */
-export function postStyleLine(style: PostStyle, currentLook: LookId): string {
+function postStyleLine(style: PostStyle, currentLook: LookId): string {
   const { traits, decisions } = style;
   const seen = [MADE_OF[traits.made_of], traits.type_weight === "heavy" && traits.background === "colour_fields" ? "bold type on colour fields" : `${WEIGHT[traits.type_weight]}, ${BACKGROUND[traits.background]}`, SHAPES[traits.shapes]].filter(Boolean).join(", ");
   const use = decisions.lookApplied
@@ -45,7 +45,7 @@ export function PublishedPosts({ brandId, look, onBrandChanged }: { brandId: str
     return () => { live = false; };
   }, [brandId]);
 
-  const references = view?.references ?? [];
+  const references = (view?.references ?? []).filter(asset => asset.meta.role !== "page");
   const usable = references.filter(asset => !asset.meta.hidden);
   const full = usable.length >= MAX_POSTS;
   const busy = phase.kind === "uploading" || phase.kind === "reading";
@@ -101,28 +101,26 @@ export function PublishedPosts({ brandId, look, onBrandChanged }: { brandId: str
   return (
     <section className="k-sec" aria-labelledby="posts-style-title">
       <h2 id="posts-style-title">Your published posts</h2>
-      <p>Add up to 6 posts you have already published, as screenshots or exported slides. Kely reads their style so new slides continue it. They are never put on your slides.</p>
-      {references.length > 0 && (
-        <ul className="k-images is-tall">
-          {references.map(asset => (
-            <li key={asset.id} className={asset.meta.hidden ? "is-off" : undefined}>
-              <figure>
-                <img src={asset.url} alt={asset.meta.hidden ? "A published post, not used" : "A published post"} loading="lazy" />
-                <figcaption><button type="button" className="k-link is-inline" disabled={busy || (Boolean(asset.meta.hidden) && full)} onClick={() => void toggle(asset.id, !asset.meta.hidden)}>{asset.meta.hidden ? "Use again" : "Don't use"}</button></figcaption>
-              </figure>
-            </li>
-          ))}
-        </ul>
-      )}
+      <p>Up to 6 posts you have already published, as screenshots or exported slides. New slides continue their style; the posts themselves are never put on slides.</p>
+      <ul className="k-images is-tall">
+        {references.map(asset => (
+          <li key={asset.id} className={asset.meta.hidden ? "is-off" : undefined}>
+            <figure>
+              <img src={asset.url} alt={asset.meta.hidden ? "A published post, not used" : "A published post"} loading="lazy" />
+              <IconButton icon={asset.meta.hidden ? "eyeOff" : "eye"} label={asset.meta.hidden ? "Use this post again" : "Don't use this post"} disabled={busy || (Boolean(asset.meta.hidden) && full)} onClick={() => void toggle(asset.id, !asset.meta.hidden)} />
+            </figure>
+          </li>
+        ))}
+        {!full && <li className="is-add"><Button variant="plain" small icon="plus" className="k-add" busy={busy} busyLabel={status} onClick={() => input.current?.click()}>Add posts</Button></li>}
+      </ul>
       {phase.kind === "idle" && view?.postStyle && !view.stale && <p aria-live="polite">{postStyleLine(view.postStyle, look)}</p>}
       {phase.kind === "idle" && readOnce && !view?.postStyle && usable.length > 0 && <p aria-live="polite">These don&apos;t look like social media posts, so Kely kept the look from your site.</p>}
       {phase.kind === "failed" && <Problem small>Kely could not read your posts this time. Your brand is unchanged. <button type="button" className="k-link is-inline" onClick={() => void read()}>Try again</button></Problem>}
       {error && <Problem small>{error}</Problem>}
       <div className="k-row">
-        <Button variant="plain" small busy={busy} busyLabel={status} disabled={full} onClick={() => input.current?.click()}>Add posts</Button>
         <input ref={input} type="file" hidden multiple accept={PHOTO_TYPES} onChange={event => void add(event.target.files)} />
-        {phase.kind === "idle" && view?.stale && usable.length > 0 && <Button variant="link" onClick={() => void read()}>Read your posts again</Button>}
-        {full && <span>Remove one to add another.</span>}
+        {phase.kind === "idle" && view?.stale && usable.length > 0 && <Button variant="plain" small icon="again" onClick={() => void read()}>Read your posts again</Button>}
+        {full && <span className="k-small">Switch one off to add another.</span>}
         {status && <span className="k-visually-hidden" aria-live="polite">{status}</span>}
       </div>
     </section>

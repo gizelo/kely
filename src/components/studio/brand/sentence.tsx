@@ -28,14 +28,12 @@ export function changedWords(words: BrandWords, brand: BrandVM): Pick<UpdateBran
 
 /** The brand in one sentence, each underlined part open to change. Briefs written before the short phrases show only the name. */
 export function BrandSentence({ brand, words, onChange, disabled }: { brand: BrandVM; words: BrandWords; onChange: (words: BrandWords) => void; disabled?: boolean }) {
-  const colors = brand.kit ? [...new Set([brand.kit.colors.accent, brand.kit.colors.background, brand.kit.colors.text, brand.kit.colors.surface])].slice(0, 3) : [];
   const blank = (key: keyof BrandWords, label: string, placeholder: string) => <Blank label={label} value={words[key]} placeholder={placeholder} disabled={disabled} maxLength={LIMITS[key]} onChange={value => onChange({ ...words, [key]: value })} />;
-  const looks = colors.length > 0 && <span className="k-dots" role="img" aria-label={`these colours: ${colors.join(", ")}`}>{colors.map(color => <i key={color} style={{ background: color }} />)}</span>;
   return (
     <h1 className="k-h is-m">
       {brand.brief?.short
-        ? <>{blank("name", "The company's name", "The company")} is {blank("is", "What it is", "a kind of business")}. It writes for {blank("audience", "Who it writes for", "its readers")}, sounds {blank("voice", "How it sounds", "like itself")}{looks ? <> and looks like {looks}</> : null}.</>
-        : <>Here&apos;s what I know about {blank("name", "The company's name", "The company")}{looks ? <>, which looks like {looks}</> : null}.</>}
+        ? <>{blank("name", "The company's name", "The company")} is {blank("is", "What it is", "a kind of business")}. It writes for {blank("audience", "Who it writes for", "its readers")} and sounds {blank("voice", "How it sounds", "like itself")}.</>
+        : <>Here&apos;s what I know about {blank("name", "The company's name", "The company")}.</>}
     </h1>
   );
 }

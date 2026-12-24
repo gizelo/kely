@@ -76,7 +76,7 @@ test("a post without a kind or platform takes the last post's platform and gets 
   assert.deepEqual([corrected.job, corrected.jobInferred], ["launch", false]);
 });
 
-test("a required question is asked another way once, and its answer starts empty", async () => {
+test("a question is asked another way once, and its answer starts empty", async () => {
   const { viewer, brandId } = await owner();
   const asked = await answeredPost(viewer, brandId);
   const { post } = await posts.swapRequiredQuestion(viewer, asked.id, "Q2");
@@ -85,7 +85,17 @@ test("a required question is asked another way once, and its answer starts empty
   assert.notEqual(swapped.question, asked.questions[1].question);
   assert.equal(post.answers.some(answer => answer.questionId === "Q2"), false);
   await assert.rejects(posts.swapRequiredQuestion(viewer, asked.id, "Q2"), (error: { code?: string }) => error.code === "swap_used");
-  await assert.rejects(posts.generateVariants(viewer, asked.id, {}), (error: { code?: string }) => error.code === "answers_required");
+});
+
+test("with every question skipped the post is written from the idea and the facts", async () => {
+  const { viewer, brandId } = await owner();
+  const { post } = await posts.startPost(viewer, { brandId, idea: "We added a weekly report for every client." });
+  const { post: asked } = await posts.prepareQuestions(viewer, post.id, {});
+  await posts.saveAnswers(viewer, post.id, { answers: asked.questions.map(question => ({ questionId: question.id, answer: "", skipped: true })) });
+  await posts.generateVariants(viewer, post.id, {});
+  const written = await settled(viewer.id, post.id);
+  assert.equal(written.status, "variants_ready");
+  assert.equal(written.variants[0].angle.ref_id, "I0");
 });
 
 test("another version is added on the next open direction beside the first, which stays; versions stop at the limit", async () => {

@@ -60,18 +60,18 @@ export function SiteStep({ brand, initialSite = "", failed = "", detail = "" }: 
   const described = error ? "step-error" : undefined;
   if (way === "words") {
     return (
-      <form onSubmit={readWords} noValidate>
+      <form className="k-box" onSubmit={readWords} noValidate>
         <h1 className="k-h is-m">
           {brand ? `Here's what ${brand.name} does.` : <>We&apos;re called <span className="k-nowrap"><input className="k-f" style={{ width: "9em" }} aria-label="Company name" autoComplete="organization" placeholder="your company" maxLength={100} value={name} aria-describedby={described} onChange={event => { setName(event.target.value); setError(""); }} />,</span> and here&apos;s what we do.</>}
         </h1>
-        <div style={{ paddingTop: 34 }}>
+        <div>
           <label className="k-visually-hidden" htmlFor="about">What the company does, for whom, and what makes it different</label>
           <textarea className="k-big is-s" id="about" maxLength={8000} placeholder="We repair vintage watches for collectors, and every repair comes with a two-year guarantee." value={text} aria-describedby={described} onChange={event => { setText(event.target.value); setError(""); }} />
         </div>
         {error && <Problem id="step-error">{error}</Problem>}
         <div className="k-go">
-          <Button type="submit" busy={busy} busyLabel="Starting…">Read this</Button>
-          <Button variant="link" disabled={busy} onClick={() => choose("site")}>Give a site instead</Button>
+          <Button type="submit" icon="text" busy={busy} busyLabel="Starting…">Read this</Button>
+          <Button variant="plain" icon="globe" disabled={busy} onClick={() => choose("site")}>Give a site instead</Button>
           <p>A few lines from your site or pitch deck are enough. I split them into facts.</p>
         </div>
       </form>
@@ -79,16 +79,16 @@ export function SiteStep({ brand, initialSite = "", failed = "", detail = "" }: 
   }
   const retry = Boolean(failed);
   return (
-    <form onSubmit={readSite} noValidate>
+    <form className="k-box" onSubmit={readSite} noValidate>
       <h1 className={retry ? "k-h is-m" : "k-h"}>
-        {retry ? `${failed} Try ` : "My site is "}
+        {retry ? `${failed} Check ` : "My site is "}
         <span className="k-nowrap"><input className="k-f" style={{ width: `${Math.min(18, Math.max(9.2, site.length * 0.56))}em` }} aria-label="Your website" type="text" inputMode="url" autoComplete="url" autoCapitalize="none" spellCheck={false} placeholder="yourcompany.com" maxLength={2000} value={site} aria-invalid={error ? true : undefined} aria-describedby={described} onChange={event => { setSite(event.target.value); setError(""); }} />{retry ? "" : "."}</span>
-        {retry && <> or <span className="k-nowrap"><button type="button" className="k-f" onClick={() => choose("words")}>tell me about it</button>.</span></>}
+        {retry && <> and try again.</>}
       </h1>
       {error && <Problem id="step-error">{error}</Problem>}
       <div className="k-go">
-        <Button type="submit" busy={busy} busyLabel="Starting…">{retry && site.trim() === known ? "Read it again" : "Read my site"}</Button>
-        {!retry && <Button variant="link" onClick={() => choose("words")}>I don&apos;t have a site</Button>}
+        <Button type="submit" icon={retry ? "again" : "globe"} busy={busy} busyLabel="Starting…">{retry && site.trim() === known ? "Read it again" : "Read my site"}</Button>
+        <Button variant="plain" icon="pen" disabled={busy} onClick={() => choose("words")}>{retry ? "Tell me about it instead" : "I don't have a site"}</Button>
         <p>{detail || "I read the public pages, show you what I found, and then ask only about what isn't there."}</p>
       </div>
     </form>

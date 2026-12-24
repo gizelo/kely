@@ -81,34 +81,37 @@ export function AccountScreen({ mode, site: siteParam, signupEnabled, guest = fa
     <div className="k-page">
       <a className="k-skip" href="#main">Skip to the form</a>
       <Bar>
+        <span className="k-space" />
         {signingUp ? <Link className="k-link" href={withSite("/studio/sign-in", site)}>I have an account</Link>
           : guest ? <Link className="k-link" href="/">Start with my site, no account needed</Link>
           : signupEnabled ? <Link className="k-link" href={withSite("/studio/sign-up", site)}>Create an account</Link> : null}
       </Bar>
       <main id="main" className="k-main" tabIndex={-1}>
-        <h1 className="k-h is-m">{signingUp ? (site ? `Create your account and I'll start reading ${siteHost(site)}.` : "Create your account, then give me your site.") : "Sign in, and your brand and posts are where you left them."}</h1>
-        {closed ? (
-          <p className="k-aside">New accounts are closed on this server. Start it with <code>node scripts/studio-dev.mjs</code> to allow local sign-up, or sign in.</p>
-        ) : (
-          <form className="k-sec" style={{ maxWidth: 520 }} onSubmit={event => void submit(event)} noValidate>
-            {signingUp && field("name", "Your name", { type: "text", autoComplete: "name", maxLength: 100 })}
-            {field("email", "Email", { type: "email", autoComplete: "email", maxLength: 254 })}
-            {field("password", "Password", { type: "password", autoComplete: signingUp ? "new-password" : "current-password", maxLength: 128 }, signingUp ? "At least 10 characters." : undefined)}
-            {errors.form && <Problem small>{errors.form}</Problem>}
-            <div className="k-row">
-              {emailTaken ? (
-                <>
-                  <Link className="k-btn" href={withSite("/studio/sign-in", site)}>Sign in instead</Link>
-                  <Button variant="link" onClick={() => { setValues(current => ({ ...current, email: "" })); setEmailTaken(false); setErrors({}); document.getElementById("email")?.focus(); }}>Use another email</Button>
-                </>
-              ) : (
-                <Button type="submit" busy={busy} busyLabel={signingUp ? (site ? "Creating, then reading…" : "Creating…") : "Signing in…"}>
-                  {signingUp ? (site ? "Create account and read my site" : "Create account") : "Sign in"}
-                </Button>
-              )}
-            </div>
-          </form>
-        )}
+        <section className="k-box k-door">
+          <h1 className="k-h is-s">{signingUp ? (site ? `Create your account and I'll start reading ${siteHost(site)}.` : "Create your account, then give me your site.") : "Sign in, and your brand and posts are where you left them."}</h1>
+          {closed ? (
+            <p>New accounts are closed on this server. Start it with <code>node scripts/studio-dev.mjs</code> to allow local sign-up, or sign in.</p>
+          ) : (
+            <form className="k-stack" onSubmit={event => void submit(event)} noValidate>
+              {signingUp && field("name", "Your name", { type: "text", autoComplete: "name", maxLength: 100 })}
+              {field("email", "Email", { type: "email", autoComplete: "email", maxLength: 254 })}
+              {field("password", "Password", { type: "password", autoComplete: signingUp ? "new-password" : "current-password", maxLength: 128 }, signingUp ? "At least 10 characters." : undefined)}
+              {errors.form && <Problem small>{errors.form}</Problem>}
+              <div className="k-go">
+                {emailTaken ? (
+                  <>
+                    <Link className="k-btn" href={withSite("/studio/sign-in", site)}>Sign in instead</Link>
+                    <Button variant="link" onClick={() => { setValues(current => ({ ...current, email: "" })); setEmailTaken(false); setErrors({}); document.getElementById("email")?.focus(); }}>Use another email</Button>
+                  </>
+                ) : (
+                  <Button type="submit" busy={busy} busyLabel={signingUp ? (site ? "Creating, then reading…" : "Creating…") : "Signing in…"}>
+                    {signingUp ? (site ? "Create account and read my site" : "Create account") : "Sign in"}
+                  </Button>
+                )}
+              </div>
+            </form>
+          )}
+        </section>
       </main>
     </div>
   );

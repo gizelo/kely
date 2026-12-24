@@ -1,7 +1,7 @@
 import { z } from "zod";
 
-export const LANGUAGES = { en: "English", de: "German" } as const;
-export const languageSchema = z.enum(["en", "de"]);
+export const LANGUAGES = { en: "English", de: "German", uk: "Ukrainian" } as const;
+export const languageSchema = z.enum(["en", "de", "uk"]);
 export type Language = z.infer<typeof languageSchema>;
 
 export const PLATFORMS = { linkedin: "LinkedIn", instagram: "Instagram" } as const;
@@ -71,12 +71,14 @@ export const brandStyleSchema = z.object({
   emoji: z.enum(["none", "some"]),
   hashtags: z.enum(["none", "few"]),
   length: z.enum(["short", "medium", "long"]),
-  /** How posts address readers; only for languages with a formal and an informal "you" (German). */
+  /** How posts address readers; only for languages with a formal and an informal "you". */
   address: z.enum(["formal", "informal"]).optional(),
 }).strict();
 export type BrandStyle = z.infer<typeof brandStyleSchema>;
 export const DEFAULT_BRAND_STYLE: BrandStyle = { person: "company", emoji: "none", hashtags: "none", length: "medium" };
-export const languageHasAddress = (language: Language) => language === "de";
+/** The formal and the informal "you" of the languages that have both. */
+export const ADDRESS_WORDS: Partial<Record<Language, Record<NonNullable<BrandStyle["address"]>, string>>> = { de: { formal: "Sie", informal: "du" }, uk: { formal: "ви", informal: "ти" } };
+export const languageHasAddress = (language: Language) => language in ADDRESS_WORDS;
 
 /** The brand's style with defaults filled in; brands without a stored style speak as the company. */
 export function brandStyle(brand: { language: Language; kit: { style?: BrandStyle } | null }): BrandStyle {
@@ -124,6 +126,20 @@ export const postStyleSchema = z.object({
 }).strict();
 export type PostStyle = z.infer<typeof postStyleSchema>;
 
+/** How the brand looks beyond its palette, read from its own site; the slide designer works from it and the site's graphics. */
+export const brandIdentitySchema = z.object({
+  /** One or two plain English sentences the owner reads on the brand page. */
+  summary: required(400),
+  /** Recurring graphic devices, each named so a designer could draw it again. */
+  devices: z.array(required(300)).max(6),
+  shapes: line(500),
+  photos: line(500),
+  type: line(500),
+  /** What would look foreign next to this brand. */
+  avoid: z.array(required(160)).max(4),
+}).strict();
+export type BrandIdentity = z.infer<typeof brandIdentitySchema>;
+
 export const brandKitSchema = z.object({
   colors: z.object({ background: hexColor, surface: hexColor, text: hexColor, accent: hexColor }).strict(),
   fonts: z.object({ heading: required(80), body: required(80) }).strict(),
@@ -149,6 +165,8 @@ export const brandKitSchema = z.object({
   style: brandStyleSchema.optional(),
   /** The visual style read from the company's published posts, when it uploaded some. */
   postStyle: postStyleSchema.optional(),
+  /** Absent on brands read before it existed and when the site could not be looked at. */
+  identity: brandIdentitySchema.optional(),
 }).strict();
 export type BrandKit = z.infer<typeof brandKitSchema>;
 
@@ -220,7 +238,7 @@ export const questionSchema = z.object({
   use: required(400),
   /** Short answers the owner can tap instead of typing; only where the plausible answers are few and known. */
   options: z.array(required(80)).max(4).optional(),
-  /** Must be answered before variants can be written; optional because stored questions may lack it, and those can be skipped. */
+  /** Must be answered before variants can be written. Only older posts have it; every question asked now can be skipped. */
   required: z.boolean().optional(),
   /** One sentence to the owner on why Kely asks; optional: older rows lack it. */
   why: line(240).optional(),
@@ -249,7 +267,8 @@ export const angleCheckSchema = z.object({
 export type AngleCheck = z.infer<typeof angleCheckSchema>;
 
 export const angleIdSchema = z.string().regex(/^A[1-9][0-9]?$/u);
-export const materialRefSchema = z.string().regex(/^[IF][1-9][0-9]?$/u);
+/** I0 is the idea itself, I<n> the answer to Q<n>, F<n> a brand fact. */
+export const materialRefSchema = z.string().regex(/^(?:I0|[IF][1-9][0-9]?)$/u);
 
 /** How a post is built, so three variants differ in structure and not only in their first line. */
 export const angleFormSchema = z.enum(["story", "steps", "result_first", "problem_solution", "detail_zoom", "opinion"]);
@@ -298,7 +317,7 @@ export const critiqueSpanSchema = z.object({
   type: z.enum(["cliche", "unsupported"]),
   category: spanCategorySchema,
   reason: line(400),
-  closest_ref: z.string().regex(/^([IF][1-9][0-9]?|none)?$/u),
+  closest_ref: z.string().regex(/^(I0|[IF][1-9][0-9]?|none)?$/u),
   found_in_draft: z.boolean(),
   replacement: line(1000).nullable(),
   applied: z.boolean(),
@@ -478,8 +497,11 @@ export const postSlidesSchema = z.union([slidePlanSchema, slideDesignSchema]);
 export type PostSlides = z.infer<typeof postSlidesSchema>;
 export const isDesign = <T extends object>(slides: T | null | undefined): slides is Extract<T, { kind: "design" }> => Boolean(slides && "kind" in slides);
 
-/** `texts` holds the plain text pieces of each slide, for editing by hand; empty while the design waits to be drawn. */
-export type SlideDesignView = Omit<SlideDesign, "css" | "slides" | "images"> & { texts: string[][] };
+/**
+ * `texts` holds the plain text pieces of each slide, for editing by hand; empty while the design waits to be drawn.
+ * `pictures` is set when a slide shows a picture of the brand or the post, not counting the logo.
+ */
+export type SlideDesignView = Omit<SlideDesign, "css" | "slides" | "images"> & { texts: string[][]; pictures?: true };
 export type PostSlidesView = SlidePlan | SlideDesignView;
 
 // ---------- Assets, events, spend ----------
@@ -490,6 +512,14 @@ export type AssetKind = z.infer<typeof assetKindSchema>;
 export const assetContentTypeSchema = z.enum(["image/png", "image/jpeg", "image/webp", "image/svg+xml", "application/pdf", "application/zip", "text/plain; charset=utf-8"]);
 export type AssetContentType = z.infer<typeof assetContentTypeSchema>;
 
+/**
+ * What a brand picture is. "graphic", "pattern" and "icon" are pieces of the brand's identity rather than pictures of
+ * something; "page" is a screenshot of the site itself, shown to the designer and never placed on a slide.
+ */
+export const assetRoleSchema = z.enum(["photo", "product", "screenshot", "illustration", "graphic", "pattern", "icon", "page"]);
+export type AssetRole = z.infer<typeof assetRoleSchema>;
+export const IDENTITY_ROLES: readonly AssetRole[] = ["illustration", "graphic", "pattern", "icon"];
+
 export const assetMetaSchema = z.object({
   index: z.number().int().min(0).max(20).optional(),
   width: z.number().int().positive().max(10000).optional(),
@@ -497,8 +527,11 @@ export const assetMetaSchema = z.object({
   format: z.enum(["png", "zip", "pdf", "caption"]).optional(),
   canned: z.boolean().optional(),
   label: line(200).optional(),
-  /** For brand images and logos: "site" were collected from the brand's website during analysis, "upload" came from the owner. */
-  source: z.enum(["site", "upload"]).optional(),
+  /** For brand images and logos: "site" were collected from the brand's website during analysis, "upload" came from the owner, "generated" was drawn by the image model from the brand's own pictures. */
+  source: z.enum(["site", "upload", "generated"]).optional(),
+  role: assetRoleSchema.optional(),
+  /** The subject stands on a transparent ground. */
+  cutout: z.literal(true).optional(),
   /** Where a site image was found. */
   url: publicUrl.optional(),
   /** Kept off slides; the data is kept and the owner can switch it back. */

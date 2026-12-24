@@ -30,6 +30,7 @@ export function stagesFor(step: StepProgress["step"], progress: StepProgress | n
     ? [{ label: "Kept the slides' design", state: "done" }]
     : [{ label: mark(progress, "plan") === "done" ? `Designed ${plural(counts.slides ?? 0, "slide")} from your text and brand` : "Design each slide from your text and brand", state: mark(progress, "plan") }];
   if (counts.wanted) stages.push({ label: `Draw ${plural(counts.wanted, "picture")} in your colours${mark(progress, "pictures") === "now" ? ` (${counts.made ?? 0} of ${counts.wanted} done)` : ""}`, state: mark(progress, "pictures") });
+  else if (counts.generated) stages.push({ label: `Make ${plural(counts.generated, "picture")} in your brand's style`, state: mark(progress, "pictures") });
   stages.push({ label: counts.reuse ? "Draw the slides and check them" : "Draw the slides, look at them and fix what is wrong", state: mark(progress, "render") });
   return stages;
 }

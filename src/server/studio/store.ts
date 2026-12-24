@@ -168,6 +168,12 @@ export async function listPosts(ownerId: string, brandId?: string): Promise<List
   return rows.map(row => listedPost(postFromRow(row)));
 }
 
+/** The slides on show of the brand's most recent other post that Kely designed and a model really made; [] when there is none. */
+export async function lastDrawnSlides(ownerId: string, brandId: string, exceptPostId: string): Promise<string[]> {
+  const { rows: [row] } = await pool.query<{ ids: string[] }>("SELECT slides->'assetIds' AS ids FROM studio_post WHERE owner_id=$1 AND brand_id=$2 AND id<>$3 AND status='ready' AND NOT canned AND slides->>'kind'='design' AND jsonb_array_length(slides->'assetIds')>0 ORDER BY updated_at DESC LIMIT 1", [ownerId, brandId, exceptPostId]);
+  return row?.ids ?? [];
+}
+
 export async function getPost(ownerId: string, postId: string): Promise<Post | null> {
   const { rows: [row] } = await pool.query("SELECT * FROM studio_post WHERE id=$1 AND owner_id=$2", [postId, ownerId]);
   return row ? postFromRow(row) : null;
@@ -487,8 +493,10 @@ export async function slideChangesLeft(ownerId: string, postId: string): Promise
 /** What a browser may see of the slides: a design's markup never leaves the server. */
 function slidesView(slides: PostSlides | null): PostSlidesView | null {
   if (!isDesign(slides)) return slides;
-  const { css: _css, slides: markup, images: _images, ...shown } = slides;
-  return { ...shown, texts: slides.todo ? [] : markup.map(slideTexts) };
+  const { css, slides: markup, images, ...shown } = slides;
+  const drawn = [css, ...markup].join("\n");
+  const pictures = images.some(image => image.name.startsWith("picture-") && drawn.includes(`assets/${image.name}`));
+  return { ...shown, ...(pictures ? { pictures: true as const } : {}), texts: slides.todo ? [] : markup.map(slideTexts) };
 }
 
 const listedPost = (post: Post): ListedPost => ({ ...post, slides: slidesView(post.slides) });

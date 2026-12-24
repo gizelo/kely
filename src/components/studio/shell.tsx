@@ -3,17 +3,16 @@
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { api } from "./client";
-import { Button } from "./ui";
+import { Icon } from "./icons";
+import { BrandMark, Button } from "./ui";
+import type { BrandRef } from "./view";
 
 export type ShellUser = { name: string; email: string; guest?: boolean };
 
-/** The row every page starts with. `children` go to the right end, on a phone to a row of their own when `breaks`. */
-export function Bar({ home = "/", lead, breaks, children }: { home?: string; lead?: ReactNode; breaks?: boolean; children?: ReactNode }) {
+export function Bar({ home = "/", children }: { home?: string; children?: ReactNode }) {
   return (
     <header className="k-bar">
       <Link className="k-logo" href={home} aria-label={home === "/" ? "Kely home" : "Kely, your posts"}>Kely</Link>
-      {lead}
-      {children && <span className={`k-space${breaks ? " is-break" : ""}`} />}
       {children}
     </header>
   );
@@ -30,26 +29,35 @@ function Account({ user }: { user: ShellUser }) {
   }
   return (
     <>
-      <span>Signed in as {user.name || user.email}</span>
-      <Button variant="link" busy={busy} busyLabel="Signing out…" onClick={() => void signOut()}>Sign out</Button>
+      <span className="k-foot-who"><Icon name="user" size={18} />{user.name || user.email}</span>
+      <Button variant="link" icon="leave" busy={busy} busyLabel="Signing out…" onClick={() => void signOut()}>Sign out</Button>
     </>
   );
 }
 
 /**
- * The studio frame. `title` names the post on its own screens, as the page's heading when `heading`; elsewhere the brand
- * stands there and leads to its page.
+ * The studio frame. The links to posts and the brand appear once the brand is confirmed: before that every one of them
+ * would lead back to the same screen. `head` is a row of the page's own under the navigation.
  */
-export function StudioShell({ user, brand, title, heading, aside, breaks = true, children }: { user: ShellUser; brand?: { id: string; name: string } | null; title?: string; heading?: boolean; aside?: ReactNode; breaks?: boolean; children: ReactNode }) {
-  const lead = title
-    ? heading ? <h1 className="k-bar-title">{title}</h1> : <span className="k-bar-title">{title}</span>
-    : brand ? <Link className="k-link" href={`/studio/brand/${brand.id}`}>{brand.name}</Link> : null;
+export function StudioShell({ user, brand, at, head, children }: { user: ShellUser; brand?: BrandRef | null; at?: "posts" | "brand"; head?: ReactNode; children: ReactNode }) {
   return (
     <div className="k-page">
       <a className="k-skip" href="#main">Skip to the page</a>
-      <Bar home="/studio" lead={lead} breaks={breaks}>{aside}</Bar>
+      <Bar home="/studio">
+        {brand && (
+          <>
+            <nav className="k-nav" aria-label="Main">
+              <Link href="/studio" aria-current={at === "posts" ? "page" : undefined}><Icon name="posts" />Posts</Link>
+              <Link href={`/studio/brand/${brand.id}`} aria-current={at === "brand" ? "page" : undefined} aria-label={`Brand: ${brand.name}`}><BrandMark brand={brand} size={26} /><span className="k-nav-brand">{brand.name}</span></Link>
+            </nav>
+            {/* A full load, so the composer starts empty even from the page it stands on. */}
+            <a className="k-new" href="/studio?new"><Icon name="plus" /><span>New post</span></a>
+          </>
+        )}
+      </Bar>
+      {head}
       {children}
-      <footer className="k-foot"><Account user={user} />{title && brand && <Link className="k-link" href={`/studio/brand/${brand.id}`}>About {brand.name}</Link>}</footer>
+      <footer className="k-foot"><Account user={user} /></footer>
     </div>
   );
 }

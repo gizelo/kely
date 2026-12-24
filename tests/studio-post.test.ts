@@ -81,7 +81,7 @@ test("an unavailable model is asked once more on the step's fallback; a request 
   assert.deepEqual(asked, ["gpt-6-luna"]);
 });
 
-test("required questions need a non-empty answer before writing; older questions can still be skipped", async () => {
+test("older posts with required questions still need an answer before writing; the others can be skipped", async () => {
   const { unansweredRequired } = await import("../src/server/studio/post/handlers");
   const question = (id: string, required?: boolean) => ({ id, question: "q", purpose: "subject" as const, use: "u", ...(required ? { required } : {}) });
   const fresh = [question("Q1", true), question("Q2", true), question("Q3", true)];
@@ -91,13 +91,14 @@ test("required questions need a non-empty answer before writing; older questions
 
 test("an answer that finishes a sentence reaches the writer as the whole sentence", () => {
   const items = materialItems({
+    idea: "Faster export.",
     questions: [
       { id: "Q1", question: "What changed?", opening: "The biggest change is that", purpose: "detail", use: "u" },
       { id: "Q2", question: "Who is it for?", purpose: "who_for", use: "u" },
     ],
     answers: [{ questionId: "Q1", answer: " export takes 4 seconds " }, { questionId: "Q2", answer: "Agencies" }],
   }, { facts: [] });
-  assert.deepEqual(items.map(item => item.text), ["The biggest change is that export takes 4 seconds", "Agencies"]);
+  assert.deepEqual(items.map(item => item.text), ["The biggest change is that export takes 4 seconds", "Agencies", "Faster export."]);
 });
 
 test("tappable answers survive only when their source text is really in the cited fact or the idea", async () => {
