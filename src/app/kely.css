@@ -104,7 +104,6 @@ a { color: inherit; }
 .k-on-dark :focus-visible, .k-wait :focus-visible, .k-actionbar :focus-visible, .k-bubble-kely :focus-visible, .l-cta-band :focus-visible { outline-color: var(--focus-ring-on-dark); }
 .k-check input:focus-visible + .k-check-box { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .k-on-dark .k-check input:focus-visible + .k-check-box { outline-color: var(--focus-ring-on-dark); }
-.k-pitch:has(input:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
 /* ---------- Button ---------- */
 .k-btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: 48px; padding: 0 22px; border-radius: var(--radius-pill); border: 0; background: transparent; font: 700 16px/22px var(--font-sans); cursor: pointer; transition: background-color var(--dur-press) var(--ease-standard), color var(--dur-press) var(--ease-standard); text-decoration: none; white-space: nowrap; color: var(--ink); }
@@ -209,25 +208,26 @@ a { color: inherit; }
 .k-wait-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 /* ---------- Pitch card ---------- */
-.k-pitches { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
-.k-pitch { position: relative; display: flex; flex-direction: column; gap: 10px; padding: var(--space-5); border-radius: var(--radius-l); background: var(--surface-sheet); color: var(--ink); cursor: pointer; min-width: 0; }
-.k-pitch:hover { box-shadow: inset 0 0 0 2px var(--ink); }
-.k-pitch.is-selected { background: var(--selected); }
-.k-pitch.is-static { cursor: default; }
-.k-pitch.is-static:hover { box-shadow: none; }
-.k-pitch-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; font: 800 15px/21px var(--font-sans); color: var(--ink-2); }
-.k-pitch.is-selected .k-pitch-top, .k-pitch.is-selected .k-pitch-meta, .k-pitch.is-selected .k-pitch-hook { color: var(--ink); }
-.k-pitch input[type="radio"] { width: 20px; height: 20px; margin: 0; accent-color: var(--ink); flex: 0 0 20px; }
-.k-pitch-title { font: 800 22px/26px var(--font-serif); overflow-wrap: anywhere; }
-.k-pitch-hook { font: italic 400 17px/24px var(--font-serif); color: var(--ink-2); overflow-wrap: anywhere; }
-.k-pitch-meta { font: 800 14px/19px var(--font-sans); color: var(--ink-2); }
-.k-gap-tag { color: var(--gap); }
 .k-skel { display: block; height: 14px; border-radius: 7px; background: var(--surface-sunk); }
+
+/* ---------- Versions ---------- */
+.k-from { display: flex; flex-wrap: wrap; gap: 4px 12px; font: 500 16px/22px var(--font-sans); color: var(--ink-2); }
+.k-versions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.k-version { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 18px; border: 0; border-radius: 999px; background: var(--surface-sunk); color: var(--ink); font: 700 16px/22px var(--font-sans); cursor: pointer; }
+.k-version[aria-pressed="true"], .k-version.is-open { background: var(--ink); color: var(--on-kely); }
+.k-version.is-add, .k-version.is-writing { background: none; box-shadow: inset 0 0 0 2px var(--ink); }
+.k-version.is-static { cursor: default; }
+.k-version.is-add:not(.is-static):hover { background: var(--surface-sunk); }
+.k-version.is-writing { color: var(--ink-2); cursor: default; }
+.k-version:disabled { cursor: default; opacity: 0.6; }
 
 /* ---------- Open variant ---------- */
 .k-variant { background: var(--surface-sheet); border-radius: var(--radius-xl); padding: var(--space-10); display: flex; flex-wrap: wrap; gap: 36px; }
 .k-variant-text { flex: 1 1 420px; min-width: 0; max-width: 64ch; display: flex; flex-direction: column; gap: 14px; font: 400 21px/32px var(--font-serif); color: var(--ink); overflow-wrap: anywhere; }
 .k-variant-side { flex: 0 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.k-about b { font: 800 15px/21px var(--font-sans); }
+.k-about p { margin: 0; font: 400 16px/23px var(--font-sans); color: var(--ink-2); overflow-wrap: anywhere; }
+.k-note summary { cursor: pointer; }
 .k-fact { background: var(--fact); border-radius: 6px; padding: 0 4px; }
 .k-fn { font: 800 12px/1 var(--font-sans); color: var(--gap); vertical-align: super; margin-left: 2px; }
 .k-source { background: var(--surface-sunk); border-radius: var(--radius-m); padding: 14px 16px; font: 500 15px/21px var(--font-sans); color: var(--ink); overflow-wrap: anywhere; }
@@ -430,8 +430,7 @@ a.s-src { text-decoration: underline; text-underline-offset: 3px; }
   .ui-body { font-size: 17px; line-height: 24px; }
   .k-variant { padding: var(--space-8) var(--space-5); gap: 24px; }
   .k-variant-text, .s-editor { font-size: 19px; line-height: 29px; }
-  .k-pitch-title { font-size: 20px; line-height: 24px; }
-  .k-pitches, .s-grid-3, .l-steps, .l-faq, .s-grid-2, .s-account { grid-template-columns: minmax(0, 1fr); }
+  .s-grid-3, .l-steps, .l-faq, .s-grid-2, .s-account { grid-template-columns: minmax(0, 1fr); }
   .s-account { gap: 24px; padding-top: 16px; }
   .k-actionbar { border-radius: var(--radius-l); padding: 10px; flex-direction: column; align-items: stretch; }
   .k-actionbar-text { padding: 4px 8px 0; }
@@ -475,7 +474,6 @@ a.s-src { text-decoration: underline; text-underline-offset: 3px; }
   .no-phone { display: none !important; }
   .k-variant-side { flex: 1 1 100%; }
 }
-.k-pitch.is-selected .k-gap-tag { color: var(--ink); text-decoration: underline dashed 1.5px; text-underline-offset: 3px; }
 /* Room under the last content so nothing sits under the floating action bar at the end of the page. */
 .s-page:has(.k-actionbar-dock) { padding-bottom: 120px; }
 @media (max-width: 760px) { .s-page:has(.k-actionbar-dock) { padding-bottom: 220px; } }

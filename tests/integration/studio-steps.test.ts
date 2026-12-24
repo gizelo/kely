@@ -141,6 +141,16 @@ test("after a failed render the owner can edit the text or choose another varian
   await assert.rejects(postHandlers.updateFinalText(viewer, post.id, { text: "Shorter text" }), (error: { code?: string }) => error.code === "invalid_state");
 });
 
+test("a failed re-read of a ready brand returns it to ready with the reason", async () => {
+  const owner = await user();
+  const brand = await store.createBrand(owner, { name: "Kept brand", website: "https://example.com/", language: "en", examples: [] });
+  const runId = background.newRunId();
+  await store.updateBrand(owner, brand.id, { status: "analyzing", runId });
+  await background.runBrandStepInBackground(owner, brand.id, runId, async () => { throw new Error("the site did not answer"); }, { keepReady: true });
+  const kept = await store.requireBrand(owner, brand.id);
+  assert.deepEqual([kept.status, kept.error?.step], ["ready", "analyze"]);
+});
+
 // ---------- Model calls and spend ----------
 
 async function withLiveCalls<T>(responses: (() => Promise<Response>)[], work: () => Promise<T>) {

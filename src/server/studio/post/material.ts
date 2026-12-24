@@ -1,4 +1,4 @@
-import { brandStyle, LANGUAGES, PLATFORMS, type Answer, type Brand, type BrandFact, type Language, type Post, type Question, type QuestionPurpose } from "../../../shared/studio";
+import { brandStyle, LANGUAGES, PLATFORMS, type Answer, type Brand, type BrandFact, type Language, type Post, type PostJob, type Question, type QuestionPurpose } from "../../../shared/studio";
 import { comparable } from "../brand/quotes";
 import { speaker, styleLines } from "./style";
 
@@ -40,7 +40,6 @@ export function groundedOptions(options: { label: string; source: string; source
 
 /** The language the owner wrote the idea in, so the interview is asked in it; the post is still written in the brand's language. */
 export function ideaLanguage(idea: string, fallback: Language): Language {
-  if (/\p{Script=Cyrillic}/u.test(idea)) return "ru";
   if (/[äöüß]|(?<!\p{L})(?:der|die|das|und|mit|für|ist|wir|unser\p{L}*|neue[nrs]?|nicht)(?!\p{L})/iu.test(idea)) return "de";
   if (/\p{Script=Latin}/u.test(idea)) return fallback === "de" && !/(?<!\p{L})(?:the|and|our|with|new|for|is)(?!\p{L})/iu.test(idea) ? "de" : "en";
   return fallback;
@@ -60,7 +59,8 @@ const JOB_MEANING = {
   update: "tell followers what happened recently and why it matters to them",
 } as const;
 
-export type ContextInput = { brand: Brand; post: Pick<Post, "platform" | "job" | "idea" | "questions" | "answers">; withInterview: boolean };
+/** `job` null: the kind of post is not decided yet, so the material names none and cannot sway the step that decides it. */
+export type ContextInput = { brand: Brand; post: Pick<Post, "platform" | "idea" | "questions" | "answers"> & { job: PostJob | null }; withInterview: boolean };
 
 // Identical for every call of one generation and placed first in every request, so the
 // calls on the same model share one cacheable prefix.
@@ -76,7 +76,7 @@ export function sharedContext({ brand, post, withInterview }: ContextInput): str
     `Website: ${brand.website || "none given"}`,
     `Platform: ${PLATFORMS[post.platform]}`,
     `Language of the post: ${LANGUAGES[brand.language]}`,
-    `Post job: ${post.job}, meaning: ${JOB_MEANING[post.job]}`,
+    ...(post.job ? [`Post job: ${post.job}, meaning: ${JOB_MEANING[post.job]}`] : []),
     `${style.person === "founder" ? "Founder's idea" : "The company's idea"} for this post: "${post.idea}"`,
     "",
     "## Facts from public sources",

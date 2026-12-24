@@ -120,7 +120,7 @@ export function NewPostForm({ brand, lastPlatform, empty }: { brand: { id: strin
     return (
       <section className="k-empty" aria-labelledby="first-title" style={{ alignSelf: "center" }}>
         <h1 id="first-title" className="k-empty-title">Your first post starts with one sentence.</h1>
-        <p className="ui-body muted">Say what happened at {brand.name} this week. I&apos;ll ask three questions and write three versions, with slides in {brand.name}&apos;s colours.</p>
+        <p className="ui-body muted">Say what happened at {brand.name} this week. I&apos;ll ask three questions and write the post, with slides in {brand.name}&apos;s colours.</p>
         {form}
       </section>
     );

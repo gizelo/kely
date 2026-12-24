@@ -41,9 +41,9 @@ export function siteNotesForOwner(notes: string[]): string[] {
 const siteReads: Slots = ((globalThis as { __kelyStudioSiteReads?: Slots }).__kelyStudioSiteReads ??= new Slots(1));
 
 const PAGE_HINTS: [RegExp, number][] = [
-  [/(?:^|\/)(?:about|about-us|company|story|our-story|mission|team|ueber-uns|uber-uns|über-uns|unternehmen|praxis|o-nas|o-kompanii|kompaniya)(?:\/|$)/iu, 0],
+  [/(?:^|\/)(?:about|about-us|company|story|our-story|mission|team|ueber-uns|uber-uns|über-uns|unternehmen|praxis|o-nas)(?:\/|$)/iu, 0],
   [/(?:^|\/)(?:product|products|platform|features|how-it-works|solutions|services?|leistungen|behandlungen|angebot|uslugi|produkty?|cards?|business)(?:\/|$)/iu, 1],
-  [/(?:^|\/)(?:pricing|prices|plans|preise|kosten|tseny|ceny|faq|faqs|questions|security|protection|courses?|menu|shop|catalog|katalog)(?:\/|$)/iu, 2],
+  [/(?:^|\/)(?:pricing|prices|plans|preise|kosten|ceny|faq|faqs|questions|security|protection|courses?|menu|shop|catalog|katalog)(?:\/|$)/iu, 2],
 ];
 const SKIP = /(?:^|\/)(?:privacy|terms|impressum|imprint|datenschutz|agb|cookie|cookies|legal|login|log-in|signin|sign-in|signup|sign-up|register|account|cart|checkout|wp-admin|feed|rss|tag|author|search)(?:\/|$)|\.(?:pdf|jpe?g|png|webp|gif|svg|zip|mp4|xml)$/iu;
 

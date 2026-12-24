@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { AppError } from "../../errors";
-import { USER_FACT_URL, type Asset, type Brand, type BrandBrief, type BrandFact, type BrandKit, type BrandStyle } from "../../../shared/studio";
+import { type Asset, type Brand, type BrandBrief, type BrandFact, type BrandKit, type BrandStyle } from "../../../shared/studio";
 import { callModel, STUDIO_MODELS } from "../openai";
 import { heartbeat, logFailure, reportStage } from "../background";
 import { appendEvent, createAsset, isStorageFull, listAssets, readAssetBytes, requireBrand, StaleRun, updateBrand } from "../store";
@@ -33,11 +33,6 @@ export function numberFacts(site: CandidateFact[], user: BrandFact[]): BrandFact
     ...site.map(fact => ({ ...fact, source: "site" as const })),
     ...user.map(fact => ({ claim: fact.claim, url: fact.url, quote: fact.quote, source: "user" as const })),
   ].slice(0, 60).map((fact, index) => ({ id: `F${index + 1}`, ...fact }));
-}
-
-export function userFact(claim: string, website: string): Omit<BrandFact, "id"> {
-  const text = claim.trim().slice(0, 400);
-  return { claim: text, quote: text, url: website || USER_FACT_URL, source: "user" };
 }
 
 async function storeLogo(ownerId: string, brandId: string, bytes: Buffer): Promise<{ assetId: string; lightOnly: boolean } | null> {

@@ -87,8 +87,9 @@ async function withDeadline<T>(work: () => Promise<T>): Promise<T> {
 /**
  * Opens a page in a fresh context where every request is answered from `resources` (keyed by path on the
  * render origin) or aborted. `blocked` collects every URL that was refused, so callers can assert none occurred.
+ * With `javaScript: false` nothing in the page can run; `page.evaluate` still can.
  */
-export async function withSandboxedPage<T>(resources: Map<string, Resource>, work: (page: Page, blocked: string[]) => Promise<T>): Promise<T> {
+export async function withSandboxedPage<T>(resources: Map<string, Resource>, work: (page: Page, blocked: string[]) => Promise<T>, options: { javaScript: boolean } = { javaScript: true }): Promise<T> {
   return exclusive(async () => {
     if (state.timer) clearTimeout(state.timer);
     const pending = (state.browser ??= launch());
@@ -99,7 +100,7 @@ export async function withSandboxedPage<T>(resources: Map<string, Resource>, wor
       if (state.browser === pending) state.browser = null;
       throw error;
     }
-    const context = await browser.newContext({ viewport: { width: SLIDE_WIDTH, height: SLIDE_HEIGHT }, deviceScaleFactor: 1, serviceWorkers: "block", acceptDownloads: false });
+    const context = await browser.newContext({ viewport: { width: SLIDE_WIDTH, height: SLIDE_HEIGHT }, deviceScaleFactor: 1, serviceWorkers: "block", acceptDownloads: false, javaScriptEnabled: options.javaScript });
     const blocked: string[] = [];
     try {
       await context.route("**/*", route => {
@@ -205,6 +206,76 @@ export async function renderSlideSet(job: RenderJob, assets: RenderAssets): Prom
     }
     return { pngs, checks, measures, blocked, milliseconds: Math.round(performance.now() - started) };
   });
+}
+
+/** A stored design ready to draw: sanitised markup and the bytes behind each `assets/<name>` it may use. */
+export type DesignJob = { css: string; slides: string[]; images: Map<string, Resource> };
+export type DesignRender = { pngs: Buffer[]; checks: SlideCheck[][]; milliseconds: number };
+
+const DESIGN_RESET = "*{box-sizing:border-box;margin:0;padding:0}body{width:1080px}.slide{width:1080px;height:1350px;position:relative;overflow:hidden}";
+const important = (rules: Record<string, string>) => Object.entries(rules).map(([property, value]) => `${property}:${value}!important`).join(";");
+const UNMOVED = { "min-width": "0", "max-width": "none", "min-height": "0", "max-height": "none", margin: "0", float: "none", transform: "none", translate: "none", scale: "none", rotate: "none", visibility: "visible", opacity: "1" };
+// Inline and important, because no rule in the design's own CSS can outrank that.
+const PAGE_FRAME = important({ ...UNMOVED, display: "block", position: "static", width: "1080px", height: "auto", padding: "0", border: "0", overflow: "visible", columns: "auto", "writing-mode": "horizontal-tb", direction: "ltr" });
+const SLIDE_FRAME = important({ ...UNMOVED, position: "relative", inset: "auto", width: "1080px", height: "1350px", "box-sizing": "border-box", overflow: "hidden" });
+const SMALLEST_TEXT_PX = 27.5;
+
+type DesignFinding = { slide: number; kind: "overflow" | "min_size" | "image"; message: string };
+
+/** Runs in the page. False when the page does not hold every slide at its full size. */
+function framesHold({ count, width, height }: { count: number; width: number; height: number }): boolean {
+  const slides = [...document.querySelectorAll<HTMLElement>("body > section.slide")];
+  for (const slide of slides) if (!/^(?:block|flex|grid|flow-root)$/u.test(getComputedStyle(slide).display)) slide.style.setProperty("display", "block", "important");
+  return slides.length === count && slides.every(slide => { const box = slide.getBoundingClientRect(); return box.width === width && box.height === height; });
+}
+
+/** Runs in the page: text outside its slide, text too small for a phone, pictures that did not load. */
+function inspectDesign(smallest: number): DesignFinding[] {
+  const found: DesignFinding[] = [];
+  document.querySelectorAll("body > section.slide").forEach((slide, index) => {
+    const frame = slide.getBoundingClientRect();
+    const walker = document.createTreeWalker(slide, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      const parent = node.parentElement;
+      const value = (node.textContent ?? "").trim();
+      if (!value || !parent) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const box = range.getBoundingClientRect();
+      const svgScale = parent.closest("svg") ? ((parent as unknown as SVGGraphicsElement).getScreenCTM?.()?.a ?? 1) : 1;
+      const size = parseFloat(getComputedStyle(parent).fontSize) * svgScale;
+      const label = `"${value.slice(0, 50)}"`;
+      if (box.width && (box.left < frame.left || box.right > frame.right || box.top < frame.top || box.bottom > frame.bottom)) found.push({ slide: index, kind: "overflow", message: `${label}: text runs outside the slide.` });
+      if (size < smallest) found.push({ slide: index, kind: "min_size", message: `${label}: only ${Math.round(size)}px.` });
+    }
+    slide.querySelectorAll("img").forEach(image => { if (!image.naturalWidth) found.push({ slide: index, kind: "image", message: `The picture ${image.getAttribute("src") ?? "without a source"} did not load.` }); });
+  });
+  return found;
+}
+
+/** Draws a design with JavaScript off. Its markup must have been through sanitize.ts. */
+export async function renderDesign(job: DesignJob): Promise<DesignRender> {
+  const started = performance.now();
+  const { fonts } = await loadStatic();
+  const faces = FONT_FACES.map(face => `@font-face{font-family:"${face.family}";src:url("/fonts/${face.file}");font-weight:${face.weight}}`).join("");
+  const html = `<!doctype html><html style="${PAGE_FRAME}"><head><meta charset="utf-8"><style>${faces}${DESIGN_RESET}</style><style>${job.css}</style></head><body style="${PAGE_FRAME}">${job.slides.map(slide => `<section class="slide" style="${SLIDE_FRAME}">${slide}</section>`).join("")}</body></html>`;
+  const resources = new Map(fonts);
+  resources.set("/design.html", { body: Buffer.from(html, "utf8"), contentType: "text/html; charset=utf-8" });
+  for (const [name, image] of job.images) resources.set(`/assets/${name}`, image);
+  return withSandboxedPage(resources, async (page, blocked) => {
+    await page.goto(`${RENDER_ORIGIN}/design.html`, { waitUntil: "load" });
+    await page.evaluate("document.fonts.ready.then(() => undefined)");
+    if (!(await page.evaluate(framesHold, { count: job.slides.length, width: SLIDE_WIDTH, height: SLIDE_HEIGHT }))) throw new AppError("design_undrawable", "These slides could not be drawn.", 500);
+    const findings = await page.evaluate(inspectDesign, SMALLEST_TEXT_PX);
+    const sections = page.locator("body > section.slide");
+    const checks: SlideCheck[][] = job.slides.map(() => []);
+    for (const { slide, kind, message } of findings) if (checks[slide].length < 55) checks[slide].push({ kind, severity: kind === "min_size" ? "warning" : "error", slot: "", message: cut(message) });
+    for (const url of blocked.slice(0, 5)) checks[0].push({ kind: "image", severity: "error", slot: "", message: cut(`Something outside the listed assets was refused: ${url}`) });
+    const pngs: Buffer[] = [];
+    for (let index = 0; index < job.slides.length; index++) pngs.push(await sections.nth(index).screenshot({ type: "png" }));
+    return { pngs, checks, milliseconds: Math.round(performance.now() - started) };
+  }, { javaScript: false });
 }
 
 const cut = (text: string) => text.slice(0, 300);

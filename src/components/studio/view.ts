@@ -1,16 +1,16 @@
-import { brandStyle, gapsIn as sharedGaps, isAnswered, type Angle, type Asset, type Brand, type BrandFact, type BrandView, type BrandStyle, type CritiqueSpan, type Draft, type Post, type PostView, type Question, type Variant } from "../../shared/studio";
+import { brandStyle, gapsIn as sharedGaps, isAnswered, type Angle, type Asset, type Brand, type BrandFact, type BrandView, type BrandStyle, type CritiqueSpan, type Draft, type ListedPost, type Post, type PostView, type Variant } from "../../shared/studio";
 
 /**
  * What the screens use from a post. Pages map the server view into this shape before it reaches the browser, so the
  * pipeline's internals (angle checks, critique reasons, rejected angles) are not part of the interface's contract.
  */
 export type VariantVM = Pick<Variant, "id" | "position" | "text" | "canned"> & {
-  angle: Pick<Angle, "idea" | "hook" | "ref_id" | "ref_quote" | "form">;
+  angle: Pick<Angle, "idea" | "hook" | "ref_id" | "ref_quote" | "form" | "reader">;
   draft: Pick<Draft, "used_refs" | "length_note" | "set_note">;
   spans: Pick<CritiqueSpan, "id" | "text" | "replacement" | "applied">[];
 };
 export type AssetVM = Pick<Asset, "id" | "kind" | "url" | "meta">;
-export type PostVM = Pick<Post, "id" | "brandId" | "platform" | "job" | "jobInferred" | "title" | "progress" | "idea" | "status" | "questions" | "answers" | "chosenVariantId" | "finalText" | "slides" | "error" | "canned" | "withPictures" | "createdAt" | "updatedAt"> & {
+export type PostVM = Pick<Post, "id" | "brandId" | "platform" | "job" | "jobInferred" | "title" | "progress" | "idea" | "status" | "questions" | "answers" | "chosenVariantId" | "finalText" | "error" | "canned" | "withPictures" | "createdAt" | "updatedAt"> & Pick<PostView, "slides" | "slideChanges"> & {
   variants: VariantVM[];
   assets: AssetVM[];
 };
@@ -21,11 +21,11 @@ export function toPostVM(post: PostView): PostVM {
   return {
     id: post.id, brandId: post.brandId, platform: post.platform, job: post.job, jobInferred: post.jobInferred, title: post.title, progress: post.progress,
     idea: post.idea, status: post.status, questions: post.questions, answers: post.answers,
-    chosenVariantId: post.chosenVariantId, finalText: post.finalText, slides: post.slides, error: post.error, canned: post.canned, withPictures: post.withPictures,
+    chosenVariantId: post.chosenVariantId, finalText: post.finalText, slides: post.slides, slideChanges: post.slideChanges, error: post.error, canned: post.canned, withPictures: post.withPictures,
     createdAt: post.createdAt, updatedAt: post.updatedAt,
     variants: post.variants.map(variant => ({
       id: variant.id, position: variant.position, text: variant.text, canned: variant.canned,
-      angle: { idea: variant.angle.idea, hook: variant.angle.hook, ref_id: variant.angle.ref_id, ref_quote: variant.angle.ref_quote, form: variant.angle.form },
+      angle: { idea: variant.angle.idea, hook: variant.angle.hook, ref_id: variant.angle.ref_id, ref_quote: variant.angle.ref_quote, form: variant.angle.form, reader: variant.angle.reader },
       draft: { used_refs: variant.draft.used_refs, length_note: variant.draft.length_note, set_note: variant.draft.set_note },
       spans: variant.spans.map(span => ({ id: span.id, text: span.text, replacement: span.replacement, applied: span.applied })),
     })),
@@ -33,7 +33,7 @@ export function toPostVM(post: PostView): PostVM {
   };
 }
 
-export const toPostRowVM = (post: Post): PostRowVM => ({
+export const toPostRowVM = (post: ListedPost): PostRowVM => ({
   id: post.id, idea: post.idea, title: post.title, platform: post.platform, status: post.status, questions: post.questions, answers: post.answers, error: post.error,
   progress: post.progress, createdAt: post.createdAt, updatedAt: post.updatedAt,
 });
@@ -98,7 +98,8 @@ const FORM_LABELS: Record<NonNullable<Angle["form"]>, string> = {
   opinion: "The opinion",
 };
 export const angleLabel = (variant: VariantVM) => (variant.angle.form ? FORM_LABELS[variant.angle.form] : `Version ${variant.position + 1}`);
-export const useLabel = (variant: VariantVM) => (variant.angle.form ? `Use ${FORM_LABELS[variant.angle.form].replace(/^The /u, "the ").replace(/^(Step|Problem|One)/u, word => word.toLowerCase())}` : "Use this one");
+/** "Version 2", or "Version 2 · The story" for a version written on a labelled form. */
+export const versionTitle = (variant: VariantVM, label: string) => (variant.angle.form ? `Version ${variant.position + 1} · ${label}` : label);
 
 export type SourceRef = { ref: string; title: string; quote: string; href?: string };
 
@@ -137,8 +138,8 @@ export function postStatus(post: PostRowVM): { tone: StatusTone; label: string }
   switch (post.status) {
     case "draft": return { tone: "draft", label: "Preparing the questions" };
     case "questions_ready": return { tone: "draft", label: `Waiting for your answers · ${answeredCount(post)} of ${post.questions.length}` };
-    case "generating": return { tone: "busy", label: "Writing three versions" };
-    case "variants_ready": return { tone: "pick", label: "Pick one of three" };
+    case "generating": return { tone: "busy", label: "Writing the post" };
+    case "variants_ready": return { tone: "pick", label: "Written · read and pick" };
     case "text_final": return { tone: "pick", label: "Slides not drawn yet" };
     case "rendering": return { tone: "busy", label: "Drawing the slides" };
     case "ready": return { tone: "ready", label: "Ready to download" };

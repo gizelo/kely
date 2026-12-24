@@ -1,12 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ARCHETYPE_SLOTS, PLATFORMS, type LookId, type RenderRequest, type SlideSpec } from "../../../shared/studio";
+import { ARCHETYPE_SLOTS, isDesign, MAX_SLIDE_REDESIGNS, PLATFORMS, type LookId, type RenderRequest, type SlideSpec } from "../../../shared/studio";
 import { api, PHOTO_TYPES } from "../client";
 import { copyText } from "./export";
 import { startedAtOf, stagesFor } from "../progress";
 import { Button, FieldError, InlineError, KelySays, Segmented, Toast, WaitPanel } from "../ui";
-import { errorDetail, fillGap, gapsIn, wordCount, type PostVM } from "../view";
+import { errorDetail, fillGap, gapsIn, versionTitle, wordCount, type PostVM } from "../view";
 import type { PostUpdate } from "./post-screen";
 import { setLabels, type BrandForPost } from "./variants";
 
@@ -86,20 +86,44 @@ function SlotEditor({ slide, disabled, onSave, onCancel }: { slide: SlideSpec; d
   );
 }
 
+/** Every piece of text on one designed slide, editable by hand. */
+function TextsEditor({ texts, disabled, onSave, onCancel }: { texts: string[]; disabled: boolean; onSave: (texts: string[]) => void; onCancel: () => void }) {
+  const [draft, setDraft] = useState(texts);
+  return (
+    <form className="s-stack" style={{ gap: 12 }} onSubmit={event => { event.preventDefault(); onSave(draft); }}>
+      {draft.map((text, index) => (
+        <div key={index} className="k-field">
+          <label className="k-label" htmlFor={`text-${index}`}>Text {index + 1}</label>
+          <input className="k-input" id={`text-${index}`} value={text} maxLength={1000} onChange={event => setDraft(draft.map((item, at) => (at === index ? event.target.value : item)))} />
+        </div>
+      ))}
+      <div className="s-row">
+        <Button type="submit" variant="dark" size="small" disabled={disabled}>Redraw this slide</Button>
+        <Button size="small" onClick={onCancel}>Cancel</Button>
+      </div>
+    </form>
+  );
+}
+
 /** Slides beside the text: previews, the issues Kely could not fix itself, and a menu for the look and the plan. */
 function Slides({ post, brand, update, stale }: { post: PostVM; brand: BrandForPost; update: PostUpdate; stale: boolean }) {
   const plan = post.slides;
+  const design = isDesign(plan) ? plan : null;
+  const template = isDesign(plan) ? null : plan;
+  const redesigns = post.slideChanges.redesigns;
   const rendering = post.status === "rendering";
   const failed = post.status === "failed" && post.error?.step === "render";
   const [editing, setEditing] = useState<number | null>(null);
   const [photoError, setPhotoError] = useState("");
   const photoInput = useRef<HTMLInputElement>(null);
   const assets = plan ? plan.assetIds.map(id => post.assets.find(asset => asset.id === id)) : [];
-  const drawn = Boolean(plan && assets.length === plan.slides.length && assets.every(Boolean));
-  const count = plan?.slides.length ?? 0;
+  const count = template?.slides.length ?? design?.assetIds.length ?? 0;
+  const drawn = count > 0 && assets.length === count && assets.every(Boolean);
+  const nameOf = (index: number) => (template ? ARCHETYPE[template.slides[index].archetype] : "");
   const photos = post.assets.filter(asset => asset.kind === "photo" && !asset.meta.hidden);
   const render = (input: RenderRequest) => update.run(() => api.render(post.id, input));
   const locked = update.busy || rendering;
+  const waiting = gapsIn(post.finalText ?? "").length > 0;
 
   async function addPhoto(file: File | undefined) {
     setPhotoError("");
@@ -112,49 +136,53 @@ function Slides({ post, brand, update, stale }: { post: PostVM; brand: BrandForP
   return (
     <section className="s-stack s-sticky" style={{ gap: 14 }} aria-labelledby="slides-title">
       <div className="s-label-row">
-        <h2 id="slides-title" className="ui-label">{plan ? `Slides · ${count}` : "Slides"}{post.withPictures ? " · with pictures" : ""}</h2>
+        <h2 id="slides-title" className="ui-label">{count ? `Slides · ${count}` : "Slides"}{post.withPictures ? " · with pictures" : ""}</h2>
       </div>
       {rendering && (
-        <WaitPanel title={drawn ? "Kely is redrawing the slides" : "Kely is drawing the slides"} usually={post.progress?.counts.wanted ? "usually 1–2 min with pictures" : "usually under a minute"}
+        <WaitPanel title={drawn ? "Kely is redrawing the slides" : "Kely is drawing the slides"} usually={post.progress?.counts.reuse ? "usually under a minute" : "usually 1–2 min"}
           slow={{ after: 20, text: "this can take a minute or two" }}
           since={startedAtOf(post.progress)} stages={stagesFor("render", post.progress, brand.name)}
           leave={drawn ? "The slides you see stay until the new ones are drawn. The text unlocks again then." : "The text unlocks again when the slides are drawn."} />
       )}
       {failed && <InlineError title="The slides didn't finish.">{errorDetail(post.error)} Your text is safe and you can copy it now. <button type="button" className="k-link" disabled={locked} onClick={() => void render({})}>Draw the slides again</button></InlineError>}
-      {!plan && !rendering && !failed && (
+      {(!plan || (design && count === 0)) && !rendering && !failed && (
         <div className="s-stack">
-          <KelySays small>The slides aren&apos;t drawn yet. I&apos;ll lay them out from your text, in {post.withPictures ? "your brand's colours, with pictures from your site" : "your brand's colours, type only"}.</KelySays>
-          <div><Button variant="dark" busy={locked} busyLabel="Starting…" onClick={() => void render({})}>Draw the slides</Button></div>
+          <KelySays small>The slides aren&apos;t drawn yet. I&apos;ll design them from your text, in {post.withPictures ? "your brand's colours, with pictures from your site" : "your brand's colours, without pictures"}.</KelySays>
+          {waiting ? <p className="k-help">First fill in or leave out the gaps in the text, then save it.</p> : <div><Button variant="dark" busy={locked} busyLabel="Starting…" onClick={() => void render({})}>Draw the slides</Button></div>}
         </div>
       )}
-      {plan && (drawn || rendering) && (
+      {plan?.problem && drawn && !rendering && <InlineError title="The slides didn't change.">{plan.problem.message}{design?.todo && <> <button type="button" className="k-link" disabled={locked} onClick={() => void render({})}>Finish the new ones</button></>}</InlineError>}
+      {plan && count > 0 && (drawn || rendering) && (
         <div className={`k-slides-grid${count === 1 ? " is-single" : ""}`} aria-busy={rendering || undefined}>
-          {plan.slides.map((slide, index) => {
+          {Array.from({ length: count }, (_, index) => {
             const asset = assets[index];
             const issue = plan.checks?.[index]?.find(check => check.severity === "error") ?? plan.checks?.[index]?.find(check => check.severity === "warning");
             return (
               <figure key={index} className="k-slide-figure">
                 {asset
-                  ? <div className={`k-slide-frame${issue?.severity === "error" && !rendering ? " has-issue" : ""}${stale || rendering || plan.stale ? " is-stale" : ""}`}><img src={asset.url} alt={`Slide ${index + 1} of ${count}: ${ARCHETYPE[slide.archetype]}`} width={1080} height={1350} /></div>
+                  ? <div className={`k-slide-frame${issue?.severity === "error" && !rendering ? " has-issue" : ""}${stale || rendering || plan.stale ? " is-stale" : ""}`}><img src={asset.url} alt={`Slide ${index + 1} of ${count}${template ? `: ${nameOf(index)}` : ""}`} width={1080} height={1350} /></div>
                   : <div className="k-slide-frame is-rendering" aria-hidden="true"><span className="k-skel" style={{ width: "50%" }} /><span className="k-skel" style={{ height: 30 }} /><span className="k-skel" style={{ width: "35%" }} /></div>}
-                <figcaption className="k-slide-cap">{index + 1} · {ARCHETYPE[slide.archetype]}{rendering ? (asset ? " · redrawing…" : " · drawing…") : issue?.severity === "error" ? ` · ${issue.message}` : ""}</figcaption>
+                <figcaption className="k-slide-cap">{index + 1}{template ? ` · ${nameOf(index)}` : ""}{rendering ? (asset ? " · redrawing…" : " · drawing…") : issue?.severity === "error" ? ` · ${issue.message}` : ""}</figcaption>
               </figure>
             );
           })}
         </div>
       )}
-      {stale && drawn && <KelySays small>You changed the text. Save it and I&apos;ll redraw the slides to match.</KelySays>}
+      {stale && drawn && <KelySays small>You changed the text. {redesigns > 0 ? "Save it and I'll redraw the slides to match." : "Save it; the slides stay as they are, because this post has used its redesigns."}</KelySays>}
       {plan && drawn && !rendering && (
         <details className="s-details s-sheet" style={{ padding: "14px 20px" }}>
           <summary className="s-label-row ui-label">Slide options</summary>
           <div className="s-stack" style={{ gap: 18, paddingTop: 12 }}>
-            <Segmented label="Look" value={plan.look} disabled={locked} options={LOOKS} onChange={look => { if (look !== plan.look) void render({ look }); }} />
+            {template && <Segmented label="Look" value={template.look} disabled={locked} options={LOOKS} onChange={look => { if (look !== template.look) void render({ look }); }} />}
             <div className="k-field">
               <span className="k-label">Text on one slide</span>
               {editing === null
-                ? <div className="s-row">{plan.slides.map((slide, index) => <Button key={index} variant="quiet" size="tiny" disabled={locked} onClick={() => setEditing(index)}>Slide {index + 1}</Button>)}</div>
-                : <SlotEditor key={`${editing}-${plan.assetIds[editing]}`} slide={plan.slides[editing]} disabled={locked} onCancel={() => setEditing(null)}
-                    onSave={slots => { const index = editing; setEditing(null); void render({ slides: plan.slides.map((spec, at) => (at === index ? { ...spec, slots } : spec)) }); }} />}
+                ? <div className="s-row">{(template?.slides ?? design?.texts ?? []).map((_, index) => <Button key={index} variant="quiet" size="tiny" disabled={locked} onClick={() => setEditing(index)}>Slide {index + 1}</Button>)}</div>
+                : template
+                  ? <SlotEditor key={`${editing}-${plan.assetIds[editing]}`} slide={template.slides[editing]} disabled={locked} onCancel={() => setEditing(null)}
+                    onSave={slots => { const index = editing; setEditing(null); void render({ slides: template.slides.map((spec, at) => (at === index ? { ...spec, slots } : spec)) }); }} />
+                  : <TextsEditor key={`${editing}-${plan.assetIds[editing]}`} texts={design?.texts[editing] ?? []} disabled={locked} onCancel={() => setEditing(null)}
+                    onSave={texts => { const index = editing; setEditing(null); void render({ texts: design!.texts.map((slide, at) => (at === index ? texts : slide)) }); }} />}
             </div>
             {post.withPictures && (
               <div className="k-field">
@@ -175,8 +203,8 @@ function Slides({ post, brand, update, stale }: { post: PostVM; brand: BrandForP
             )}
             <div className="k-field">
               <span className="k-label">Plan again</span>
-              <span className="k-help">Kely picks new layouts and lines from your text. Your hand edits on slides are replaced.</span>
-              <div><Button size="small" disabled={locked} onClick={() => void render({ replan: true })}>Plan the slides again</Button></div>
+              <span className="k-help">Kely designs new slides from your text. Your hand edits on slides are replaced. {redesigns} of {MAX_SLIDE_REDESIGNS} left for this post.</span>
+              <div><Button size="small" disabled={locked || waiting || redesigns === 0} onClick={() => void render({ replan: true })}>Plan the slides again</Button></div>
             </div>
           </div>
         </details>
@@ -200,21 +228,22 @@ export function Edit({ post, brand, update, onBack, onExport }: { post: PostVM; 
   const dirty = text !== saved;
   const gaps = gapsIn(text);
   const rendering = post.status === "rendering";
+  const redraws = gaps.length === 0 && (!post.slides || post.slideChanges.redesigns > 0);
   const ready = post.status === "ready" && !dirty && gaps.length === 0;
   const editable = ["text_final", "ready"].includes(post.status) || (post.status === "failed" && post.error?.step === "render");
 
   async function save() {
     if (!text.trim()) return setError("The post needs some text.");
     setError("");
-    await update.run(() => api.updateText(post.id, text.trim(), true));
+    await update.run(() => api.updateText(post.id, text.trim(), redraws));
   }
 
-  const barText = rendering ? (post.slides?.assetIds.length ? "Redrawing the slides to match your text…" : "Drawing the slides…") : gaps.length ? `Fill in or leave out the ${gaps.length === 1 ? "one gap" : `${gaps.length} gaps`}, then download.` : dirty ? "Save your changes so the slides match the text." : post.status === "ready" ? `Ready for ${PLATFORMS[post.platform]}.` : "The slides need drawing before the download.";
+  const barText = rendering ? (post.slides?.assetIds.length ? "Redrawing the slides to match your text…" : "Drawing the slides…") : gaps.length ? `Fill in or leave out the ${gaps.length === 1 ? "one gap" : `${gaps.length} gaps`}, ${post.slides ? "then download" : "then I'll draw the slides"}.` : dirty ? (redraws ? "Save your changes so the slides match the text." : "Save your changes, then download.") : post.status === "ready" ? `Ready for ${PLATFORMS[post.platform]}.` : "The slides need drawing before the download.";
   return (
     <>
       <div className="s-fold">
-        <span>{chosen ? `Version ${chosen.position + 1} · ${setLabels([...post.variants].sort((a, b) => a.position - b.position)).get(chosen.id)}` : "Your post"}</span>
-        <span className="s-fold-group"><small>Chosen from {post.variants.length}</small><button type="button" className="k-link" onClick={onBack}>Back to the {post.variants.length === 3 ? "three" : "versions"}</button></span>
+        <span>{chosen ? versionTitle(chosen, setLabels([...post.variants].sort((a, b) => a.position - b.position)).get(chosen.id) ?? "") : "Your post"}</span>
+        <span className="s-fold-group">{post.variants.length > 1 && <small>Chosen from {post.variants.length}</small>}<button type="button" className="k-link" onClick={onBack}>Back to {post.variants.length > 1 ? "the versions" : "Kely's text"}</button></span>
       </div>
       <div className="s-split">
         <section className="s-stack" style={{ gap: 16 }} aria-labelledby="text-title">
@@ -229,9 +258,9 @@ export function Edit({ post, brand, update, onBack, onExport }: { post: PostVM; 
           </div>
           <div className="s-row" style={{ gap: 14 }}>
             <span className="ui-small muted" aria-live="polite">{dirty ? "Unsaved changes" : "Saved"}</span>
-            {dirty && <Button variant="dark" size="small" busy={update.busy} busyLabel="Saving…" disabled={!editable} onClick={() => void save()}>Save and redraw the slides</Button>}
+            {dirty && <Button variant="dark" size="small" busy={update.busy} busyLabel="Saving…" disabled={!editable} onClick={() => void save()}>{redraws ? "Save and redraw the slides" : "Save"}</Button>}
             {dirty && <Button variant="quiet" size="small" onClick={() => setText(saved)}>Undo changes</Button>}
-            {dirty && post.slides && <span className="ui-small muted" style={{ flexBasis: "100%" }}>Saving keeps these slides on screen and plans new ones from the new text; slide text you changed by hand is replaced.</span>}
+            {dirty && post.slides && redraws && <span className="ui-small muted" style={{ flexBasis: "100%" }}>Saving keeps these slides on screen and designs new ones from the new text; slide text you changed by hand is replaced.</span>}
             {chosen && text !== chosen.text && <Button variant="quiet" size="small" onClick={() => setText(chosen.text)}>Back to Kely&apos;s version</Button>}
           </div>
         </section>

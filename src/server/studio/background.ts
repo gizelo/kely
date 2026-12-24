@@ -76,7 +76,7 @@ export async function heartbeat() {
 }
 
 /** The progress a step starts with; store it in the same update that moves the item to its running status. */
-export function startProgress(step: ProgressStep, extra: Partial<Pick<StepProgress, "stage" | "done" | "counts" | "rewriting">> = {}): StepProgress {
+export function startProgress(step: ProgressStep, extra: Partial<Pick<StepProgress, "stage" | "done" | "counts">> = {}): StepProgress {
   return { step, startedAt: new Date().toISOString(), stage: STEP_STAGES[step][0], done: [], counts: {}, ...extra };
 }
 

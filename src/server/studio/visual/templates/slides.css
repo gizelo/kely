@@ -142,7 +142,6 @@ p.slot, .s-items, .s-caption { text-wrap: pretty; }
 .look-editorial[data-kind="quote"] .s-quote::after { content: close-quote; color: var(--slide-accent-large); }
 .slide:lang(en) { quotes: "\201C" "\201D"; }
 .slide:lang(de) { quotes: "\201E" "\201C"; }
-.slide:lang(ru) { quotes: "\00AB" "\00BB"; }
 .look-editorial .s-attribution { --fit-max: 21; --fit-min: 21; margin-top: 48px; text-transform: uppercase; letter-spacing: 0.14em; font-weight: 600; color: var(--slide-muted); }
 
 .look-editorial[data-archetype="cta"] .stack { margin-top: auto; }

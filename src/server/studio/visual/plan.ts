@@ -54,10 +54,9 @@ const STOPWORDS = new Set([
   "with", "from", "that", "this", "your", "yours", "have", "will", "what", "when", "where", "which", "their", "there", "about", "into", "more", "than",
   "them", "they", "just", "like", "image", "photo", "picture", "illustration", "screenshot", "concept",
   "eine", "einer", "einem", "einen", "nicht", "sind", "oder", "auch", "mehr", "ihre", "ihren", "unser", "unsere", "bild", "foto",
-  "это", "этот", "эта", "как", "для", "что", "чтобы", "ваш", "ваша", "ваши", "наш", "наша", "наши", "фото", "картинка", "изображение",
 ]);
 
-/** Content words cut to five letters, so "card" meets "cards" and most Russian or German endings fall away. */
+/** Content words cut to five letters, so "card" meets "cards" and most German endings fall away. */
 function stems(text: string, ignore: Set<string>): Set<string> {
   const words = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
   return new Set(words.filter(word => [...word].length >= 4 && !STOPWORDS.has(word) && !ignore.has(word)).map(word => [...word].slice(0, 5).join("")));
@@ -215,9 +214,9 @@ export function toSlides(output: PlanOutput, photos: Photo[]): SlideSpec[] {
 
 // Rise is drawn as rising bars in every look, so it reads as a growth chart.
 const CHART_MOTIF: SlideMotif = "rise";
-const DECREASE_WORDS = /(?:^|[^\p{L}])(?:сократ|сокращ|сниз|сниж|уменьш|упал|упад|reduc|decreas|cut|fell|fall|drop|lower|shrank|shrunk|halv|senk|gesenkt|gesunken|reduz|verringer|halbiert)/iu;
+const DECREASE_WORDS = /(?:^|[^\p{L}])(?:reduc|decreas|cut|fell|fall|drop|lower|shrank|shrunk|halv|senk|gesenkt|gesunken|reduz|verringer|halbiert)/iu;
 const leadingAmount = (value: string) => {
-  const match = value.trim().match(/^[$€£₽¥]?\s*(\d+(?:[.,]\d+)?)\s*(.*)$/u);
+  const match = value.trim().match(/^[$€£¥]?\s*(\d+(?:[.,]\d+)?)\s*(.*)$/u);
   return match ? { amount: Number(match[1].replace(",", ".")), unit: match[2].trim().toLowerCase() } : null;
 };
 

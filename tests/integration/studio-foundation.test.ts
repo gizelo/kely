@@ -82,7 +82,6 @@ test("another owner's rows behave exactly like missing rows", async () => {
     await rejectsNotFound(store.createAsset(stranger, { postId: id, kind: "slide", contentType: "image/png", bytes: Buffer.from("x") }));
   }
   await rejectsNotFound(store.readAssetBytes(stranger, asset.id));
-  await rejectsNotFound(store.updateVariant(stranger, variant.id, { text: "Taken" }));
 
   const untouched = await store.postView(owner, post.id);
   assert.equal(untouched.status, "draft");

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { PLATFORMS, type PostResponse } from "../../../shared/studio";
 import { api, messageOf } from "../client";
 import { useTabSignal } from "../tab-signal";
@@ -36,7 +36,7 @@ export function PostScreen({ initial, brand }: { initial: PostVM; brand: BrandFo
   const top = useRef<HTMLDivElement>(null);
 
   usePolling(running, () => api.getPost(post.id), value => setPost(toPostVM(value.post)));
-  useTabSignal(post.status === "generating", "Writing 3 versions…", "3 posts ready", "Three versions of your post are ready to read.");
+  useTabSignal(post.status === "generating", "Writing your post…", "Post ready", "Your post is ready to read.");
   useTabSignal(post.status === "rendering", "Drawing the slides…", "Slides ready", "Your slides are drawn.");
 
   const run = useCallback(async (work: () => Promise<PostResponse>) => {
@@ -61,14 +61,16 @@ export function PostScreen({ initial, brand }: { initial: PostVM; brand: BrandFo
 
   const status = post.status;
   const failedStep = status === "failed" ? post.error?.step : undefined;
+  // Another version is written beside the finished ones, so they stay open meanwhile.
+  const keepsVersions = post.variants.length > 0 && (post.progress?.counts.version ?? 1) > 1;
   let body;
   if (view === "questions" && post.questions.length) body = <Questions post={post} update={update} revising onDone={() => show(null)} />;
   else if (view === "variants" && post.variants.length && status !== "generating") body = <Variants post={post} brand={brand} update={update} onRevise={() => show("questions")} onBack={() => show(null)} openAt={openAt} onOpen={setOpenAt} />;
   else if (view === "export" && status === "ready") body = <Export post={post} onBack={() => show(null)} />;
   else if (post.questions.length === 0) body = <QuestionsStart post={post} update={update} />;
   else if (status === "questions_ready" || failedStep === "generate" || failedStep === "questions") body = <Questions post={post} update={update} />;
-  else if (status === "generating") body = <WritingWait post={post} brand={brand} />;
-  else if (status === "variants_ready") body = <Variants post={post} brand={brand} update={update} onRevise={() => show("questions")} openAt={openAt} onOpen={setOpenAt} />;
+  else if (status === "generating" && !keepsVersions) body = <WritingWait post={post} brand={brand} />;
+  else if (status === "generating" || status === "variants_ready") body = <Variants post={post} brand={brand} update={update} onRevise={() => show("questions")} openAt={openAt} onOpen={setOpenAt} />;
   else body = <Edit post={post} brand={brand} update={update} onBack={() => show("variants")} onExport={() => show("export")} />;
 
   const narrowStep = post.questions.length > 0 && (status === "questions_ready" || failedStep === "generate" || view === "questions");

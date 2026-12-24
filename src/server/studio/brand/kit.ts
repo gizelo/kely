@@ -2,22 +2,20 @@ import type { BrandKit, Language, LookId } from "../../../shared/studio";
 import { contrast, luminance, mix, toHex, type Rgb } from "../media/color";
 
 /** Families the owner can pick; each must have a file in `FONT_FACES` (visual/fonts.ts) covering Latin Extended and Cyrillic. */
-export const STUDIO_FONTS = ["Inter", "Manrope", "Montserrat", "Golos Text", "Source Serif 4", "Unbounded"] as const;
+export const STUDIO_FONTS = ["Inter", "Manrope", "Montserrat", "Source Serif 4", "Unbounded"] as const;
 export type StudioFont = (typeof STUDIO_FONTS)[number];
 
 const FONT_MAP: [RegExp, StudioFont][] = [
   [/^inter\b/iu, "Inter"],
   [/^manrope\b/iu, "Manrope"],
   [/^montserrat\b/iu, "Montserrat"],
-  [/^golos/iu, "Golos Text"],
   [/^source serif/iu, "Source Serif 4"],
   [/^unbounded\b/iu, "Unbounded"],
   [/^(?:sora|dm sans|plus jakarta|outfit|urbanist|lexend|figtree|onest|geologica|nunito|quicksand|red hat|space grotesk|satoshi|general sans|gilroy|circular|avenir|futura|product sans|google sans|eudoxus|jost|wix madefor)/iu, "Manrope"],
   [/^(?:poppins|raleway|gotham|proxima|josefin|league spartan|kanit|archivo|bebas|oswald|anton|barlow|exo|titillium)/iu, "Montserrat"],
-  [/^(?:syne|clash|druk|monument|krona|tilt|dela gothic|russo|bricolage)/iu, "Unbounded"],
+  [/^(?:syne|clash|druk|monument|krona|tilt|dela gothic|bricolage)/iu, "Unbounded"],
   [/^(?:playfair|merriweather|lora|georgia|times|garamond|eb garamond|libre baskerville|cormorant|pt serif|noto serif|crimson|dm serif|fraunces|recoleta|tiempos|baskerville|didot|bodoni|literata|newsreader|spectral|instrument serif|serif$)/iu, "Source Serif 4"],
-  [/^(?:pt sans|pt root|ysabeau|rubik|fira sans|ibm plex sans|tt norms|tt commons|stem)/iu, "Golos Text"],
-  [/^(?:helvetica|arial|roboto|open sans|lato|noto sans|segoe|system-ui|-apple-system|blinkmacsystemfont|sf pro|ui-sans-serif|source sans|work sans|mulish|karla|public sans|geist|sans-serif$)/iu, "Inter"],
+  [/^(?:rubik|fira sans|ibm plex sans|ysabeau|helvetica|arial|roboto|open sans|lato|noto sans|segoe|system-ui|-apple-system|blinkmacsystemfont|sf pro|ui-sans-serif|source sans|work sans|mulish|karla|public sans|geist|sans-serif$)/iu, "Inter"],
 ];
 
 const families = (stack: string) => stack.split(",").map(part => part.trim().replace(/^["']|["']$/gu, "")).filter(Boolean);

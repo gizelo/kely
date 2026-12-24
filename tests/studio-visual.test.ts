@@ -182,8 +182,8 @@ test("the illustration prompt uses the style read from the brand's posts in plac
 
 test("a growth-chart motif gives way to a neutral one when the slides claim a figure went down", () => {
   const cover = (headline: string): SlideSpec => ({ archetype: "cover", slots: { headline } });
-  const figures = (value: string, value2: string): SlideSpec => ({ archetype: "number", slots: { value, value2, label: "До", label2: "После" } });
-  assert.equal(motifForClaim("rise", [cover("Сократили среднее время ответа клиенту за два месяца")]), "grid");
+  const figures = (value: string, value2: string): SlideSpec => ({ archetype: "number", slots: { value, value2, label: "Before", label2: "After" } });
+  assert.equal(motifForClaim("rise", [cover("Wir haben die Antwortzeit in zwei Monaten halbiert")]), "grid");
   assert.equal(motifForClaim("rise", [cover("Two months of support"), figures("4 h", "1 h")]), "grid");
   assert.equal(motifForClaim("rise", [cover("Two months of support"), figures("12%", "31%")]), "rise");
   assert.equal(motifForClaim("rise", [cover("Response time fell")], ["orbit", "rise"]), "orbit");

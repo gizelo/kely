@@ -2,12 +2,15 @@ import { z } from "zod";
 import { AppError } from "../errors";
 import { heartbeat } from "./background";
 import { studioImagesLive, studioLive } from "./env";
-import { costMicros, IMAGE_INPUT_TOKENS_UPPER_BOUND, imageCostMicros, imageWorstCaseMicros, inputTokensUpperBound, microsToUsd, worstCaseMicros, type ImageModel, type ImageUsage, type Model, type Usage } from "./pricing";
+import { costMicros, HIGH_DETAIL_IMAGE_TOKENS_UPPER_BOUND, IMAGE_INPUT_TOKENS_UPPER_BOUND, imageCostMicros, imageWorstCaseMicros, inputTokensUpperBound, LONG_CONTEXT_TOKENS, microsToUsd, worstCaseMicros, type ImageModel, type ImageUsage, type Model, type Usage } from "./pricing";
 import { failSpend, markSpendUnknown, reserveSpend, settleSpend } from "./spend";
 
 export type Effort = "low" | "medium" | "high";
-/** `fallback` answers the step instead when `model` is unavailable (see withFallback). */
-export type StepConfig = { model: Model; effort: Effort; maxOutputTokens: number; fallback?: Model };
+/**
+ * `fallback` answers the step instead when `model` is unavailable (see withFallback). `stream` is for steps that may
+ * write for minutes: the answer arrives as events under a longer deadline.
+ */
+export type StepConfig = { model: Model; effort: Effort; maxOutputTokens: number; fallback?: Model; stream?: true };
 
 // Limits include reasoning tokens. Each is kept at about 2.5 times the largest output of its step in studio_spend:
 // the guard reserves the full limit before every call, and an answer cut off at the limit fails and is still billed.
@@ -15,27 +18,32 @@ export const STUDIO_MODELS = {
   brief: { model: "gpt-6.1-terra", effort: "medium", maxOutputTokens: 2_000 },
   facts: { model: "gpt-6.1-terra", effort: "medium", maxOutputTokens: 4_000 },
   questions: { model: "gpt-6-luna", effort: "low", maxOutputTokens: 3_000, fallback: "gpt-6.1-terra" },
-  angles: { model: "gpt-6.1-terra", effort: "medium", maxOutputTokens: 4_500 },
-  filter: { model: "gpt-6-luna", effort: "low", maxOutputTokens: 4_000, fallback: "gpt-6.1-terra" },
-  draft: { model: "gpt-6.1-terra", effort: "medium", maxOutputTokens: 3_000 },
+  // One finished post measured 348 to 455 tokens at 120 to 130 words; the longest length setting is about three times that.
+  compose: { model: "gpt-6.3-astra", effort: "medium", maxOutputTokens: 3_000, stream: true },
+  fix: { model: "gpt-6.3-astra", effort: "medium", maxOutputTokens: 1_500, stream: true },
   critique: { model: "gpt-6.2-sol", effort: "medium", maxOutputTokens: 2_000 },
-  rewrite: { model: "gpt-6.1-terra", effort: "medium", maxOutputTokens: 2_000 },
   slides: { model: "gpt-6.1-terra", effort: "medium", maxOutputTokens: 2_500 },
+  // The largest measured answers are 2,471 and 843 tokens for three slides; a full set of six needs about twice that.
+  slideDesign: { model: "gpt-6.3-astra", effort: "medium", maxOutputTokens: 10_000, stream: true },
+  slideRevision: { model: "gpt-6.3-astra", effort: "medium", maxOutputTokens: 6_000, stream: true },
   vision: { model: "gpt-6-luna", effort: "low", maxOutputTokens: 1_000, fallback: "gpt-6.1-terra" },
 } satisfies Record<string, StepConfig>;
 
-/** An image is sent inline as a data URL; `low` detail fits it into 512×512, which bounds its tokens (see IMAGE_INPUT_TOKENS_UPPER_BOUND). */
-export type ModelContentPart = { type: "input_text"; text: string } | { type: "input_image"; image_url: `data:image/${"jpeg" | "png"};base64,${string}`; detail: "low" };
+/**
+ * An image is sent inline as a data URL. `low` detail fits it into 512×512; a `high` one must already fit 760×760. Both
+ * bound its tokens (see pricing.ts).
+ */
+export type ModelContentPart = { type: "input_text"; text: string } | { type: "input_image"; image_url: `data:image/${"jpeg" | "png"};base64,${string}`; detail: "low" | "high" };
 export type ModelMessage = { role: "developer" | "user"; content: string | ModelContentPart[] };
 
 /** Request size for the worst case: image data is counted by its token bound, not by its base64 bytes. */
 export function requestTokensUpperBound(body: ReturnType<typeof buildRequest>): number {
   let images = 0;
-  const textOnly = JSON.stringify(body, (key, value) => {
-    if (key === "image_url" && typeof value === "string") { images += 1; return ""; }
+  const textOnly = JSON.stringify(body, function (this: { detail?: unknown }, key, value) {
+    if (key === "image_url" && typeof value === "string") { images += this.detail === "high" ? HIGH_DETAIL_IMAGE_TOKENS_UPPER_BOUND : IMAGE_INPUT_TOKENS_UPPER_BOUND; return ""; }
     return value;
   });
-  return inputTokensUpperBound(textOnly) + images * IMAGE_INPUT_TOKENS_UPPER_BOUND;
+  return inputTokensUpperBound(textOnly) + images;
 }
 
 export type ModelCall<S extends z.ZodType> = {
@@ -47,6 +55,7 @@ export type ModelCall<S extends z.ZodType> = {
   effort: Effort;
   maxOutputTokens: number;
   fallback?: Model;
+  stream?: true;
   /** Added to the spend record's note. */
   note?: string;
   ownerId: string | null;
@@ -93,7 +102,7 @@ export function strictJsonSchema(schema: z.ZodType): Record<string, unknown> {
   return tighten(z.toJSONSchema(schema, { target: "draft-2020-12" }), "$") as Record<string, unknown>;
 }
 
-export function buildRequest(call: Pick<ModelCall<z.ZodType>, "step" | "model" | "messages" | "schema" | "schemaName" | "effort" | "maxOutputTokens" | "cacheKey">) {
+export function buildRequest(call: Pick<ModelCall<z.ZodType>, "step" | "model" | "messages" | "schema" | "schemaName" | "effort" | "maxOutputTokens" | "cacheKey" | "stream">) {
   return {
     model: call.model,
     input: call.messages,
@@ -101,6 +110,7 @@ export function buildRequest(call: Pick<ModelCall<z.ZodType>, "step" | "model" |
     text: { format: { type: "json_schema" as const, name: call.schemaName ?? `studio_${call.step.replace(/[^a-z0-9]+/gu, "_")}`.slice(0, 64), schema: strictJsonSchema(call.schema), strict: true } },
     max_output_tokens: call.maxOutputTokens,
     store: false,
+    ...(call.stream ? { stream: true as const } : {}),
     ...(call.cacheKey ? { prompt_cache_key: call.cacheKey } : {}),
   };
 }
@@ -111,6 +121,9 @@ function modelError(code: string, message: string) {
 
 // The slowest call measured locally took 76 s (angles); a call that has not answered by this point is treated as lost.
 const MODEL_TIMEOUT_MS = 180_000;
+// Measured at about 47 output tokens a second, a design that fills its limit takes about 130 s.
+const STREAM_TIMEOUT_MS = 300_000;
+const HEARTBEAT_EVERY_MS = 30_000;
 
 /**
  * The provider answered that it cannot serve the model right now (5xx, overloaded 429); another model may.
@@ -164,21 +177,39 @@ function errorSummary(raw: string): string {
   }
 }
 
+/** The response object that ends a Responses event stream, as JSON text; null when the stream ended without one. */
+async function finalStreamedResponse(response: Response): Promise<string | null> {
+  if (!response.body) return null;
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+    buffer += decoder.decode(chunk, { stream: true }).replace(/\r/gu, "");
+    for (let end = buffer.indexOf("\n\n"); end >= 0; end = buffer.indexOf("\n\n")) {
+      const data = buffer.slice(0, end).split("\n").filter(line => line.startsWith("data:")).map(line => line.slice(5).trim()).join("");
+      buffer = buffer.slice(end + 2);
+      if (!/"response\.(?:completed|incomplete|failed)"/u.test(data)) continue;
+      const event = JSON.parse(data) as { type?: unknown; response?: unknown };
+      if (["response.completed", "response.incomplete", "response.failed"].includes(String(event.type))) return JSON.stringify(event.response);
+    }
+  }
+  return null;
+}
+
 /**
  * Sends one request whose worst case is already reserved as `spendId` and returns its JSON body. Every other ending is
  * booked here: no response or an unreadable body keeps the worst case, an HTTP error is booked at $0. Nothing is retried.
  */
-async function postReserved(spendId: string, url: string, body: string, apiKey: string, options: { who: "model" | "image"; fallbackable: boolean }) {
+async function postReserved(spendId: string, url: string, body: string, apiKey: string, options: { who: "model" | "image"; fallbackable: boolean; stream?: boolean }) {
   const subject = options.who === "model" ? "The model" : "The image model";
   let response: Response;
   try {
-    response = await fetch(url, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` }, body, signal: AbortSignal.timeout(MODEL_TIMEOUT_MS) });
+    response = await fetch(url, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` }, body, signal: AbortSignal.timeout(options.stream ? STREAM_TIMEOUT_MS : MODEL_TIMEOUT_MS) });
   } catch (error) {
     await markSpendUnknown(spendId, { httpStatus: null, note: `No response (${(error as Error).name}); worst case kept because the request may have been billed.` });
     throw modelError("model_no_response", `${subject} did not respond. Nothing was retried; start the step again when ready.`);
   }
   const requestId = response.headers.get("x-request-id");
-  const raw = await response.text().catch(() => null);
+  const raw = await (options.stream && response.ok ? finalStreamedResponse(response) : response.text()).catch(() => null);
   if (raw === null) {
     await markSpendUnknown(spendId, { httpStatus: response.status, note: `${requestId ?? "no request id"}: body could not be read; worst case kept.` });
     throw modelError("model_no_response", `${subject} response could not be read. Nothing was retried.`);
@@ -200,7 +231,9 @@ async function postReserved(spendId: string, url: string, body: string, apiKey: 
 
 // No retries on the same model; an unavailable model with a fallback gets one more attempt there (withFallback).
 export async function callModel<S extends z.ZodType>(call: ModelCall<S>): Promise<ModelResult<z.output<S>>> {
-  const result = await withFallback(call, attempt => callOnce(attempt as ModelCall<S>));
+  // A run that was taken over still waits for its paid answer; the heartbeat after the call stops it.
+  const beating = setInterval(() => void heartbeat().catch(() => undefined), HEARTBEAT_EVERY_MS);
+  const result = await withFallback(call, attempt => callOnce(attempt as ModelCall<S>)).finally(() => clearInterval(beating));
   await heartbeat();
   return result;
 }
@@ -214,9 +247,11 @@ async function callOnce<S extends z.ZodType>(call: ModelCall<S>): Promise<ModelR
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) throw modelError("model_not_configured", "Live generation is on but no OpenAI key is configured.");
 
-  const worst = worstCaseMicros(call.model, requestTokensUpperBound(body), call.maxOutputTokens);
+  const inputBound = requestTokensUpperBound(body);
+  if (inputBound > LONG_CONTEXT_TOKENS) throw new AppError("model_input_too_long", "There is too much material for one step. Shorten the text and try again.", 413);
+  const worst = worstCaseMicros(call.model, inputBound, call.maxOutputTokens);
   const spendId = await reserveSpend({ ownerId: call.ownerId, postId: call.postId, brandId: call.brandId, step: call.step, model: call.model, worstCaseMicros: worst });
-  const posted = await postReserved(spendId, "https://api.openai.com/v1/responses", JSON.stringify(body), apiKey, { who: "model", fallbackable: true });
+  const posted = await postReserved(spendId, "https://api.openai.com/v1/responses", JSON.stringify(body), apiKey, { who: "model", fallbackable: true, stream: call.stream });
   const { status } = posted;
   const parsed = posted.json as RawResponse;
   const responseId = typeof parsed.id === "string" ? parsed.id : null;

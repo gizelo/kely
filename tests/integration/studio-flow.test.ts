@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { Pool } from "pg";
+import { MAX_VERSIONS } from "../../src/shared/studio";
 import { dropStudioTestDatabase } from "./studio-teardown";
 
 const adminUrl = process.env.KELY_STUDIO_TEST_ADMIN_URL ?? "postgresql://kely:kely_local_only@127.0.0.1:55432/postgres";
@@ -85,26 +86,38 @@ test("a required question is asked another way once, and its answer starts empty
   await assert.rejects(posts.generateVariants(viewer, asked.id, {}), (error: { code?: string }) => error.code === "answers_required");
 });
 
-test("writing one version again replaces only that version, at its place, and records progress while it runs", async () => {
+test("another version is added on the next open direction beside the first, which stays; versions stop at the limit", async () => {
   const { viewer, brandId } = await owner();
   const asked = await answeredPost(viewer, brandId);
-  const { post: started } = await posts.generateVariants(viewer, asked.id, {});
-  assert.equal(started.progress?.step, "generate");
+  await posts.generateVariants(viewer, asked.id, {});
   const first = await settled(viewer.id, asked.id);
-  assert.equal(first.status, "variants_ready");
-  assert.equal(first.progress, null);
-  const target = first.variants[1];
+  assert.deepEqual(first.variants.map(variant => variant.angle.id), ["A1"]);
+  assert.deepEqual(first.angles.map(angle => [angle.id, angle.kept]), [["A1", true], ["A2", false], ["A3", false]]);
 
-  const { post: rewriting } = await posts.rewriteOneVariant(viewer, asked.id, target.id);
-  assert.equal(rewriting.progress?.rewriting, target.id);
-  const after = await settled(viewer.id, asked.id);
-  assert.equal(after.status, "variants_ready");
-  assert.equal(after.variants.length, first.variants.length);
-  const replaced = after.variants.find(variant => variant.position === target.position)!;
-  assert.notEqual(replaced.id, target.id);
-  assert.deepEqual(after.variants.filter(variant => variant.position !== target.position).map(variant => variant.id), first.variants.filter(variant => variant.id !== target.id).map(variant => variant.id));
-  const { rows: [old] } = await db.pool.query("SELECT superseded_at FROM studio_variant WHERE id=$1", [target.id]);
-  assert.ok(old.superseded_at);
+  for (let count = 2; count <= MAX_VERSIONS; count += 1) {
+    const { post: running } = await posts.addVersion(viewer, asked.id);
+    assert.equal(running.progress?.counts.version, count);
+    const added = await settled(viewer.id, asked.id);
+    assert.deepEqual([added.status, added.variants.length, added.variants[0].id], ["variants_ready", count, first.variants[0].id]);
+  }
+  // Two directions came with the first post; the fourth version had to find its own and named two more.
+  const full = await settled(viewer.id, asked.id);
+  assert.deepEqual(full.variants.map(variant => [variant.position, variant.angle.id]), [[0, "A1"], [1, "A2"], [2, "A3"], [3, "A4"], [4, "A5"]]);
+  await assert.rejects(posts.addVersion(viewer, asked.id), (error: { code?: string }) => error.code === "version_limit_reached");
+});
+
+test("an extra version cut off by a restart returns the owner to the finished one; a changed answer drops the open directions", async () => {
+  const { viewer, brandId } = await owner();
+  const asked = await answeredPost(viewer, brandId);
+  await posts.generateVariants(viewer, asked.id, {});
+  const first = await settled(viewer.id, asked.id);
+  await store.updatePost(viewer.id, asked.id, { status: "generating", runId: background.newRunId(), progress: background.startProgress("generate", { counts: { version: 2 } }) });
+  await store.failStepsInterruptedBefore(new Date(Date.now() + 1000));
+  const back = await store.postView(viewer.id, asked.id);
+  assert.deepEqual([back.status, back.error?.code, back.variants[0].id], ["variants_ready", "interrupted", first.variants[0].id]);
+
+  const { post: corrected } = await posts.saveAnswers(viewer, asked.id, { answers: [{ questionId: "Q1", answer: "A corrected answer." }] });
+  assert.deepEqual(corrected.angles.map(angle => angle.id), ["A1"]);
 });
 
 test("saving text with redraw keeps the slides on screen while they are planned again", async () => {

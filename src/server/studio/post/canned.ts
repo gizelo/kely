@@ -1,11 +1,11 @@
-import { angleFormSchema, type Angle, type Answer, type Post, type Question } from "../../../shared/studio";
+import type { Answer, Post, Question } from "../../../shared/studio";
 import type { MaterialItem } from "./material";
-import type { anglesOutputSchema, critiqueOutputSchema, draftOutputSchema, filterOutputSchema, questionsOutputSchema, rewriteOutputSchema, swapOutputSchema } from "./prompts";
+import type { composeOutputSchema, critiqueOutputSchema, questionsOutputSchema, rewriteOutputSchema, swapOutputSchema } from "./prompts";
 import type { z } from "zod";
 
 // Canned model outputs, returned by callModel when live calls are off. Each is labelled so nobody
 // mistakes it for model output, and each is shaped from the post's own material so the flow behaves
-// like the real one: drafts differ by angle, the critique flags a span, the rewrite removes it.
+// like the real one: versions differ by direction, the critique flags a span, the rewrite removes it.
 
 export const CANNED = "[Canned]";
 const CLICHE = "In today's fast-paced world";
@@ -39,52 +39,27 @@ export function cannedSwap(asked: Pick<Question, "question" | "purpose">): z.inp
   };
 }
 
-export function cannedAngles(items: MaterialItem[], idea: string): z.input<typeof anglesOutputSchema> {
-  const material = items.length ? items : [{ id: "F1", text: idea, purpose: "fact" as const, question: null }];
-  return {
-    angles: Array.from({ length: 8 }, (_, index) => {
-      const item = material[index % material.length];
-      return {
-        idea: `${CANNED} Idea ${index + 1} built on ${item.id}.`,
-        hook: `${CANNED} Hook ${index + 1}: ${item.text.slice(0, 80)}`,
-        ref_id: item.id,
-        ref_quote: item.text.slice(0, 200),
-        takeaway: `${CANNED} Takeaway ${index + 1}.`,
-        missing: index % 3 === 0 ? `${CANNED} a real number` : "",
-        form: angleFormSchema.options[index % angleFormSchema.options.length],
-      };
-    }),
+/** `number` counts the versions of the post, so each canned one differs. */
+export function cannedPost(items: MaterialItem[], number: number): z.input<typeof composeOutputSchema> {
+  const direction = (index: number) => {
+    const item = items[index % items.length];
+    return { idea: `${CANNED} Idea ${index + 1} built on ${item.id}.`, first_line: `${CANNED} Hook ${index + 1}: ${item.text.slice(0, 80)}`, ref_id: item.id };
   };
-}
-
-export function cannedChecks(angles: Pick<Angle, "id">[]): z.input<typeof filterOutputSchema> {
-  const note = `${CANNED} No model checked this angle.`;
+  const own = direction(number - 1);
   return {
-    checks: angles.map((angle, index) => ({
-      angle_id: angle.id,
-      specific: index % 4 !== 3, specific_reason: note,
-      grounded: true, grounded_reason: note,
-      duplicate: index === 6, duplicate_of: index === 6 ? "A1" : "", duplicate_reason: note,
-    })),
-  };
-}
-
-export function cannedDraft(angle: Angle, item: MaterialItem | undefined): z.input<typeof draftOutputSchema> {
-  const placeholder = "[NEEDS: a real detail from the founder]";
-  return {
+    reader: `${CANNED} No model chose a reader.`,
+    point: own.idea,
     post: [
-      angle.hook,
+      own.first_line,
       "",
-      `${CANNED} No model wrote this text. ${CLICHE}, this draft rests on ${angle.ref_id}:`,
+      `${CANNED} No model wrote this text. ${CLICHE}, this draft rests on ${own.ref_id}:`,
       "",
-      item?.text ?? angle.ref_quote,
+      items.find(item => item.id === own.ref_id)!.text,
       "",
-      `The detail that would finish it: ${placeholder}`,
+      "The detail that would finish it: [NEEDS: a real detail from the founder]",
     ].join("\n"),
-    used_refs: [angle.ref_id],
-    placeholders: [placeholder],
-    voice_note: `${CANNED} No voice was followed.`,
-    built_as: angle.form ?? "other",
+    used_refs: [own.ref_id],
+    other_directions: [direction(number), direction(number + 1)],
   };
 }
 

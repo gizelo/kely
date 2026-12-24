@@ -1,7 +1,7 @@
 import { z } from "zod";
 
-export const LANGUAGES = { en: "English", de: "German", ru: "Russian" } as const;
-export const languageSchema = z.enum(["en", "de", "ru"]);
+export const LANGUAGES = { en: "English", de: "German" } as const;
+export const languageSchema = z.enum(["en", "de"]);
 export type Language = z.infer<typeof languageSchema>;
 
 export const PLATFORMS = { linkedin: "LinkedIn", instagram: "Instagram" } as const;
@@ -67,12 +67,12 @@ export const brandStyleSchema = z.object({
   emoji: z.enum(["none", "some"]),
   hashtags: z.enum(["none", "few"]),
   length: z.enum(["short", "medium", "long"]),
-  /** How posts address readers; only for languages with a formal and an informal "you" (German, Russian). */
+  /** How posts address readers; only for languages with a formal and an informal "you" (German). */
   address: z.enum(["formal", "informal"]).optional(),
 }).strict();
 export type BrandStyle = z.infer<typeof brandStyleSchema>;
 export const DEFAULT_BRAND_STYLE: BrandStyle = { person: "company", emoji: "none", hashtags: "none", length: "medium" };
-export const languageHasAddress = (language: Language) => language === "de" || language === "ru";
+export const languageHasAddress = (language: Language) => language === "de";
 
 /** The brand's style with defaults filled in; brands without a stored style speak as the company. */
 export function brandStyle(brand: { language: Language; kit: { style?: BrandStyle } | null }): BrandStyle {
@@ -158,7 +158,7 @@ export type StepError = z.infer<typeof stepErrorSchema>;
 /** The stages each long step reports, in order; the interface words them. */
 export const STEP_STAGES = {
   analyze: ["pages", "pictures", "facts", "brief"],
-  generate: ["angles", "filter", "drafts"],
+  generate: ["write", "check"],
   render: ["plan", "pictures", "render"],
 } as const;
 export type ProgressStep = keyof typeof STEP_STAGES;
@@ -166,7 +166,7 @@ const stageIdSchema = z.string().regex(/^[a-z_]{1,30}$/u);
 
 /**
  * Where a running step is, written by the step under its run id. `startedAt` is when the run started (not the
- * heartbeat); `counts` carries the numbers a stage can say ("9 angles", "1 of 3 written").
+ * heartbeat); `counts` carries the numbers a stage can say ("4 pages", "1 of 3 pictures").
  */
 export const stepProgressSchema = z.object({
   step: z.enum(["analyze", "generate", "render"]),
@@ -174,8 +174,6 @@ export const stepProgressSchema = z.object({
   stage: stageIdSchema,
   done: z.array(stageIdSchema).max(10),
   counts: z.record(stageIdSchema, z.number().int().min(0).max(1000)).default({}),
-  /** Set while a single variant is being written again. */
-  rewriting: id.optional(),
 }).strict();
 export type StepProgress = z.infer<typeof stepProgressSchema>;
 
@@ -264,6 +262,8 @@ export const angleSchema = z.object({
   kept: z.boolean(),
   keep_note: line(300),
   form: angleFormSchema.optional(),
+  /** Who the post is for and what they already think or worry about; set on a written post. */
+  reader: line(400).optional(),
 }).strict();
 export type Angle = z.infer<typeof angleSchema>;
 
@@ -280,8 +280,11 @@ export const draftSchema = z.object({
 export type Draft = z.infer<typeof draftSchema>;
 
 export const clicheCategorySchema = z.enum(["empty_opener", "not_x_but_y", "hype_word", "filler_exposition", "vague_claim", "forced_triplet", "engagement_bait", "emoji_or_hashtag_padding"]);
-/** off_style: breaks the brand's style settings (person, form of address, emoji, hashtags). */
-export const spanCategorySchema = z.enum([...clicheCategorySchema.options, "unsupported", "off_style"]);
+/**
+ * off_style: breaks the brand's style settings (person, form of address, emoji, hashtags).
+ * missing_caveat: the sentence that has to carry a condition the post needs and leaves out.
+ */
+export const spanCategorySchema = z.enum([...clicheCategorySchema.options, "unsupported", "off_style", "missing_caveat"]);
 
 export const critiqueSpanSchema = z.object({
   id: z.string().regex(/^S[1-9][0-9]?$/u),
@@ -413,13 +416,16 @@ export const slideSpecSchema = z.object({
 export type SlideSpec = z.infer<typeof slideSpecSchema>;
 
 export const slideCheckSchema = z.object({
-  kind: z.enum(["limit", "overflow", "min_size", "contrast", "margin", "font"]),
+  kind: z.enum(["limit", "overflow", "min_size", "contrast", "margin", "font", "image"]),
   /** error: the slide should not be published as is; warning: worth a look; info: a substitution or fallback was applied. */
   severity: z.enum(["error", "warning", "info"]),
   slot: line(40),
   message: required(300),
 }).strict();
 export type SlideCheck = z.infer<typeof slideCheckSchema>;
+
+/** Why the last change to the slides did not happen while the ones on show stayed usable. */
+const slideProblemSchema = z.object({ code: z.string().regex(/^[a-z][a-z_]{0,59}$/u), message: required(600) }).strict();
 
 export const slidePlanSchema = z.object({
   look: lookIdSchema,
@@ -432,8 +438,43 @@ export const slidePlanSchema = z.object({
   illustration: line(120).optional(),
   /** The text changed after this plan was made; the next render plans again instead of drawing it. */
   stale: z.literal(true).optional(),
+  problem: slideProblemSchema.optional(),
 }).strict();
 export type SlidePlan = z.infer<typeof slidePlanSchema>;
+
+/** Full redesigns after a post's first design, and changes asked for in the owner's words. Each is a paid model call. */
+export const MAX_SLIDE_REDESIGNS = 3;
+export const MAX_SLIDE_WORD_EDITS = 10;
+
+/**
+ * Slides a model wrote as HTML and CSS. The markup is stored sanitised and stays on the server: a browser client only
+ * ever gets `SlideDesignView`.
+ */
+export const slideDesignSchema = z.object({
+  kind: z.literal("design"),
+  css: z.string().max(80_000),
+  /** Inner HTML of each slide. */
+  slides: z.array(z.string().min(1).max(40_000)).min(1).max(6),
+  /** The pictures the markup may name as `assets/<name>`. */
+  images: z.array(z.object({ name: z.string().regex(/^[a-z0-9-]{1,40}\.(?:svg|png|jpg|webp)$/u), assetId: id }).strict()).max(12),
+  /** The PNGs on show. While `todo` is set they are an earlier version, or empty when nothing has been drawn yet. */
+  assetIds: z.array(id).max(6),
+  checks: z.array(z.array(slideCheckSchema).max(60)).max(6).optional(),
+  /** Paid work not finished yet. "revise": draw, then ask for the revision; "draw": only draw. The next render resumes here. */
+  todo: z.enum(["revise", "draw"]).optional(),
+  /** The text changed after this design was made; the next render designs again. */
+  stale: z.literal(true).optional(),
+  problem: slideProblemSchema.optional(),
+}).strict();
+export type SlideDesign = z.infer<typeof slideDesignSchema>;
+
+export const postSlidesSchema = z.union([slidePlanSchema, slideDesignSchema]);
+export type PostSlides = z.infer<typeof postSlidesSchema>;
+export const isDesign = <T extends object>(slides: T | null | undefined): slides is Extract<T, { kind: "design" }> => Boolean(slides && "kind" in slides);
+
+/** `texts` holds the plain text pieces of each slide, for editing by hand; empty while the design waits to be drawn. */
+export type SlideDesignView = Omit<SlideDesign, "css" | "slides" | "images"> & { texts: string[][] };
+export type PostSlidesView = SlidePlan | SlideDesignView;
 
 // ---------- Assets, events, spend ----------
 
@@ -493,7 +534,6 @@ export const eventSchema = z.object({
 export type StudioEvent = z.infer<typeof eventSchema>;
 
 export const spendStatusSchema = z.enum(["pending", "settled", "failed", "unknown"]);
-export type SpendStatus = z.infer<typeof spendStatusSchema>;
 
 export const spendSummarySchema = z.object({
   live: z.boolean(),
@@ -529,7 +569,7 @@ export const postSchema = z.object({
   angles: z.array(angleSchema).max(12),
   chosenVariantId: id.nullable(),
   finalText: z.string().max(10000).nullable(),
-  slides: slidePlanSchema.nullable(),
+  slides: postSlidesSchema.nullable(),
   error: stepErrorSchema.nullable(),
   canned: z.boolean(),
   /** "With pictures" at variant choice: brand and site images and generated illustrations may go on the slides. */
@@ -544,11 +584,14 @@ export const postSchema = z.object({
 }).strict();
 export type Post = z.infer<typeof postSchema>;
 
-export const postViewSchema = postSchema.extend({
-  variants: z.array(variantSchema),
-  assets: z.array(assetSchema),
-}).strict();
-export type PostView = z.infer<typeof postViewSchema>;
+/** A post as it leaves the server. */
+export type ListedPost = Omit<Post, "slides"> & { slides: PostSlidesView | null };
+export type PostView = ListedPost & {
+  variants: Variant[];
+  assets: Asset[];
+  /** What is left of MAX_SLIDE_REDESIGNS and MAX_SLIDE_WORD_EDITS. */
+  slideChanges: { redesigns: number; wordEdits: number };
+};
 
 // ---------- HTTP requests ----------
 
@@ -626,8 +669,11 @@ export type UpdatePostRequest = z.infer<typeof updatePostRequestSchema>;
 /** POST posts/:id/questions/:questionId/swap: the owner does not know; Kely asks the same thing another way, once. */
 export const swapQuestionRequestSchema = z.object({}).strict();
 
-/** POST posts/:id/variants/:variantId/rewrite: write this one version again on the same angle. */
-export const rewriteVariantRequestSchema = z.object({}).strict();
+/** Current versions a post can hold: the first one and what "Another version" adds. */
+export const MAX_VERSIONS = 5;
+
+/** POST posts/:id/variants: write one more version beside the current ones. */
+export const anotherVersionRequestSchema = z.object({}).strict();
 
 export const questionsRequestSchema = z.object({}).strict();
 export type QuestionsRequest = z.infer<typeof questionsRequestSchema>;
@@ -644,7 +690,7 @@ export type GenerateRequest = z.infer<typeof generateRequestSchema>;
 export const chooseRequestSchema = z.object({ variantId: id, withPictures: z.boolean().optional() }).strict();
 export type ChooseRequest = z.infer<typeof chooseRequestSchema>;
 
-/** With `redraw` the slides stay on screen and are planned again from the new text in the background. */
+/** With `redraw` the slides stay on screen and are designed again from the new text in the background, while redesigns are left. */
 export const textRequestSchema = z.object({ text: required(10000), redraw: z.literal(true).optional() }).strict();
 export type TextRequest = z.infer<typeof textRequestSchema>;
 
@@ -652,10 +698,16 @@ export const renderRequestSchema = z.object({
   look: lookIdSchema.optional(),
   /** Hand-edited slot text for the current plan; archetypes and images must stay as planned. Re-renders without a model call. */
   slides: z.array(slideSpecSchema).min(1).max(6).optional(),
-  /** Plan the slides again from the final text (one model call). Without it an existing plan is only re-rendered. */
+  /** Hand-edited text of a design: the same pieces `SlideDesignView.texts` listed, in the same order. No model call. */
+  texts: z.array(z.array(z.string().max(1000)).max(400)).min(1).max(6).optional(),
+  /** Design the slides again from the final text. Without it existing slides are only drawn again. */
   replan: z.literal(true).optional(),
 }).strict();
 export type RenderRequest = z.infer<typeof renderRequestSchema>;
+
+/** POST posts/:id/revise-slides: what to change on the slides, in the owner's words. */
+export const reviseSlidesRequestSchema = z.object({ request: required(500) }).strict();
+export type ReviseSlidesRequest = z.infer<typeof reviseSlidesRequestSchema>;
 
 export const exportFormatSchema = z.enum(["png", "zip", "pdf", "caption"]);
 export type ExportFormat = z.infer<typeof exportFormatSchema>;
@@ -674,10 +726,8 @@ export type BrandView = Brand & { readingNotes: string[] };
 export type BrandResponse = { brand: BrandView };
 export type BrandListResponse = { brands: Brand[] };
 export type PostResponse = { post: PostView };
-export type PostListResponse = { posts: Post[] };
-export type SpendResponse = { spend: OwnerSpend };
+export type PostListResponse = { posts: ListedPost[] };
 export type AssetResponse = { asset: Asset };
-export type ApiErrorBody = { error: { code: string; message: string } };
 
 // ---------- Rules the server enforces and the interface mirrors ----------
 

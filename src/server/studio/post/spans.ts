@@ -1,4 +1,5 @@
 import type { CritiqueSpan } from "../../../shared/studio";
+import { wordCount } from "./style";
 
 export const placeholdersIn = (text: string) => text.match(/\[NEEDS:[^\]]*\]/gu) ?? [];
 
@@ -46,6 +47,19 @@ export function tidy(text: string): string {
     .join("\n")
     .replace(/\n{3,}/gu, "\n\n")
     .trim();
+}
+
+/** Leaves out the filler flags whose removal would take a long enough post below `floor` words: a full post beats a trimmed one. The rest is renumbered, because later flags take the next number. */
+export function keepingLength(post: string, spans: CritiqueSpan[], floor: number): CritiqueSpan[] {
+  let words = wordCount(post);
+  if (words < floor) return spans;
+  return spans.filter(span => {
+    if (span.category !== "filler_exposition" || !span.found_in_draft) return true;
+    const left = words - wordCount(span.text);
+    if (left < floor) return false;
+    words = left;
+    return true;
+  }).map((span, index) => ({ ...span, id: `S${index + 1}` }));
 }
 
 /**

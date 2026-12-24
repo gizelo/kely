@@ -3,37 +3,11 @@ import test from "node:test";
 import { z } from "zod";
 import { AppError } from "../src/server/errors";
 import type { ModelCall } from "../src/server/studio/openai";
-import type { Angle, AngleForm, CritiqueSpan } from "../src/shared/studio";
+import type { Brand, CritiqueSpan, PostJob } from "../src/shared/studio";
+import { sharedContext } from "../src/server/studio/post/material";
 import { normalisedEditDistance } from "../src/server/studio/post/measure";
-import { selectAngles } from "../src/server/studio/post/select";
 import { withStyleSpans } from "../src/server/studio/post/pipeline";
-import { applySpans } from "../src/server/studio/post/spans";
-
-const check = { specific: true, specific_reason: "", grounded: true, grounded_reason: "", duplicate: false, duplicate_of: "", duplicate_reason: "" };
-const angle = (id: string, ref_id: string, form: AngleForm, passed = true): Angle => ({
-  id, idea: id, hook: id, ref_id, ref_quote: "q", takeaway: "t", missing: "", check: { ...check, specific: passed }, passed, kept: false, keep_note: "", form,
-});
-const purposes: Record<string, string> = { I1: "what_happened", I2: "result", I3: "number", I4: "what_went_wrong" };
-const purposeOf = (ref: string) => purposes[ref] ?? "fact";
-
-test("angle selection spreads across answers and purposes instead of taking the first three that passed", () => {
-  const angles = [angle("A1", "I1", "story"), angle("A2", "I1", "steps"), angle("A3", "I1", "opinion"), angle("A4", "F1", "story"), angle("A5", "I3", "result_first"), angle("A6", "I2", "detail_zoom")];
-  const { kept } = selectAngles(angles, purposeOf);
-  assert.deepEqual(kept.map(item => item.ref_id), ["I1", "I3", "I2"]);
-  assert.match(kept[1].keep_note, /^slot 2: passed; new item I3, new form result_first, new purpose number/u);
-});
-
-test("angle selection fills missing slots with non-specific angles and says so", () => {
-  const angles = [angle("A1", "I1", "story"), angle("A2", "I2", "steps", false), angle("A3", "I1", "opinion")];
-  const { kept, angles: marked } = selectAngles(angles, purposeOf);
-  assert.deepEqual(kept.map(item => item.id), ["A1", "A3", "A2"]);
-  assert.match(marked.find(item => item.id === "A2")!.keep_note, /FAILED the specificity check/u);
-});
-
-test("an angle on a used item in a used form is a near copy and is left out, even if the set stays short", () => {
-  const { kept } = selectAngles([angle("A1", "I1", "story"), angle("A2", "I1", "story"), angle("A3", "I2", "story")], purposeOf);
-  assert.deepEqual(kept.map(item => item.id), ["A1", "A3"]);
-});
+import { applySpans, keepingLength } from "../src/server/studio/post/spans";
 
 const span = (id: string, text: string, replacement: string | null): CritiqueSpan => ({
   id, text, type: "cliche", category: "filler_exposition", reason: "", closest_ref: "", found_in_draft: true, replacement, applied: false,
@@ -48,6 +22,12 @@ test("removing flagged spans leaves no stray spaces, blank lines or lowercase se
   ]);
   assert.equal(text, "First line.\n\nThe old pipeline retold sites.\n\nWe rebuilt it.");
   assert.ok(spans.every(item => item.applied));
+});
+
+test("filler is cut only while the post stays long enough; other flags are always kept", () => {
+  const post = "One two three four five. Six seven. Eight nine ten.";
+  const flags = [span("S1", "Six seven.", null), span("S2", "Eight nine ten.", null), { ...span("S3", "One two three four five.", null), category: "unsupported" as const }];
+  assert.deepEqual(keepingLength(post, flags, 7).map(item => [item.id, item.text]), [["S1", "Six seven."], ["S2", "One two three four five."]]);
 });
 
 test("a span not present verbatim is ignored and marked unapplied", () => {
@@ -76,7 +56,7 @@ test("a company brand's text is checked for the first person, emoji and hashtags
     ["#fintech", ""],
   ]);
   assert.equal(applySpans(text, spans).text.split("\n")[2], "We fixed it in two weeks, #1 in the region.");
-  assert.deepEqual(withStyleSpans([], "Я заметил, что клиенты ждут. Мы это исправили.", company, "ru").map(span => span.text), ["Я заметил, что клиенты ждут."]);
+  assert.deepEqual(withStyleSpans([], "Mir ist aufgefallen, dass Kunden warten. Wir haben das geändert.", company, "de").map(span => span.text), ["Mir ist aufgefallen, dass Kunden warten."]);
   assert.equal(withStyleSpans([], text, { ...company, person: "founder", emoji: "some", hashtags: "few" }, "en").length, 0);
   assert.deepEqual(withStyleSpans([], "We saw a friend sell USDT through P2P three times in one week. We help you pay a friend in seconds.", company, "en").map(span => span.text), ["We saw a friend sell USDT through P2P three times in one week."]);
 });
@@ -116,20 +96,12 @@ test("tappable answers survive only when their source text is really in the cite
     { id: "F2", claim: "Pay with Apple Pay or Google Pay.", quote: "Pay online or by phone with Apple Pay or Google Pay." },
   ];
   assert.deepEqual(groundedOptions([
-    { label: "Пополнение с баланса USDT", source: "F1", source_text: "fund your card directly from your Girex USDT balance" },
-    { label: "Оплата через Apple Pay", source: "f2", source_text: "Apple Pay or Google Pay" },
-    { label: "Кэшбэк 5%", source: "F2", source_text: "5% cashback" },
-    { label: "Виртуальная карта", source: "F9", source_text: "virtual card" },
-    { label: "Карты", source: "idea", source_text: "карт" },
-  ], facts, "Фича с картами"), ["Пополнение с баланса USDT", "Оплата через Apple Pay", "Карты"]);
-});
-
-test("a variant keeps its form label only when it is built that way", async () => {
-  const { formHeld } = await import("../src/server/studio/post/select");
-  assert.equal(formHeld("steps", "Do this.\n1. Create a card.\n2. Fund it.\n3. Pay.", "steps"), "steps");
-  assert.equal(formHeld("steps", "Create a card. Fund it. Pay with your phone.", "steps"), undefined);
-  assert.equal(formHeld("story", "Text", "result_first"), undefined);
-  assert.equal(formHeld("story", "Text", "story"), "story");
+    { label: "Aufladen vom USDT-Guthaben", source: "F1", source_text: "fund your card directly from your Girex USDT balance" },
+    { label: "Zahlen mit Apple Pay", source: "f2", source_text: "Apple Pay or Google Pay" },
+    { label: "5 % Cashback", source: "F2", source_text: "5% cashback" },
+    { label: "Virtuelle Karte", source: "F9", source_text: "virtual card" },
+    { label: "Karten", source: "idea", source_text: "karten" },
+  ], facts, "Neue Funktion für Karten"), ["Aufladen vom USDT-Guthaben", "Zahlen mit Apple Pay", "Karten"]);
 });
 
 test("a replacement that already carries the next words does not repeat them", () => {
@@ -137,4 +109,11 @@ test("a replacement that already carries the next words does not repeat them", (
   const { text } = applySpans(post, [span("S1", "marked the beginning of a new chapter", "brought Vasilisa, the puppy I kept, into my life with Labradors")]);
   assert.equal(text, "That litter brought Vasilisa, the puppy I kept, into my life with Labradors. Vasilisa stayed.");
   assert.equal(applySpans("We grew fast in 2024. Then we hired.", [span("S1", "grew fast", "grew by a third")]).text, "We grew by a third in 2024. Then we hired.");
+});
+
+test("the material names no kind of post until one is decided, so the stored default cannot sway the decision", () => {
+  const brand = { name: "Acme", website: "", language: "en", facts: [], brief: null, examples: [], style: null } as unknown as Brand;
+  const context = (job: PostJob | null) => sharedContext({ brand, post: { platform: "linkedin", job, idea: "We launched a card.", questions: [], answers: [] }, withInterview: false });
+  assert.doesNotMatch(context(null), /Post job/u);
+  assert.match(context("launch"), /Post job: launch/u);
 });

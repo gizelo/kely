@@ -13,3 +13,4 @@ test-results/
 .pnpm-store/
 *.tsbuildinfo
 .claude/worktrees/
+output/

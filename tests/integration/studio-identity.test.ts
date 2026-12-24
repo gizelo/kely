@@ -58,18 +58,18 @@ const GERMAN = [
 
 test("a re-read that finds too little leaves the name and language as they were", async () => {
   const ownerId = await owner();
-  const website = "https://kaiten.example/";
-  const brand = await store.createBrand(ownerId, shared.createBrandRequestSchema.parse({ name: "Кайтен", website, language: "ru" }));
-  const kit = kits.buildKit({ name: "Кайтен", website, language: "ru", probe: null, logo: null });
-  const brief = { audience: "Команды", positioning: [], voice: "Спокойно", phrases: [], avoid: [], constraints: [] };
+  const website = "https://praxis-linden.example/";
+  const brand = await store.createBrand(ownerId, shared.createBrandRequestSchema.parse({ name: "Praxis Linden", website, language: "de" }));
+  const kit = kits.buildKit({ name: "Praxis Linden", website, language: "de", probe: null, logo: null });
+  const brief = { audience: "Familien", positioning: [], voice: "Ruhig", phrases: [], avoid: [], constraints: [] };
   await store.updateBrand(ownerId, brand.id, { kit: { ...kit, origin: { ...kit.origin!, name: "site", language: "site" } }, brief, status: "analyzing" });
 
   const botCheck = reading(website, { lang: "en", siteName: "", title: "Just a moment...", logoAlt: "" }, "Checking your browser before accessing the site.");
   await assert.rejects(analyze.runAnalysis(ownerId, brand.id, { readSite: async () => botCheck }), { code: "site_too_thin" });
   const after = await store.requireBrand(ownerId, brand.id);
-  assert.equal(after.name, "Кайтен");
-  assert.equal(after.language, "ru");
-  assert.equal(after.kit?.logo.wordmark, "Кайтен");
+  assert.equal(after.name, "Praxis Linden");
+  assert.equal(after.language, "de");
+  assert.equal(after.kit?.logo.wordmark, "Praxis Linden");
 });
 
 test("a name typed at creation survives the first reading of the site, which still sets the language", async () => {

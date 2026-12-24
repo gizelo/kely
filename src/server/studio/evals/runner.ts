@@ -4,7 +4,7 @@ import path from "node:path";
 import type { Variant } from "../../../shared/studio";
 import { AppError } from "../../errors";
 import { studioLive } from "../env";
-import { writeVariants } from "../post/pipeline";
+import { writePost } from "../post/compose";
 import { variantOverlap } from "../post/measure";
 import { spendSummary } from "../spend";
 import { appendEvent, createBrand, createPost, listVariants, replaceVariants, requireBrand, requirePost, updateBrand, updatePost } from "../store";
@@ -52,8 +52,8 @@ async function runCase(ownerId: string, evalCase: EvalCase, runId: string, judge
   await appendEvent(ownerId, { postId: draft.id, type: EVENT.caseRun, payload: { case: evalCase.slug, runId, canned } });
   const post = await updatePost(ownerId, draft.id, { ...caseInterview(evalCase), status: "generating" }, ["draft"]);
   try {
-    const { angles, variants, canned: cannedOutput } = await writeVariants({ ownerId, post, brand });
-    const stored = await replaceVariants(ownerId, post.id, variants);
+    const { angles, variant, canned: cannedOutput } = await writePost({ ownerId, post, brand });
+    const stored = await replaceVariants(ownerId, post.id, [variant]);
     await updatePost(ownerId, post.id, { angles, canned: cannedOutput, status: "variants_ready" }, ["generating"]);
     return { slug: evalCase.slug, postId: post.id, error: null, overlap: variantOverlap(stored.map(variant => variant.text)), variants: await judgeVariants(ownerId, post.id, stored, judges, runId, evalCase.slug) };
   } catch (error) {

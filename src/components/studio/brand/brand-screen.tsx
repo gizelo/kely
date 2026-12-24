@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { BrandBrief, BrandFact, BrandKit, BrandStyle, Language } from "../../../shared/studio";
+import { LANGUAGES, type BrandBrief, type BrandFact, type BrandKit, type BrandStyle, type Language } from "../../../shared/studio";
 import { api, messageOf } from "../client";
 import { SiteStep } from "../onboarding/site-step";
 import { useTabSignal } from "../tab-signal";
@@ -184,7 +184,7 @@ function BrandCheck({ brand, assets }: { brand: BrandVM; assets: AssetVM[] }) {
           <>
             {sample && <p className="post-text" style={{ fontSize: 19, lineHeight: "28px" }}>&ldquo;{sample}&rdquo;</p>}
             <p className="ui-body">{voice}</p>
-            <p className="ui-small muted">{styleSummary(style)} Posts in {language === "ru" ? "Russian" : language === "de" ? "German" : "English"}. Change any of it later on the brand page.</p>
+            <p className="ui-small muted">{styleSummary(style)} Posts in {LANGUAGES[language]}. Change any of it later on the brand page.</p>
           </>,
           <div className="s-stack" style={{ gap: 16 }}>
             <div className="k-field"><label className="k-label" htmlFor="voice">How posts should sound</label><textarea className="k-textarea" id="voice" maxLength={600} value={voice} onChange={event => setVoice(event.target.value)} /></div>

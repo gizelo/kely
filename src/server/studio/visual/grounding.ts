@@ -3,16 +3,15 @@ import type { SlideSpec } from "../../../shared/studio";
 const WORD_NUMBERS: Record<string, number> = {
   one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, twenty: 20, hundred: 100,
   eins: 1, ein: 1, eine: 1, zwei: 2, drei: 3, vier: 4, "fünf": 5, sechs: 6, sieben: 7, acht: 8, neun: 9, zehn: 10, elf: 11, "zwölf": 12, zwanzig: 20, hundert: 100,
-  "один": 1, "одна": 1, "одно": 1, "два": 2, "две": 2, "три": 3, "четыре": 4, "пять": 5, "шесть": 6, "семь": 7, "восемь": 8, "девять": 9, "десять": 10, "двадцать": 20, "сто": 100,
 };
 
 const SCALE: [RegExp, number][] = [
-  [/^(k|tsd\.?|thousand|tausend|тыс\.?|тысяч[а-я]*)$/iu, 1_000],
-  [/^(m|mio\.?|mn|million|millionen|млн\.?|миллион[а-я]*)$/iu, 1_000_000],
-  [/^(bn|b|mrd\.?|billion|milliarden?|млрд\.?|миллиард[а-я]*)$/iu, 1_000_000_000],
+  [/^(k|tsd\.?|thousand|tausend)$/iu, 1_000],
+  [/^(m|mio\.?|mn|million|millionen)$/iu, 1_000_000],
+  [/^(bn|b|mrd\.?|billion|milliarden?)$/iu, 1_000_000_000],
 ];
 
-const NUMBER = /(\d+(?:[.,   ]\d+)*)\s*([A-Za-zА-Яа-яёЁ.]+)?/gu;
+const NUMBER = /(\d+(?:[.,   ]\d+)*)\s*([\p{L}.]+)?/gu;
 
 /** Every value a written number could mean: "1,500" may be 1500 (en) or 1.5 (de); a scale word multiplies. */
 function readings(digits: string, unit: string | undefined): number[] {

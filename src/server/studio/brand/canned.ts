@@ -9,7 +9,7 @@ export const CANNED = "[Canned]";
  */
 export function cannedFacts(pages: ReturnType<typeof promptPages>): FactsOutput {
   const perPage = pages.map(page => page.text
-    .split(/\n+|(?<=[.!?])\s+(?=[A-ZÄÖÜА-ЯЁ])/u)
+    .split(/\n+|(?<=[.!?])\s+(?=\p{Lu})/u)
     .map(sentence => sentence.trim())
     .filter(sentence => sentence.length >= 40 && sentence.length <= 240 && sentence.split(/\s+/u).length >= 6)
     .map(quote => ({ page: page.id, quote })));

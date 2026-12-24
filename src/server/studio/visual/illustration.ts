@@ -1,5 +1,5 @@
 import sharp from "sharp";
-import { POST_IN_PROGRESS, type Asset, type IllustrationRequest, type Brand, type BrandKit, type IllustrationQuote, type LookId, type PostResponse, type SlideMotif } from "../../../shared/studio";
+import { isDesign, POST_IN_PROGRESS, type Asset, type IllustrationRequest, type Brand, type BrandKit, type IllustrationQuote, type LookId, type PostResponse, type SlideMotif } from "../../../shared/studio";
 import { AppError, requireCondition } from "../../errors";
 import type { StudioUser } from "../background";
 import { oneLine, prepareImage } from "../media/images";
@@ -59,9 +59,10 @@ export async function cannedIllustration(kit: Pick<BrandKit, "colors"> | null, s
 async function context(user: StudioUser, postId: string) {
   const post = await requirePost(user.id, postId);
   const brand = await requireBrand(user.id, post.brandId);
-  const look = post.slides?.look ?? brand.kit?.look ?? "editorial";
-  const motif = post.slides?.slides.find(slide => slide.art?.motif)?.art?.motif ?? "grid";
-  const planned = post.slides?.slides.find(slide => slide.art?.illustration)?.art?.illustration ?? post.slides?.illustration;
+  const plan = isDesign(post.slides) ? null : post.slides;
+  const look = plan?.look ?? brand.kit?.look ?? "editorial";
+  const motif = plan?.slides.find(slide => slide.art?.motif)?.art?.motif ?? "grid";
+  const planned = plan?.slides.find(slide => slide.art?.illustration)?.art?.illustration ?? plan?.illustration;
   return { post, brand, look, subject: planned ?? MOTIF_SUBJECT[motif] };
 }
 

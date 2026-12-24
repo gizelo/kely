@@ -6,7 +6,7 @@
   "brand": {
     "name": "Chocolatin Labs",
     "website": "https://www.chocolatinlabs.com/en",
-    "language": "ru",
+    "language": "en",
     "facts": [
       {
         "id": "F1",
@@ -86,11 +86,11 @@
     "constraints": [
       "Do not promise health or a particular temperament of any dog or puppy.",
       "Do not invent certificates, awards, prices, puppy availability or reviews.",
-      "The website is in English; the post must be written in Russian, keeping dog names and show titles as they are written on the site."
+      "Keep dog names and show titles as they are written on the site."
     ]
   },
   "platform": "instagram",
   "job": "update",
-  "idea": "Рассказать, как Flirt и Freja, брат и сестра из одного помёта, взяли вторые места в юниорских классах на World Dog Show 2026 в Болонье.",
+  "idea": "Tell how Flirt and Freja, brother and sister from one litter, took second places in the junior classes at the World Dog Show 2026 in Bologna.",
   "interview": []
 }

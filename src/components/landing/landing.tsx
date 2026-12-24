@@ -48,7 +48,7 @@ export function Landing() {
           <main id="main" className="l-hero-grid" tabIndex={-1}>
             <div className="l-hero-copy">
               <h1 className="l-h1">Posts about your product that only <i>you</i> could have written.</h1>
-              <p className="l-lead">Kely reads your site, asks you three questions about what really happened, and hands back three different posts, with slides set in your brand. You choose one. Kely does the rest.</p>
+              <p className="l-lead">Kely reads your site, asks you three questions about what really happened, and hands back a finished post, with slides set in your brand. Want it told another way? Ask for another version.</p>
               <SiteForm note="No card. Kely keeps only what it can quote from your site." />
             </div>
             <HeroExample />
@@ -74,12 +74,12 @@ export function Landing() {
             </li>
             <li className="l-card">
               <span className="l-num" aria-hidden="true">3</span>
-              <h3 className="title-m">You pick one of three</h3>
-              <p className="ui-body muted">Each version rests on a different answer. Pick, edit, download the post with its slides.</p>
-              <div className="s-stack" style={{ gap: 8 }} aria-hidden="true">
-                <div className="k-pitch is-selected is-static" style={{ padding: "12px 16px" }}><span className="k-pitch-top"><span>1 · The story</span></span></div>
-                <div className="k-pitch is-static" style={{ padding: "12px 16px", background: "var(--surface-studio)" }}><span className="k-pitch-top"><span>2 · The result first</span></span></div>
-                <div className="k-pitch is-static" style={{ padding: "12px 16px", background: "var(--surface-studio)" }}><span className="k-pitch-top"><span>3 · Problem and fix</span></span></div>
+              <h3 className="title-m">You get a finished post</h3>
+              <p className="ui-body muted">Use it as it is, edit it, or ask for another version. Then download it with its slides.</p>
+              <div className="k-versions" aria-hidden="true">
+                <span className="k-version is-static is-open">Version 1</span>
+                <span className="k-version is-static">Version 2</span>
+                <span className="k-version is-static is-add">Another version</span>
               </div>
             </li>
           </ol>
@@ -90,19 +90,20 @@ export function Landing() {
       <section className="l-band" style={{ background: "var(--surface-sheet)", paddingBlock: 72 }} aria-labelledby="demo-title">
         <div className="l-in s-stack" style={{ gap: 28 }}>
           <div className="s-row is-between" style={{ alignItems: "flex-end", gap: 16 }}>
-            <h2 id="demo-title" className="l-h2" style={{ maxWidth: 760 }}>One sentence in. Three posts and the slides out.</h2>
-            <p className="ui-body muted" style={{ maxWidth: 420 }}>The same idea, told three ways, after its owner answered three questions.</p>
+            <h2 id="demo-title" className="l-h2" style={{ maxWidth: 760 }}>One sentence in. A post and its slides out.</h2>
+            <p className="ui-body muted" style={{ maxWidth: 420 }}>Written after its owner answered three questions.</p>
           </div>
           <div className="l-demo">
             <div className="s-stack">
               <span className="caption muted">The idea</span>
               <div className="k-bubble k-bubble-owner" style={{ alignSelf: "stretch", maxWidth: "none" }}>We launched auto-tagging: interviews get tagged in under a minute.</div>
             </div>
-            <div className="s-stack" aria-hidden="true">
-              <span className="caption muted">Three versions</span>
-              <div className="k-pitch is-selected is-static"><span className="k-pitch-top"><span>1 · The story</span></span><span className="k-pitch-title">Starts with Lena&apos;s Friday afternoons</span><span className="k-pitch-hook">&ldquo;For a year, Lena blocked every Friday afternoon for the same job.&rdquo;</span></div>
-              <div className="k-pitch is-static" style={{ background: "var(--surface-studio)" }}><span className="k-pitch-top"><span>2 · The result first</span></span><span className="k-pitch-title">Leads with 40 seconds and the beta result</span></div>
-              <div className="k-pitch is-static" style={{ background: "var(--surface-studio)" }}><span className="k-pitch-top"><span>3 · Problem and fix</span></span><span className="k-pitch-title">Opens with what the first version got wrong</span></div>
+            <div className="s-stack">
+              <span className="caption muted">The post</span>
+              <div className="l-card" style={{ gap: 12, background: "var(--surface-studio)" }}>
+                <p className="post-text">For a year, Lena blocked every Friday afternoon for the same job.</p>
+                <p className="post-text">This week that job got shorter. A 45-minute call is now tagged in about 40 seconds.</p>
+              </div>
             </div>
             <div className="s-stack">
               <span className="caption muted">Slides in Fieldnote&apos;s colours</span>
@@ -154,7 +155,7 @@ export function Landing() {
             <div><h3>What does Kely keep from my site?</h3><p>Facts with the sentence they came from, your colours, logo and pictures. You see all of it before the first post, and you can remove any of it.</p></div>
             <div><h3>Which formats?</h3><p>LinkedIn posts with a PDF carousel, and Instagram carousels at 1080×1350. Up to six slides.</p></div>
             <div><h3>Do I need a designer?</h3><p>No. Kely sets the slides in your brand&apos;s colours and type. You can change any slide&apos;s text.</p></div>
-            <div><h3>Which languages?</h3><p>Posts in English, Russian and German. The app itself is in English.</p></div>
+            <div><h3>Which languages?</h3><p>Posts in English and German. The app itself is in English.</p></div>
           </div>
         </div>
       </section>

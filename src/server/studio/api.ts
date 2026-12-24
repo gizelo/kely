@@ -1,8 +1,8 @@
 import { z } from "zod";
 import {
   analyzeBrandRequestSchema, answersRequestSchema, chooseRequestSchema, createBrandRequestSchema, createPostRequestSchema, exportQuerySchema,
-  generateRequestSchema, illustrationRequestSchema, listPostsQuerySchema, postImageUpdateSchema, questionIdSchema, questionsRequestSchema, renderRequestSchema,
-  rewriteVariantRequestSchema, swapQuestionRequestSchema, textRequestSchema, updateAssetRequestSchema, updateBrandRequestSchema, updatePostRequestSchema,
+  generateRequestSchema, illustrationRequestSchema, listPostsQuerySchema, postImageUpdateSchema, questionIdSchema, questionsRequestSchema, renderRequestSchema, reviseSlidesRequestSchema,
+  anotherVersionRequestSchema, swapQuestionRequestSchema, textRequestSchema, updateAssetRequestSchema, updateBrandRequestSchema, updatePostRequestSchema,
 } from "../../shared/studio";
 import { auth } from "../auth";
 import { enforceRateLimit } from "../rate-limit";
@@ -12,10 +12,11 @@ import { allowedLocalHost, allowedRequestOrigin } from "../request-boundary";
 import { logFailure, type StudioUser } from "./background";
 import { analyzeBrand, updateBrandAsset, updateBrandDetails, uploadBrandAsset } from "./brand/handlers";
 import { listReferences, rerunPostStyle, uploadReference } from "./brand/post-style";
-import { chooseVariant, generateVariants, prepareQuestions, rewriteOneVariant, saveAnswers, startPost, swapRequiredQuestion, updateFinalText, updatePostDetails } from "./post/handlers";
+import { addVersion, chooseVariant, generateVariants, prepareQuestions, saveAnswers, startPost, swapRequiredQuestion, updateFinalText, updatePostDetails } from "./post/handlers";
 import { ownerSpend } from "./spend";
 import { parseRequest, readJson } from "./request";
 import { brandView, createBrand, failStepsInterruptedBefore, listBrands, listPosts, postView, readAssetBytes } from "./store";
+import { reviseSlidesInWords } from "./visual/design-run";
 import { exportPost, renderSlides } from "./visual/handlers";
 import { generateIllustration, illustrationQuote } from "./visual/illustration";
 import { updatePostImage, uploadPostImage } from "./visual/uploads";
@@ -65,7 +66,7 @@ export async function handleStudioApi(request: Request, path: string[]): Promise
     if (config.cloud && request.method !== "GET") await enforceRateLimit(`studio-write:${user.id}`, 30);
     const method = request.method;
     const [resource, id, action, sub, subAction, ...rest] = path;
-    const deep = resource === "posts" && ((action === "questions" && subAction === "swap") || (action === "variants" && subAction === "rewrite"));
+    const deep = resource === "posts" && action === "questions" && subAction === "swap";
     requireCondition(rest.length === 0 && (sub === undefined || deep), "not_found", "That endpoint is not available.", 404);
     const query = () => Object.fromEntries(url.searchParams);
     const bodyOf = async <S extends z.ZodType>(schema: S) => parseRequest(schema, await readJson(request, BODY_LIMIT));
@@ -92,18 +93,19 @@ export async function handleStudioApi(request: Request, path: string[]): Promise
         parseRequest(uuid, id);
         if (!action && method === "GET") result = { post: await postView(user.id, id) };
         else if (!action && method === "PATCH") result = await updatePostDetails(user, id, await bodyOf(updatePostRequestSchema));
-        else if (deep && action === "questions" && method === "POST") {
+        else if (deep && method === "POST") {
           await bodyOf(swapQuestionRequestSchema);
           result = await swapRequiredQuestion(user, id, parseRequest(questionIdSchema, sub));
-        } else if (deep && action === "variants" && method === "POST") {
-          await bodyOf(rewriteVariantRequestSchema);
-          result = await rewriteOneVariant(user, id, parseRequest(uuid, sub));
+        } else if (action === "variants" && method === "POST") {
+          await bodyOf(anotherVersionRequestSchema);
+          result = await addVersion(user, id);
         } else if (action === "questions" && method === "POST") result = await prepareQuestions(user, id, await bodyOf(questionsRequestSchema));
         else if (action === "answers" && method === "POST") result = await saveAnswers(user, id, await bodyOf(answersRequestSchema));
         else if (action === "generate" && method === "POST") result = await generateVariants(user, id, await bodyOf(generateRequestSchema));
         else if (action === "choose" && method === "POST") result = await chooseVariant(user, id, await bodyOf(chooseRequestSchema));
         else if (action === "text" && method === "PATCH") result = await updateFinalText(user, id, await bodyOf(textRequestSchema));
         else if (action === "render" && method === "POST") result = await renderSlides(user, id, await bodyOf(renderRequestSchema));
+        else if (action === "revise-slides" && method === "POST") result = await reviseSlidesInWords(user, id, await bodyOf(reviseSlidesRequestSchema));
         else if (action === "assets" && method === "POST") result = await uploadPostImage(user, id, request);
         else if (action === "assets" && method === "PATCH") result = await updatePostImage(user, id, await bodyOf(postImageUpdateSchema));
         else if (action === "illustration" && method === "GET") result = await illustrationQuote(user, id);

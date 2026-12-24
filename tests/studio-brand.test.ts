@@ -98,9 +98,9 @@ test("a brand's language and name come from its site, unless the owner set them"
   const identity = { lang: "de", siteName: "", title: "Zahnarzt Heidelberg | House of Smile", logoAlt: "" };
   assert.equal(siteName(identity, "https://houseofsmile.de/de/"), "House of Smile");
   assert.equal(siteName({ ...identity, siteName: "Wir sind Ihre Zahnarztpraxis in Heidelberg." }, "https://houseofsmile.de/de/"), "House of Smile");
-  const kaiten = { lang: "ru-RU", siteName: "", title: "Сервис для управления проектами, задачами, командой и бизнесом", logoAlt: "СБЕР" };
-  assert.equal(siteName(kaiten, "https://kaiten.ru/", "Кайтен помогает командам. Попробуйте Кайтен бесплатно. Партнёр: СБЕР."), "Кайтен");
-  assert.equal(siteName(kaiten, "https://kaiten.ru/", ""), "Kaiten");
+  const kavarnia = { lang: "uk-UA", siteName: "", title: "Свіжообсмажена кава з доставкою додому та в офіс", logoAlt: "Visa" };
+  assert.equal(siteName(kavarnia, "https://kavarnia.example/", "Каварня обсмажує зерно щотижня. Спробуйте Каварня Еспресо. Партнер: Visa."), "Каварня");
+  assert.equal(siteName(kavarnia, "https://kavarnia.example/", ""), "Kavarnia");
 
   const reading = { home: "https://houseofsmile.de/de/", identity, pages: [{ text: german }] };
   const fresh = { name: "Houseofsmile", website: "https://houseofsmile.de/de/", language: "en" as const, kit: null, brief: null };

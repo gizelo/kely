@@ -8,7 +8,7 @@ const sans = Alegreya_Sans({ subsets: ["latin", "cyrillic"], style: ["normal", "
 
 export const metadata: Metadata = {
   title: "Kely",
-  description: "Kely reads your site, asks you three questions about what really happened, and hands back three different posts with slides set in your brand.",
+  description: "Kely reads your site, asks you three questions about what really happened, and hands back a finished post with slides set in your brand.",
   robots: { index: false, follow: false },
 };
 

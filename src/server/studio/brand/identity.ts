@@ -19,7 +19,6 @@ export function languageFromText(text: string): Language | null {
   const sample = text.slice(0, 20_000);
   const letters = sample.match(/\p{L}/gu)?.length ?? 0;
   if (letters < 200) return null;
-  if ((sample.match(/\p{Script=Cyrillic}/gu)?.length ?? 0) / letters > 0.4) return "ru";
   const words = sample.match(/\p{L}+/gu)?.length ?? 1;
   const de = sample.match(WORDS.de)?.length ?? 0;
   const en = sample.match(WORDS.en)?.length ?? 0;
@@ -41,14 +40,15 @@ export function siteLanguage(identity: Pick<SiteIdentity, "lang">, text: string)
 }
 
 const MAX_NAME_WORDS = 6;
-const GENERIC = /^(?:home|homepage|start|startseite|willkommen|welcome|главная|главная страница|index)$/iu;
+const GENERIC = /^(?:home|homepage|start|startseite|willkommen|welcome|index)$/iu;
 
+/** Ukrainian romanisation. */
 const CYRILLIC: Record<string, string> = {
-  а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i", й: "i", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p",
-  р: "r", с: "s", т: "t", у: "u", ф: "f", х: "h", ц: "ts", ч: "ch", ш: "sh", щ: "sch", ъ: "", ы: "y", ь: "", э: "e", ю: "yu", я: "ya",
+  а: "a", б: "b", в: "v", г: "h", ґ: "g", д: "d", е: "e", є: "ie", ж: "zh", з: "z", и: "y", і: "i", ї: "i", й: "i", к: "k", л: "l", м: "m", н: "n",
+  о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f", х: "kh", ц: "ts", ч: "ch", ш: "sh", щ: "shch", ь: "", ю: "yu", я: "ya",
 };
 
-/** A spelling skeleton, so a Cyrillic name meets its Latin host: "Кайтен" and "kaiten" both become "kaiten". */
+/** A spelling skeleton, so a Cyrillic name meets its Latin host: "Київстар" and "kyivstar" both become "kiivstar". */
 export function skeleton(text: string): string {
   return [...text.toLowerCase()].map(char => CYRILLIC[char] ?? char).join("")
     .normalize("NFKD").replace(/[^a-z0-9]/gu, "")

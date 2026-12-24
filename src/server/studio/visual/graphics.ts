@@ -21,7 +21,7 @@ type Figure = { amount: number; kind: string };
 
 /** Reads a slide figure such as "40%", "$1.2k", "24k", "3x" or "12,5 %"; anything else is not chartable. */
 export function readFigure(value: string): Figure | null {
-  const match = value.replace(/\s+/gu, "").match(/^([$€£₽¥]?)(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)(k|m|bn|%|x)?([$€£₽¥]?)$/iu);
+  const match = value.replace(/\s+/gu, "").match(/^([$€£¥]?)(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)(k|m|bn|%|x)?([$€£¥]?)$/iu);
   if (!match) return null;
   const [, before, digits, scale = "", after] = match;
   if (before && after) return null;

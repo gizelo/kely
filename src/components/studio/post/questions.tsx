@@ -23,7 +23,7 @@ export function QuestionsStart({ post, update }: { post: PostVM; update: PostUpd
 
 /**
  * Three questions, one at a time. Each answer is saved when the owner moves on; the last one starts the writing.
- * `revising` is the same screen opened from the variants to change an answer, ending in a new set of three.
+ * `revising` is the same screen opened from the variants to change an answer, ending in a post written again.
  */
 export function Questions({ post, update, revising, onDone }: { post: PostVM; update: PostUpdate; revising?: boolean; onDone?: () => void }) {
   const questions = post.questions;
@@ -72,7 +72,7 @@ export function Questions({ post, update, revising, onDone }: { post: PostVM; up
         setCurrent(current + 1);
         return;
       }
-      if (post.chosenVariantId && !window.confirm("Write three new versions? The version you chose and your edits to its text are replaced. The current three stay stored.")) return;
+      if (post.chosenVariantId && !window.confirm("Write the post again? The version you chose and your edits to its text are replaced. What you have now stays stored.")) return;
       const all = questions.map(item => (item.id === id ? answer : answerFor(item.id)));
       const ok = await update.run(async () => {
         await api.saveAnswers(post.id, all);
@@ -104,8 +104,8 @@ export function Questions({ post, update, revising, onDone }: { post: PostVM; up
     <div className="s-col is-narrow" style={{ paddingTop: 0, width: "100%" }}>
       <div className="s-fold"><span>The idea</span><small>{post.idea}</small></div>
       {post.status === "questions_ready" && !revising && <JobLine post={post} update={update} />}
-      {failedWriting && <InlineError title="Writing stopped.">{errorDetail(post.error)} Your answers are saved. Check them and write the three versions again.</InlineError>}
-      {revising && <KelySays>Change any answer, then I&apos;ll write three new versions. The current three stay stored.</KelySays>}
+      {failedWriting && <InlineError title="Writing stopped.">{errorDetail(post.error)} Your answers are saved. Check them and write the post again.</InlineError>}
+      {revising && <KelySays>Change any answer, then I&apos;ll write the post again. What you have now stays stored.</KelySays>}
       {current >= 2 && !showEarlier ? (
         <div className="s-fold">
           <span>Answers 1{current > 2 ? ` to ${current}` : " and 2"}</span>
@@ -150,11 +150,11 @@ export function Questions({ post, update, revising, onDone }: { post: PostVM; up
         {!question.required && <Button variant="quiet" disabled={saving || update.busy} onClick={() => void next(true)}>I don&apos;t know</Button>}
         {question.required && <Button variant="quiet" disabled={saving || update.busy || Boolean(question.swappedFrom)} busy={update.busy && !saving} busyLabel="Asking another way…" onClick={() => void swap()}>I don&apos;t know</Button>}
         {last
-          ? <Button variant="primary" busy={saving || update.busy} busyLabel="Starting…" onClick={() => void next()}>{revising || post.variants.length ? "Write three new versions" : "Write three versions"}</Button>
+          ? <Button variant="primary" busy={saving || update.busy} busyLabel="Starting…" onClick={() => void next()}>{revising || post.variants.length ? "Write the post again" : "Write the post"}</Button>
           : <Button variant="dark" busy={saving} busyLabel="Saving…" onClick={() => void next()}>Next question</Button>}
       </div>
       {question.required && <p className="ui-small muted" style={{ textAlign: "right" }}>{question.swappedFrom ? "\"I don't know\" swaps a question once. This one needs an answer, even a short one: all three answers are required." : "All three answers are needed: they're what makes the post yours rather than a summary of your site. \"I don't know\" asks it another way, once."}</p>}
-      {revising && onDone && <div><button type="button" className="k-link" onClick={onDone}>Keep the current three</button></div>}
+      {revising && onDone && <div><button type="button" className="k-link" onClick={onDone}>Keep what I have</button></div>}
     </div>
   );
 }

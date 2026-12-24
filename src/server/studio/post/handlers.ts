@@ -1,12 +1,14 @@
-import { brandStyle, unansweredRequired, type AnswersRequest, type ChooseRequest, type CreatePostRequest, type GenerateRequest, type PostResponse, type PostStatus, type QuestionsRequest, type TextRequest, type UpdatePostRequest } from "../../../shared/studio";
+import { brandStyle, gapsIn, isDesign, MAX_VERSIONS, unansweredRequired, type AnswersRequest, type Brand, type ChooseRequest, type CreatePostRequest, type GenerateRequest, type PostResponse, type PostStatus, type QuestionsRequest, type TextRequest, type UpdatePostRequest } from "../../../shared/studio";
 import { AppError } from "../../errors";
 import { failPostStep, logFailure, newRunId, runPostStepInBackground, startableFrom, startProgress, type StudioUser } from "../background";
-import { appendEvent, createPost, getVariant, lastPlatform, StaleRun, listVariants, postView, replaceOneVariant, replaceVariants, requireBrand, requirePost, updatePost } from "../store";
+import { addVariant, appendEvent, createPost, getVariant, lastPlatform, StaleRun, listVariants, postView, replaceVariants, requireBrand, requirePost, slideChangesLeft, updatePost, type NewVariant } from "../store";
+import { assertRedesignLeft } from "../visual/design-run";
 import { renderSlides } from "../visual/handlers";
 import { knownQuestionIds } from "./canned";
-import { answered, materialItems } from "./material";
+import { writeAnotherPost, writePost } from "./compose";
+import { answered } from "./material";
 import { normalisedEditDistance, variantOverlap } from "./measure";
-import { rewriteVariant, swapQuestion, writeQuestions, writeVariants } from "./pipeline";
+import { swapQuestion, writeQuestions } from "./pipeline";
 import { placeholdersIn } from "./spans";
 import { styleViolations, wordCount } from "./style";
 
@@ -83,21 +85,24 @@ export async function saveAnswers(user: StudioUser, postId: string, input: Answe
   const merged = new Map(post.answers.map(answer => [answer.questionId, answer]));
   for (const answer of input.answers) merged.set(answer.questionId, answer.skipped ? { questionId: answer.questionId, answer: "", skipped: true } : { questionId: answer.questionId, answer: answer.answer });
   const answers = post.questions.flatMap(question => merged.get(question.id) ?? []);
-  await updatePost(user.id, postId, { answers }, from);
+  // Directions still open were named from the old answers, so a changed answer drops them and the next version finds its own.
+  const changed = JSON.stringify(answers) !== JSON.stringify(post.answers);
+  await updatePost(user.id, postId, { answers, ...(changed ? { angles: post.angles.filter(angle => angle.kept) } : {}) }, from);
   await appendEvent(user.id, { postId, type: "answers_saved", payload: { answered: answers.filter(answered).length, skipped: answers.filter(answer => answer.skipped).length, asked: post.questions.length } });
   return { post: await postView(user.id, postId) };
 }
 
 /**
  * POST /api/studio/posts/:id/generate. Moves the post to generating and returns at once; the background work
- * stores the angles and three variants and leaves the post in variants_ready (or failed). Asking again supersedes
- * the current set, which stays stored.
+ * stores one finished post, with the directions not taken in `angles`, and leaves the post in variants_ready (or
+ * failed). Asking again supersedes every current version; they stay stored.
  */
 export async function generateVariants(user: StudioUser, postId: string, _input: GenerateRequest): Promise<PostResponse> {
   const post = await requirePost(user.id, postId);
   const from = startableFrom(post, AFTER_QUESTIONS, ["generate", "render"]);
   const missing = unansweredRequired(post);
   if (missing.length) throw new AppError("answers_required", `Answer ${missing.length === 1 ? "the last question" : `all ${post.questions.filter(question => question.required).length} questions`} first; a sentence or two is enough.`, 409);
+  await assertRedesignLeft(user.id, postId);
   const previous = await listVariants(user.id, postId);
   const runId = newRunId();
   const progress = startProgress("generate");
@@ -108,61 +113,66 @@ export async function generateVariants(user: StudioUser, postId: string, _input:
   void runPostStepInBackground(user.id, postId, runId, "generate", async () => {
     const current = await requirePost(user.id, postId);
     const brand = await requireBrand(user.id, current.brandId);
-    const { angles, variants, canned } = await writeVariants({ ownerId: user.id, post: current, brand });
-    await replaceVariants(user.id, postId, variants, runId);
+    const { angles, variant, canned } = await writePost({ ownerId: user.id, post: current, brand });
+    await replaceVariants(user.id, postId, [variant], runId);
     await updatePost(user.id, postId, { angles, canned: current.canned || canned, status: "variants_ready", progress: null }, ["generating"], runId);
-    const items = materialItems(current, brand);
-    const style = brandStyle(brand);
     await appendEvent(user.id, {
       postId, type: "variants_generated",
       payload: {
-        count: variants.length, canned, regeneration: previous.length > 0,
-        angles: { proposed: angles.length, passed: angles.filter(angle => angle.passed).length },
-        kept: variants.map(variant => ({ angleId: variant.angle.id, refId: variant.angle.ref_id, purpose: items.find(item => item.id === variant.angle.ref_id)?.purpose ?? "fact" })),
-        overlap: variantOverlap(variants.map(variant => variant.text)),
-        placeholders: variants.map(variant => placeholdersIn(variant.text).length),
-        style,
-        offStyleLeft: variants.map(variant => styleViolations(variant.text, style, brand.language).length),
-        words: variants.map(variant => wordCount(variant.text)),
-        belowLength: variants.filter(variant => variant.draft.length_note).length,
+        canned, regeneration: previous.length > 0, openDirections: angles.length - 1, ...writtenFacts(variant, brand),
       },
     });
   }, progress);
   return { post: await postView(user.id, postId) };
 }
 
+/** What the events record about one written version. */
+function writtenFacts(variant: NewVariant, brand: Brand) {
+  const style = brandStyle(brand);
+  return {
+    angleId: variant.angle.id, refId: variant.angle.ref_id, words: wordCount(variant.text), belowLength: Boolean(variant.draft.length_note),
+    placeholders: placeholdersIn(variant.text).length, style, offStyleLeft: styleViolations(variant.text, style, brand.language).length,
+    flagged: variant.spans.length, fixed: variant.spans.filter(span => span.applied).length,
+  };
+}
+
+/** The versions already written are intact, so a failure returns to them with the error instead of failing the post; the result is then null. */
+async function orKeepVersions<T>(user: StudioUser, postId: string, runId: string, fallback: string, work: () => Promise<T>): Promise<T | null> {
+  try {
+    return await work();
+  } catch (error) {
+    if (error instanceof StaleRun) throw error;
+    logFailure("writing one version", { step: "generate", postId, runId }, error);
+    const message = error instanceof AppError ? error.message.slice(0, 500) : fallback;
+    await updatePost(user.id, postId, { status: "variants_ready", progress: null, error: { step: "generate", code: error instanceof AppError && /^[a-z][a-z_]{0,59}$/u.test(error.code) ? error.code : "step_failed", message } }, ["generating"], runId);
+    return null;
+  }
+}
+
 /**
- * POST /api/studio/posts/:id/variants/:variantId/rewrite. variants_ready → generating → variants_ready. Writes one
- * variant again on its own angle while the other two stay; the old one is superseded, nothing is deleted. Only before a
- * variant is chosen, so no edited text is lost.
+ * POST /api/studio/posts/:id/variants. variants_ready → generating → variants_ready with one more version after the
+ * current ones, which stay. Only before a version is chosen, and up to MAX_VERSIONS.
  */
-export async function rewriteOneVariant(user: StudioUser, postId: string, variantId: string): Promise<PostResponse> {
+export async function addVersion(user: StudioUser, postId: string): Promise<PostResponse> {
   const post = await requirePost(user.id, postId);
   const from = startableFrom(post, ["variants_ready"], "generate");
-  if (post.chosenVariantId) throw new AppError("invalid_state", "A version is already chosen; write three new ones instead.", 409);
-  const variant = await getVariant(user.id, postId, variantId);
-  if (!variant) throw new AppError("not_found", "That version does not exist.", 404);
+  if (post.chosenVariantId) throw new AppError("invalid_state", "A version is already chosen; write the post again instead.", 409);
+  const existing = await listVariants(user.id, postId);
+  if (existing.length === 0) throw new AppError("invalid_state", "Write the post before asking for another version.", 409);
+  if (existing.length >= MAX_VERSIONS) throw new AppError("version_limit_reached", `This post already has ${existing.length} versions. Pick one, or change an answer and write the post again.`, 409);
   const runId = newRunId();
-  const progress = startProgress("generate", { stage: "drafts", done: ["angles", "filter"], counts: { kept: 1, written: 0 }, rewriting: variantId });
+  const progress = startProgress("generate", { counts: { version: existing.length + 1 } });
   await updatePost(user.id, postId, { status: "generating", runId, error: null, progress }, from);
   void runPostStepInBackground(user.id, postId, runId, "generate", async () => {
     const current = await requirePost(user.id, postId);
     const brand = await requireBrand(user.id, current.brandId);
-    const siblings = await listVariants(user.id, postId);
-    const written = await rewriteVariant({ ownerId: user.id, post: current, brand }, variant, siblings).catch(async (error: unknown) => {
-      // The three versions are intact, so a failed rewrite returns to them with the error instead of failing the post.
-      if (error instanceof StaleRun) throw error;
-      logFailure("rewriting a variant", { step: "generate", postId, runId }, error);
-      const message = error instanceof AppError ? error.message.slice(0, 500) : "Kely could not write this version again. The three versions are as they were.";
-      await updatePost(user.id, postId, { status: "variants_ready", progress: null, error: { step: "generate", code: error instanceof AppError && /^[a-z][a-z_]{0,59}$/u.test(error.code) ? error.code : "step_failed", message } }, ["generating"], runId);
-      return null;
-    });
+    const written = await orKeepVersions(user, postId, runId, "Kely could not write another version. The ones you have are as they were.", () => writeAnotherPost({ ownerId: user.id, post: current, brand }, existing));
     if (!written) return;
-    const stored = await replaceOneVariant(user.id, postId, variantId, written, runId);
-    await updatePost(user.id, postId, { canned: current.canned || written.canned, status: "variants_ready", progress: null }, ["generating"], runId);
+    const stored = await addVariant(user.id, postId, written.variant, runId);
+    await updatePost(user.id, postId, { angles: written.angles, canned: current.canned || written.canned, status: "variants_ready", progress: null }, ["generating"], runId);
     await appendEvent(user.id, {
-      postId, type: "variant_rewritten",
-      payload: { previousId: variantId, variantId: stored.id, position: stored.position, angleId: variant.angle.id, canned: written.canned, words: wordCount(written.text), overlapBefore: variantOverlap([variant.text, written.text]) },
+      postId, type: "variant_added",
+      payload: { variantId: stored.id, position: stored.position, canned: written.canned, overlap: variantOverlap([...existing.map(variant => variant.text), written.variant.text]), ...writtenFacts(written.variant, brand) },
     });
   }, progress);
   return { post: await postView(user.id, postId) };
@@ -183,6 +193,7 @@ export async function chooseVariant(user: StudioUser, postId: string, input: Cho
     return { post: await postView(user.id, postId) };
   }
   const from = startableFrom(post, ["variants_ready", "text_final", "ready"], "render");
+  await assertRedesignLeft(user.id, postId);
   await updatePost(user.id, postId, { chosenVariantId: variant.id, finalText: variant.text, slides: null, error: null, status: "text_final", ...(input.withPictures !== undefined ? { withPictures: input.withPictures } : {}) }, from);
   await appendEvent(user.id, {
     postId, type: "variant_chosen",
@@ -192,17 +203,19 @@ export async function chooseVariant(user: StudioUser, postId: string, input: Cho
 }
 
 /**
- * PATCH /api/studio/posts/:id/text. text_final | ready | failed(render) → text_final with the edited text. Without
- * `redraw` the slides are cleared. With `redraw` they stay on screen and are planned again from the new text in the
- * background (rendering), replaced only when the new ones are drawn.
+ * PATCH /api/studio/posts/:id/text. text_final | ready | failed(render) → text_final with the edited text. With `redraw`
+ * the slides stay on screen and are designed again from the new text in the background. Without it, while
+ * the text still has gaps, or once the redesigns are used up, a drawn design is kept as it is and the post stays ready; template slides are cleared.
  */
 export async function updateFinalText(user: StudioUser, postId: string, input: TextRequest): Promise<PostResponse> {
   const post = await requirePost(user.id, postId);
   if (!post.chosenVariantId) throw new AppError("invalid_state", "Choose a variant before editing the text.", 409);
   const from = startableFrom(post, ["text_final", "ready"], "render");
   const variant = await getVariant(user.id, postId, post.chosenVariantId);
-  const redraw = input.redraw === true;
-  await updatePost(user.id, postId, { finalText: input.text, slides: redraw && post.slides ? { ...post.slides, stale: true } : null, error: null, status: "text_final" }, from);
+  const redraw = input.redraw === true && gapsIn(input.text).length === 0 && (await slideChangesLeft(user.id, postId)).redesigns > 0;
+  const kept = isDesign(post.slides) ? post.slides : null;
+  const drawn = Boolean(kept?.assetIds.length);
+  await updatePost(user.id, postId, { finalText: input.text, slides: redraw && post.slides ? { ...post.slides, stale: true } : kept, error: null, status: !redraw && drawn ? "ready" : "text_final" }, from);
   await appendEvent(user.id, {
     postId, type: "text_edited",
     payload: {

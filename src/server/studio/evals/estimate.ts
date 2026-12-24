@@ -2,16 +2,15 @@ import type { Brand, Post } from "../../../shared/studio";
 import { STUDIO_MODELS, type StepConfig } from "../openai";
 import { inputTokensUpperBound, microsToUsd, worstCaseMicros } from "../pricing";
 import { sharedContext } from "../post/material";
-import { VARIANT_COUNT } from "../post/select";
 import { JUDGE_IDS, type JudgeId } from "./config";
 import { judgeRequest, skipReason, type JudgeSubject } from "./judges";
 
 export type CostLine = { step: string; model: string; calls: number; worstUsd: number };
 
-// Room for step prompts, ten angles, a 10,000-character draft and its spans on top of the shared context.
+// Room for step prompts, a 10,000-character draft and its spans on top of the shared context.
 const PIPELINE_PROMPT_ALLOWANCE_BYTES = 40_000;
 // The longest post the pipeline stores, in a two-byte script so the bound holds for every language.
-const LONGEST_POST = "ж".repeat(10_000);
+const LONGEST_POST = "ü".repeat(10_000);
 
 const usd = (micros: number) => Number(microsToUsd(micros).toFixed(4));
 
@@ -29,18 +28,16 @@ export function pipelineCost(brand: Brand, post: Pick<Post, "platform" | "job" |
     step, model: config.model, calls, worstUsd: usd(calls * worstCaseMicros(config.model, Math.ceil(bytes / 2), config.maxOutputTokens)),
   });
   return [
-    line("angles", STUDIO_MODELS.angles, 1),
-    line("filter", STUDIO_MODELS.filter, 1),
-    line("draft", STUDIO_MODELS.draft, VARIANT_COUNT),
-    line("critique", STUDIO_MODELS.critique, VARIANT_COUNT),
-    line("rewrite", STUDIO_MODELS.rewrite, VARIANT_COUNT),
+    line("write", STUDIO_MODELS.compose, 1),
+    line("critique", STUDIO_MODELS.critique, 1),
+    // The second pass runs only when a replacement breaks the brand's style again.
+    line("rewrite", STUDIO_MODELS.fix, 2),
   ];
 }
 
 export function regressionCost(brand: Brand, post: Pick<Post, "platform" | "job" | "idea" | "questions" | "answers">): CostLine[] {
   const subject: JudgeSubject = { text: LONGEST_POST, brand, post, ownerId: null, postId: null, brandId: null };
-  const judges = judgeCost(subject).map(line => ({ ...line, calls: VARIANT_COUNT, worstUsd: Number((line.worstUsd * VARIANT_COUNT).toFixed(4)) }));
-  return [...pipelineCost(brand, post), ...judges];
+  return [...pipelineCost(brand, post), ...judgeCost(subject)];
 }
 
 export const totalUsd = (lines: CostLine[]) => Number(lines.reduce((sum, line) => sum + line.worstUsd, 0).toFixed(4));

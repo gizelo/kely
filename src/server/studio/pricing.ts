@@ -4,6 +4,7 @@ export const PRICES = {
   "gpt-6-luna": { input: 0.1, cachedInput: 0.01, cacheWrite: 0.125, output: 0.5 },
   "gpt-6.1-terra": { input: 1, cachedInput: 0.05, cacheWrite: 1.25, output: 5 },
   "gpt-6.2-sol": { input: 2, cachedInput: 0.1, cacheWrite: 2.5, output: 10 },
+  "gpt-6.3-astra": { input: 8, cachedInput: 0.4, cacheWrite: 10, output: 40 },
 } as const;
 
 export type Model = keyof typeof PRICES;
@@ -17,10 +18,6 @@ export type Usage = {
   output_tokens: number;
   reasoning_tokens: number;
 };
-
-export function isModel(value: string): value is Model {
-  return Object.hasOwn(PRICES, value);
-}
 
 // Price per 1M tokens in USD equals micro-USD per token, so token counts multiply directly.
 // Reasoning tokens are billed as output and are already included in output_tokens.
@@ -47,6 +44,9 @@ export function inputTokensUpperBound(serializedRequest: string): number {
  * models have no published multiplier; the listed ones run 1.2 to 2.46, so 3 is used for the bound.
  */
 export const IMAGE_INPUT_TOKENS_UPPER_BOUND = 256 * 3;
+
+/** The same bound for `detail: "high"` on an image that fits 760×760 px: at most 24×24 = 576 patches, times 3, rounded up. */
+export const HIGH_DETAIL_IMAGE_TOKENS_UPPER_BOUND = 1_800;
 
 export const microsToUsd = (micros: number) => micros / 1_000_000;
 export const usdToMicros = (usd: number) => Math.round(usd * 1_000_000);

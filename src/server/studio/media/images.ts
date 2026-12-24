@@ -167,7 +167,7 @@ export async function prepareImage(bytes: Buffer, purpose: ImagePurpose): Promis
   };
 }
 
-const FILE_NAME = /^(?:[\w-]+\.(?:jpe?g|png|webp|gif|avif|svg)|img[_-]?\d+|dsc[_-]?\d+|image|photo|picture|bild|foto|изображение|фото|untitled)$/iu;
+const FILE_NAME = /^(?:[\w-]+\.(?:jpe?g|png|webp|gif|avif|svg)|img[_-]?\d+|dsc[_-]?\d+|image|photo|picture|bild|foto|untitled)$/iu;
 
 export const oneLine = (text: string) => text.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/gu, " ").trim();
 

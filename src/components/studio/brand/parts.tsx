@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { brandStyle, LANGUAGES, languageHasAddress, USER_FACT_URL, type BrandFact, type BrandKit, type BrandStyle, type Language } from "../../../shared/studio";
+import { brandStyle, LANGUAGES, languageHasAddress, type BrandFact, type BrandKit, type BrandStyle, type Language } from "../../../shared/studio";
 import { api, LOGO_TYPES, messageOf, PHOTO_TYPES } from "../client";
 import { Button, FieldError, Segmented } from "../ui";
 import { factHost, linesToFacts, MAX_FACTS, type AssetVM, type BrandVM } from "../view";
@@ -155,8 +155,6 @@ export function UploadButton({ label, kind, brandId, multiple, onUploaded, onErr
   );
 }
 
-const ADDRESS: Record<"de" | "ru", { formal: string; informal: string }> = { de: { formal: "Sie", informal: "du" }, ru: { formal: "вы", informal: "ты" } };
-
 /** Model text sometimes carries its internal fact ids ("(F1)", "[F2, F3]") or a leading "Inferred:"; the owner never sees those. */
 export const plain = (text: string) => text.replace(/\s*[([]F\d+(?:\s*[,;]\s*F\d+)*[)\]]/gu, "").replace(/^\s*(Inferred|Guess)\s*:\s*/iu, "").trim();
 
@@ -179,13 +177,13 @@ export function VoiceControls({ brand, style, language, onStyle, onLanguage, dis
       <div className="k-field">
         <label className="k-label" htmlFor="language">Posts are written in</label>
         <select className="k-select" id="language" value={language} disabled={disabled} onChange={event => onLanguage(event.target.value as Language)}>
-          {(Object.keys(LANGUAGES) as Language[]).map(code => <option key={code} value={code}>{code === "ru" ? "Русский" : code === "de" ? "Deutsch" : "English"}</option>)}
+          {(Object.keys(LANGUAGES) as Language[]).map(code => <option key={code} value={code}>{code === "de" ? "Deutsch" : "English"}</option>)}
         </select>
         <span className="k-help">Kely reads and writes {brand.name}&apos;s posts in this language.</span>
       </div>
       {languageHasAddress(language) && (
         <Segmented label="Readers are addressed as" value={style.address ?? "formal"} disabled={disabled} onChange={set("address")}
-          options={[{ value: "formal", label: ADDRESS[language as "de" | "ru"].formal }, { value: "informal", label: ADDRESS[language as "de" | "ru"].informal }]} />
+          options={[{ value: "formal", label: "Sie" }, { value: "informal", label: "du" }]} />
       )}
     </div>
   );

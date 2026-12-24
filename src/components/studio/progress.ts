@@ -13,15 +13,9 @@ function mark(progress: StepProgress | null, id: string): Stage["state"] {
 export function stagesFor(step: StepProgress["step"], progress: StepProgress | null, brandName: string): Stage[] {
   const counts = progress?.counts ?? {};
   if (step === "generate") {
-    if (progress?.rewriting) {
-      return [{ label: `Writing this version again on the same angle in ${brandName}'s voice, checking every claim`, state: counts.written ? "done" : "now" }];
-    }
-    const written = counts.written ?? 0;
-    const kept = counts.kept ?? 3;
     return [
-      { label: mark(progress, "angles") === "done" ? `Found ${plural(counts.angles ?? 0, "angle")} in your three answers` : "Find angles in your three answers", state: mark(progress, "angles") },
-      { label: mark(progress, "filter") === "done" ? `Kept ${kept} that rest on different answers` : "Keep three that rest on different answers", state: mark(progress, "filter") },
-      { label: `Draft them in ${brandName}'s voice, cut stock phrases and check every claim against your answers and site${mark(progress, "drafts") === "now" ? ` · ${written} of ${kept} done` : ""}`, state: mark(progress, "drafts") },
+      { label: (counts.version ?? 1) > 1 ? "Find another way to tell it and write it" : `Choose the one thing worth saying and write it in ${brandName}'s voice`, state: mark(progress, "write") },
+      { label: "Check every claim against your answers and site, and cut stock phrases", state: mark(progress, "check") },
     ];
   }
   if (step === "analyze") {
@@ -33,10 +27,10 @@ export function stagesFor(step: StepProgress["step"], progress: StepProgress | n
     ];
   }
   const stages: Stage[] = counts.reuse
-    ? [{ label: "Kept the slide plan", state: "done" }]
-    : [{ label: mark(progress, "plan") === "done" ? `Laid out ${plural(counts.slides ?? 0, "slide")} from your text` : "Lay out each slide from your text", state: mark(progress, "plan") }];
+    ? [{ label: "Kept the slides' design", state: "done" }]
+    : [{ label: mark(progress, "plan") === "done" ? `Designed ${plural(counts.slides ?? 0, "slide")} from your text and brand` : "Design each slide from your text and brand", state: mark(progress, "plan") }];
   if (counts.wanted) stages.push({ label: `Draw ${plural(counts.wanted, "picture")} in your colours${mark(progress, "pictures") === "now" ? ` · ${counts.made ?? 0} of ${counts.wanted} done` : ""}`, state: mark(progress, "pictures") });
-  stages.push({ label: "Set the slides in your colours and type, then check them for overflow, contrast and margins", state: mark(progress, "render") });
+  stages.push({ label: counts.reuse ? "Draw the slides and check them" : "Draw the slides, look at them and fix what is wrong", state: mark(progress, "render") });
   return stages;
 }
 

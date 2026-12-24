@@ -10,7 +10,7 @@ Status: a private beta by link, run on free hosting. Accounts are browser-bound 
 2. **Brand check.** Kely shows what it understood (what the business does, the voice, the look) and the owner confirms or corrects each part.
 3. **Idea.** The owner says what the post is about in a sentence.
 4. **Three questions.** Kely asks exactly three questions, one at a time, about what it lacks for this post: a concrete detail, who it is for, what should happen next.
-5. **Three versions.** Kely drafts three posts from different angles, checks each for unsupported claims and stock phrasing, and shows them side by side.
+5. **One finished post.** Kely writes the post, checks it for unsupported claims and stock phrasing, and opens it in full. "Another version" tells it a different way and keeps the earlier ones.
 6. **Choose and edit.** The owner picks one, optionally "With pictures". The text sits beside the rendered slides; edits redraw the slides.
 7. **Export.** PNG per slide, a PDF carousel and the caption text.
 

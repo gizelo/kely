@@ -7,11 +7,13 @@ import { studioAssetRoot, studioAssetStore, studioOwnerBytesCap, studioTotalByte
 import { AppError } from "../errors";
 import {
   angleSchema, answerSchema, assetMetaSchema, assetSchema, brandBriefSchema, brandExampleSchema, brandFactSchema, brandKitSchema, brandSchema,
-  critiqueSpanSchema, draftSchema, eventSchema, postSchema, questionSchema, slidePlanSchema, stepErrorSchema, stepProgressSchema, variantSchema,
+  critiqueSpanSchema, draftSchema, eventSchema, languageSchema, postSchema, postSlidesSchema, questionSchema, stepErrorSchema, stepProgressSchema, variantSchema,
+  isDesign, MAX_SLIDE_REDESIGNS, MAX_SLIDE_WORD_EDITS,
   type Angle, type Answer, type Asset, type AssetContentType, type AssetKind, type AssetMeta, type Brand, type BrandBrief,
-  type BrandExample, type BrandFact, type BrandKit, type BrandStatus, type BrandView, type CritiqueSpan, type Draft, type Language, type Platform,
-  type Post, type PostJob, type PostStatus, type PostView, type Question, type SlidePlan, type StepError, type StepProgress, type StudioEvent, type Variant,
+  type BrandExample, type BrandFact, type BrandKit, type BrandStatus, type BrandView, type CritiqueSpan, type Draft, type Language, type ListedPost, type Platform,
+  type Post, type PostJob, type PostSlides, type PostSlidesView, type PostStatus, type PostView, type Question, type StepError, type StepProgress, type StudioEvent, type Variant,
 } from "../../shared/studio";
+import { slideTexts } from "./visual/sanitize";
 
 type Row = Record<string, unknown>;
 type Queryable = Pick<PoolClient, "query">;
@@ -31,9 +33,12 @@ const INTERRUPTED_AFTER_SECONDS = 600;
 
 // ---------- Brands ----------
 
+/** A row may hold a language that is no longer offered; such a brand reads as English and its stored value stays. */
+const storedLanguage = languageSchema.catch("en");
+
 function brandFromRow(row: Row): Brand {
   return brandSchema.parse({
-    id: row.id, name: row.name, website: row.website, language: row.language, facts: row.facts, examples: row.examples,
+    id: row.id, name: row.name, website: row.website, language: storedLanguage.parse(row.language), facts: row.facts, examples: row.examples,
     brief: row.brief, kit: row.kit, status: row.status, error: row.error, canned: row.canned, progress: row.progress ?? null,
     createdAt: iso(row.created_at), updatedAt: iso(row.updated_at),
   });
@@ -155,12 +160,12 @@ export async function lastPlatform(ownerId: string, brandId: string): Promise<Pl
   return row ? (row.platform as Platform) : null;
 }
 
-export async function listPosts(ownerId: string, brandId?: string): Promise<Post[]> {
+export async function listPosts(ownerId: string, brandId?: string): Promise<ListedPost[]> {
   await failInterruptedPosts(ownerId);
   const { rows } = brandId
     ? await pool.query("SELECT * FROM studio_post WHERE owner_id=$1 AND brand_id=$2 ORDER BY updated_at DESC LIMIT 200", [ownerId, brandId])
     : await pool.query("SELECT * FROM studio_post WHERE owner_id=$1 ORDER BY updated_at DESC LIMIT 200", [ownerId]);
-  return rows.map(postFromRow);
+  return rows.map(row => listedPost(postFromRow(row)));
 }
 
 export async function getPost(ownerId: string, postId: string): Promise<Post | null> {
@@ -176,7 +181,7 @@ export async function requirePost(ownerId: string, postId: string): Promise<Post
 
 export type PostPatch = Partial<{
   status: PostStatus; questions: Question[]; answers: Answer[]; angles: Angle[]; chosenVariantId: string | null;
-  finalText: string | null; slides: SlidePlan | null; error: StepError | null; canned: boolean; withPictures: boolean; runId: string;
+  finalText: string | null; slides: PostSlides | null; error: StepError | null; canned: boolean; withPictures: boolean; runId: string;
   job: PostJob; jobInferred: boolean; title: string | null; progress: StepProgress | null;
 }>;
 
@@ -187,7 +192,7 @@ const postColumns = {
   angles: (value: unknown) => JSON.stringify(angleSchema.array().parse(value)),
   chosenVariantId: (value: unknown) => value,
   finalText: (value: unknown) => value,
-  slides: (value: unknown) => (value === null ? null : JSON.stringify(slidePlanSchema.parse(value))),
+  slides: (value: unknown) => (value === null ? null : JSON.stringify(postSlidesSchema.parse(value))),
   error: (value: unknown) => (value === null ? null : JSON.stringify(stepErrorSchema.parse(value))),
   canned: (value: unknown) => value,
   withPictures: (value: unknown) => Boolean(value),
@@ -237,7 +242,8 @@ export async function setStepProgress(ownerId: string, target: { postId: string 
   else await pool.query("UPDATE studio_brand SET progress=$4, updated_at=now() WHERE id=$1 AND owner_id=$2 AND run_id=$3 AND status='analyzing'", [target.brandId, ownerId, runId, value]);
 }
 
-const POST_INTERRUPTED = `status='failed', error=jsonb_build_object('step', CASE status WHEN 'rendering' THEN 'render' ELSE 'generate' END, 'code', 'interrupted', 'message', 'This step stopped before it finished. Start it again.'), progress=NULL, updated_at=now()`;
+// Another version, or one written again, leaves the finished versions intact, so the post returns to them.
+const POST_INTERRUPTED = `status=CASE WHEN status='generating' AND coalesce((progress->'counts'->>'version')::int, 1) > 1 THEN 'variants_ready' ELSE 'failed' END, error=jsonb_build_object('step', CASE status WHEN 'rendering' THEN 'render' ELSE 'generate' END, 'code', 'interrupted', 'message', 'This step stopped before it finished. Start it again.'), progress=NULL, updated_at=now()`;
 // A re-read of a confirmed brand carries counts.was_ready in its progress, so an interrupted one returns to ready.
 const BRAND_INTERRUPTED = `status=CASE WHEN progress->'counts'->>'was_ready' = '1' THEN 'ready' ELSE 'failed' END, progress=NULL, error=jsonb_build_object('step','analyze','code','interrupted','message','The analysis stopped before it finished. Start it again.'), updated_at=now()`;
 
@@ -277,6 +283,21 @@ function variantFromRow(row: Row): Variant {
 
 export type NewVariant = { angle: Angle; draft: Draft; spans: CritiqueSpan[]; text: string; canned: boolean };
 
+async function insertVariant(client: PoolClient, ownerId: string, postId: string, position: number, variant: NewVariant): Promise<Variant> {
+  const { rows: [row] } = await client.query(
+    "INSERT INTO studio_variant(id,owner_id,post_id,position,angle,draft,spans,text,canned) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *",
+    [randomUUID(), ownerId, postId, position, JSON.stringify(angleSchema.parse(variant.angle)), JSON.stringify(draftSchema.parse(variant.draft)), JSON.stringify(critiqueSpanSchema.array().parse(variant.spans)), variant.text, variant.canned],
+  );
+  return variantFromRow(row);
+}
+
+async function lockGeneratingPost(client: PoolClient, ownerId: string, postId: string, runId: string): Promise<void> {
+  const { rowCount } = await client.query("SELECT 1 FROM studio_post WHERE id=$1 AND owner_id=$2 AND run_id=$3 AND status='generating' FOR UPDATE", [postId, ownerId, runId]);
+  if (rowCount) return;
+  if (await getPost(ownerId, postId)) throw new StaleRun();
+  throw notFound();
+}
+
 /** Supersedes the post's current variants and stores the new set in one transaction; with `runId`, only while that generation run owns the post. */
 export async function replaceVariants(ownerId: string, postId: string, variants: NewVariant[], runId?: string): Promise<Variant[]> {
   return transaction(async client => {
@@ -289,35 +310,17 @@ export async function replaceVariants(ownerId: string, postId: string, variants:
     }
     await client.query("UPDATE studio_variant SET superseded_at=now() WHERE post_id=$1 AND owner_id=$2 AND superseded_at IS NULL", [postId, ownerId]);
     const stored: Variant[] = [];
-    for (const [position, variant] of variants.entries()) {
-      const { rows: [row] } = await client.query(
-        "INSERT INTO studio_variant(id,owner_id,post_id,position,angle,draft,spans,text,canned) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *",
-        [randomUUID(), ownerId, postId, position, JSON.stringify(angleSchema.parse(variant.angle)), JSON.stringify(draftSchema.parse(variant.draft)), JSON.stringify(critiqueSpanSchema.array().parse(variant.spans)), variant.text, variant.canned],
-      );
-      stored.push(variantFromRow(row));
-    }
+    for (const [position, variant] of variants.entries()) stored.push(await insertVariant(client, ownerId, postId, position, variant));
     return stored;
   });
 }
 
-/**
- * Supersedes one variant and stores its replacement at the same position, while the rewrite run owns the post. The
- * other variants of the set stay as they are.
- */
-export async function replaceOneVariant(ownerId: string, postId: string, variantId: string, variant: NewVariant, runId: string): Promise<Variant> {
+/** Stores one more variant after the current ones, while the generation run owns the post. */
+export async function addVariant(ownerId: string, postId: string, variant: NewVariant, runId: string): Promise<Variant> {
   return transaction(async client => {
-    const { rowCount } = await client.query("SELECT 1 FROM studio_post WHERE id=$1 AND owner_id=$2 AND run_id=$3 AND status='generating' FOR UPDATE", [postId, ownerId, runId]);
-    if (!rowCount) {
-      if (await getPost(ownerId, postId)) throw new StaleRun();
-      throw notFound();
-    }
-    const { rows: [old] } = await client.query("UPDATE studio_variant SET superseded_at=now() WHERE id=$1 AND post_id=$2 AND owner_id=$3 AND superseded_at IS NULL RETURNING position", [variantId, postId, ownerId]);
-    if (!old) throw notFound();
-    const { rows: [row] } = await client.query(
-      "INSERT INTO studio_variant(id,owner_id,post_id,position,angle,draft,spans,text,canned) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *",
-      [randomUUID(), ownerId, postId, old.position, JSON.stringify(angleSchema.parse(variant.angle)), JSON.stringify(draftSchema.parse(variant.draft)), JSON.stringify(critiqueSpanSchema.array().parse(variant.spans)), variant.text, variant.canned],
-    );
-    return variantFromRow(row);
+    await lockGeneratingPost(client, ownerId, postId, runId);
+    const { rows: [{ next }] } = await client.query<{ next: number }>("SELECT coalesce(max(position)+1,0) AS next FROM studio_variant WHERE post_id=$1 AND owner_id=$2 AND superseded_at IS NULL", [postId, ownerId]);
+    return insertVariant(client, ownerId, postId, next, variant);
   });
 }
 
@@ -330,17 +333,6 @@ export async function listVariants(ownerId: string, postId: string): Promise<Var
 export async function getVariant(ownerId: string, postId: string, variantId: string): Promise<Variant | null> {
   const { rows: [row] } = await pool.query("SELECT * FROM studio_variant WHERE id=$1 AND owner_id=$2 AND post_id=$3 AND superseded_at IS NULL", [variantId, ownerId, postId]);
   return row ? variantFromRow(row) : null;
-}
-
-export async function updateVariant(ownerId: string, variantId: string, patch: Partial<Pick<NewVariant, "draft" | "spans" | "text">>): Promise<Variant> {
-  const { sets, values } = assignments(patch, {
-    draft: value => JSON.stringify(draftSchema.parse(value)),
-    spans: value => JSON.stringify(critiqueSpanSchema.array().parse(value)),
-    text: value => value,
-  });
-  const { rows: [row] } = await pool.query(`UPDATE studio_variant SET ${[...sets, "updated_at=now()"].join(",")} WHERE id=$1 AND owner_id=$2 RETURNING *`, [variantId, ownerId, ...values]);
-  if (!row) throw notFound();
-  return variantFromRow(row);
 }
 
 // ---------- Assets ----------
@@ -481,13 +473,31 @@ export async function listEvents(ownerId: string, scope: { postId: string } | { 
   return rows.map(eventFromRow);
 }
 
+/** Slide changes a post may still make. Its first design is not a redesign, and one that could not be drawn (void) does not count. */
+export async function slideChangesLeft(ownerId: string, postId: string): Promise<{ redesigns: number; wordEdits: number; designed: boolean }> {
+  const { rows: [row] } = await pool.query<{ designs: number; edits: number }>(
+    "SELECT (count(*) FILTER (WHERE type='slide_design_used') - count(*) FILTER (WHERE type='slide_design_void'))::int AS designs, count(*) FILTER (WHERE type='slide_words_used')::int AS edits FROM studio_event WHERE owner_id=$1 AND post_id=$2",
+    [ownerId, postId],
+  );
+  return { redesigns: Math.max(0, MAX_SLIDE_REDESIGNS - Math.max(0, row.designs - 1)), wordEdits: Math.max(0, MAX_SLIDE_WORD_EDITS - row.edits), designed: row.designs > 0 };
+}
+
 // ---------- Views ----------
+
+/** What a browser may see of the slides: a design's markup never leaves the server. */
+function slidesView(slides: PostSlides | null): PostSlidesView | null {
+  if (!isDesign(slides)) return slides;
+  const { css: _css, slides: markup, images: _images, ...shown } = slides;
+  return { ...shown, texts: slides.todo ? [] : markup.map(slideTexts) };
+}
+
+const listedPost = (post: Post): ListedPost => ({ ...post, slides: slidesView(post.slides) });
 
 export async function postView(ownerId: string, postId: string): Promise<PostView> {
   await failInterruptedPosts(ownerId, postId);
   const post = await requirePost(ownerId, postId);
-  const [variants, assets] = await Promise.all([listVariants(ownerId, postId), listAssets(ownerId, { postId })]);
-  return { ...post, variants, assets };
+  const [variants, assets, { redesigns, wordEdits }] = await Promise.all([listVariants(ownerId, postId), listAssets(ownerId, { postId }), slideChangesLeft(ownerId, postId)]);
+  return { ...listedPost(post), variants, assets, slideChanges: { redesigns, wordEdits } };
 }
 
 export async function brandView(ownerId: string, brandId: string): Promise<BrandView> {

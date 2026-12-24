@@ -1,11 +1,12 @@
 import { zipSync } from "fflate";
 import { PDFDocument } from "pdf-lib";
-import type { Asset, Brand, ExportQuery, LookId, PostResponse, RenderRequest, SlideSpec } from "../../../shared/studio";
+import { isDesign, type Asset, type Brand, type ExportQuery, type LookId, type PostResponse, type RenderRequest, type SlideSpec } from "../../../shared/studio";
 import { AppError } from "../../errors";
 import { isBudgetStop } from "../spend";
 import { heartbeat, logFailure, newRunId, reportCount, reportStage, runPostStepInBackground, startableFrom, startProgress, type StudioUser } from "../background";
 import { studioLive, studioNewPictures } from "../env";
 import { appendEvent, assertAssetRoom, createAssets, isStorageFull, listAssets, postView, readAssetBytes, requireBrand, requirePost, updatePost } from "../store";
+import { renderDesignSlides } from "./design-run";
 import { createIllustration } from "./illustration";
 import { awaitsIllustration, MAX_NEW_PICTURES, photosFrom, placeableImages, planSlides } from "./plan";
 import { renderSlideSet, SLIDE_HEIGHT, SLIDE_WIDTH, type Resource } from "./renderer";
@@ -50,17 +51,29 @@ async function renderForPost(ownerId: string, postId: string, brand: Brand, bran
 }
 
 /**
- * POST /api/studio/posts/:id/render. text_final | ready | failed(render) → rendering, returns at once.
+ * POST /api/studio/posts/:id/render. text_final | ready | failed(render) → rendering, returns at once. A post whose
+ * slides were made with the templates is redrawn from its plan; every new set of slides is a design (design-run.ts).
+ */
+export async function renderSlides(user: StudioUser, postId: string, input: RenderRequest): Promise<PostResponse> {
+  const post = await requirePost(user.id, postId);
+  startableFrom(post, ["text_final", "ready"], "render");
+  if (!post.finalText) throw new AppError("invalid_state", "Choose a variant before rendering slides.", 409);
+  if (post.slides && !isDesign(post.slides) && !post.slides.stale && !input.replan) return renderPlannedSlides(user, postId, input);
+  return renderDesignSlides(user, post, input);
+}
+
+/**
  * Plans the slides with one model step when there is no plan yet or `replan` is set; a look change, hand-edited
  * slot text or a plain retry only re-renders the stored plan, without any model call. A post's first plan is stored
  * (without PNGs) as soon as it is made, so a failed first render is retried without planning or paying again; a new
  * plan for a post that already has a render replaces it only once its own render succeeds.
  */
-export async function renderSlides(user: StudioUser, postId: string, input: RenderRequest): Promise<PostResponse> {
+async function renderPlannedSlides(user: StudioUser, postId: string, input: RenderRequest): Promise<PostResponse> {
   const post = await requirePost(user.id, postId);
   const from = startableFrom(post, ["text_final", "ready"], "render");
   const finalText = post.finalText;
   if (!finalText) throw new AppError("invalid_state", "Choose a variant before rendering slides.", 409);
+  if (isDesign(post.slides) || input.texts) throw new AppError("invalid_input", "These slides are edited slot by slot.", 400);
   const current = post.slides;
   if (input.slides && (!current || current.stale)) throw new AppError("invalid_state", "Plan the slides before editing their text.", 409);
   if (input.slides && input.replan) throw new AppError("invalid_input", "Edit the text or plan again, not both at once.", 400);

@@ -1,6 +1,6 @@
 import sharp from "sharp";
 import { imageTreatmentSchema, LANGUAGES, POST_IN_PROGRESS, type Brand, type ImageTreatment, type PostImageUpdateRequest, type PostResponse } from "../../../shared/studio";
-import { AppError, requireCondition } from "../../errors";
+import { requireCondition } from "../../errors";
 import { logFailure, type StudioUser } from "../background";
 import { studioLive } from "../env";
 import { assertUploadRoom, MAX_UPLOAD_BYTES, oneLine, prepareImage } from "../media/images";
@@ -13,7 +13,7 @@ const MAX_POST_IMAGES = 6;
 const MAX_POST_UPLOADS = 24;
 
 
-const SCREEN_WORDS = /screenshot|screen|interface|dashboard|website|web page|app\b|bildschirm|oberfläche|webseite|скриншот|экран|интерфейс|приложени|сайт/iu;
+const SCREEN_WORDS = /screenshot|screen|interface|dashboard|website|web page|app\b|bildschirm|oberfläche|webseite/iu;
 
 /** Interface captures are mostly flat colour; photos almost never are. Measured on a 96 px thumbnail. */
 export async function looksLikeScreenshot(bytes: Buffer): Promise<boolean> {
