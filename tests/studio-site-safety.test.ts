@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { assertPublicResolution, isPublicAddress, pinnedLookup, SafeFetcher, sameSite, siteUrl, type Fetched } from "../src/server/studio/brand/net";
 import { pageText, shareImage, staticIdentity, staticLinks } from "../src/server/studio/brand/site";
-import { sanitizeSvg } from "../src/server/studio/media/images";
+import { recolourSingleColour, sanitizeSvg } from "../src/server/studio/media/images";
 
 test("only public addresses pass, and one private address fails a whole resolution", () => {
   for (const address of ["127.0.0.1", "10.1.2.3", "169.254.169.254", "192.168.1.2", "::1", "::ffff:7f00:1", "fd00::1", "fe80::1", "ff02::1", "2001:db8::1", "2001::1", "64:ff9b::a00:1", "2002::1", "2::1", "3f::1", "2001:2::1", "2001:20::1", "3fff::1", "168.63.129.16"]) assert.equal(isPublicAddress(address), false, address);
@@ -84,6 +84,8 @@ test("links, navigation, title and share image are read from static HTML", () =>
   assert.deepEqual(staticLinks(html), [{ href: "/about", nav: true }, { href: "/shop?a=1&b=2", nav: false }, { href: "/faq", nav: true }]);
   assert.equal(pageText(html).text, "Acme About Shop FAQ no link 3");
   assert.deepEqual(staticIdentity(html), { lang: "de", siteName: "", title: "Acme" });
+  assert.equal(staticIdentity('<!--[if IE 8]><html class="ie8"><![endif]--><html data-lang="en" lang="de">').lang, "de");
+  assert.deepEqual(staticLinks('<a data-href="/x" href="/about">'), [{ href: "/about", nav: false }]);
   assert.equal(shareImage(html, new URL("https://acme.com")), "https://acme.com/share.png");
 });
 
@@ -99,11 +101,13 @@ test("markup built to be slow is read in linear time, so one site cannot stop th
   }
   for (const part of ["<!--", "<?", "<g>", "<desc>", "<g a=\""]) assert.throws(() => sanitizeSvg(`<svg>${fill(part, 290_000)}`), { code: "invalid_image" });
   for (const css of [fill("url( ", 290_000), `url(${" ".repeat(290_000)}`]) assert.throws(() => sanitizeSvg(`<svg><style>${css}</style></svg>`), { code: "invalid_image" });
+  assert.throws(() => sanitizeSvg(`<svg ${'a="b c" '.repeat(5_000)}=></svg>`), { code: "invalid_image" });
+  recolourSingleColour(`<svg><desc>fill:${" ".repeat(290_000)}!</desc></svg>`);
   const elapsed = performance.now() - started;
   assert.ok(elapsed < 10_000, `took ${Math.round(elapsed)} ms`);
 });
 
 test("an SVG may point only inside itself, also when its url() is malformed", () => {
   assert.match(sanitizeSvg(`<svg><style>.a{fill:url( '#g' )}</style><path fill="url(#g)" d="M0 0"/></svg>`), /url\( '#g' \).*fill="url\(#g\)"/u);
-  for (const css of [`url(http://a.net)`, `url("http://a'.net")`, `url(`, `url()`]) assert.throws(() => sanitizeSvg(`<svg><style>.a{fill:${css}}</style></svg>`), { code: "invalid_image" }, css);
+  for (const css of [`url(http://a.net)`, `url("http://a'.net")`, `url(`, `url()`, String.raw`u\72l(http://a.net)`, `&#117;rl(http://a.net)`]) assert.throws(() => sanitizeSvg(`<svg><style>.a{fill:${css}}</style></svg>`), { code: "invalid_image" }, css);
 });

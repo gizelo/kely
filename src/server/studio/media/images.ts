@@ -50,8 +50,14 @@ const SVG_ATTRIBUTES = new Set([
 
 const escapeAttribute = (value: string) => value.replace(/&(?!(?:#\d+|#x[0-9a-f]+|[a-z]+);)/giu, "&amp;").replace(/"/gu, "&quot;").replace(/</gu, "&lt;");
 
+const character = (code: number) => (code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : " ");
+
 function safeStyle(css: string) {
-  const lowered = css.toLowerCase().replace(/\\/gu, "");
+  // Entities and CSS escapes are read first, so `u\72l(` is seen as the `url(` it is.
+  const lowered = css
+    .replace(/&#(?:x([0-9a-f]+)|(\d+));?/giu, (_, hex, decimal) => character(hex ? parseInt(hex, 16) : Number(decimal)))
+    .replace(/\\([0-9a-f]{1,6})\s?/giu, (_, hex) => character(parseInt(hex, 16)))
+    .toLowerCase().replace(/\\/gu, "");
   if (/@import|expression\s*\(|javascript:|behavior\s*:|-moz-binding/u.test(lowered)) return false;
   for (const match of lowered.matchAll(/url\s*\(\s*['"]?\s*(.?)/gsu)) if (match[1] !== "#") return false;
   return true;
@@ -69,7 +75,8 @@ export function sanitizeSvg(source: string): string {
   const stack: { name: string; kept: boolean }[] = [];
   let dropped = 0;
   const dropping = () => dropped > 0;
-  const tokens = body.matchAll(/<(\/?)([a-zA-Z][\w:.-]*)((?:\s+[^\s=>\/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*(\/?)>|([^<]+)|(<)/gu);
+  // An unquoted value cannot start with a quote: read two ways, a run of attributes would take exponential time.
+  const tokens = body.matchAll(/<(\/?)([a-zA-Z][\w:.-]*)((?:\s+[^\s=>\/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>"'][^\s>]*))?)*)\s*(\/?)>|([^<]+)|(<)/gu);
   let rootSeen = false;
   for (const token of tokens) {
     const [, closing, rawName, rawAttributes, selfClosing, text, stray] = token;
@@ -117,7 +124,7 @@ export function sanitizeSvg(source: string): string {
   return out.join("");
 }
 
-const PAINT = /\b(?:fill|stroke|stop-color)\s*[:=]\s*["']?\s*(#[0-9a-f]{3,8}|rgba?\([^)]{0,80}\)|[a-z]+)/giu;
+const PAINT = /\b(?:fill|stroke|stop-color)\s*[:=]\s*(?:["']\s*)?(#[0-9a-f]{3,8}|rgba?\([^)]{0,80}\)|[a-z]+)/giu;
 const NOT_A_COLOUR = new Set(["none", "transparent", "currentcolor", "inherit", "url"]);
 
 /** A one-colour logo can follow the slide tone; it is recoloured to currentColor so the renderer decides. */
@@ -133,7 +140,7 @@ export function recolourSingleColour(svg: string): { svg: string; singleColour: 
   }
   if (colours.size > 1) return { svg, singleColour: false };
   const [colour] = colours;
-  const pattern = new RegExp(`((?:fill|stroke)\\s*[:=]\\s*["']?\\s*)${colour.replace(/[()[\].*+?^$|\\]/gu, "\\$&").replace(/,/gu, ",\\s*")}`, "giu");
+  const pattern = new RegExp(`((?:fill|stroke)\\s*[:=]\\s*(?:["']\\s*)?)${colour.replace(/[()[\].*+?^$|\\]/gu, "\\$&").replace(/,/gu, ",\\s*")}`, "giu");
   return { svg: svg.replace(pattern, "$1currentColor"), singleColour: true };
 }
 

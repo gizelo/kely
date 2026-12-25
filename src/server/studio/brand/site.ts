@@ -94,7 +94,7 @@ export function staticLinks(html: string) {
     return region.next < region.list.length && region.list[region.next].start <= at;
   };
   for (const { at, tag } of openTags(bounded, "a")) {
-    const href = tag.match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/iu);
+    const href = tag.match(/(?<![\w-])href\s*=\s*(?:"([^"]*)"|'([^']*)')/iu);
     if (href) links.push({ href: (href[1] ?? href[2] ?? "").replace(/&amp;/gu, "&"), nav: regions.filter(region => inRegion(region, at)).length > 0 });
   }
   return links;
@@ -409,7 +409,7 @@ class SiteBrowser {
   }
 }
 
-const tidy = (text: string) => text.replace(/[ \t\f\v ]+/gu, " ").replace(/\s*\n\s*/gu, "\n").replace(/\n{3,}/gu, "\n\n").trim();
+const tidy = (text: string) => text.replace(/[^\S\n]+/gu, " ").replace(/\s*\n\s*/gu, "\n").replace(/\n{3,}/gu, "\n\n").trim();
 
 async function staticPage(fetcher: SafeFetcher, url: URL) {
   const fetched = await fetcher.fetch(url, {
@@ -549,7 +549,9 @@ const decodeEntities = (text: string) => text.replace(/&amp;/gu, "&").replace(/&
 /** `<html lang>`, `og:site_name` and `<title>` from static HTML, for when the home page could not be rendered. */
 export function staticIdentity(html: string): Omit<SiteIdentity, "logoAlt"> {
   const head = html.slice(0, 512 * 1024);
-  const lang = openTags(head, "html").next().value?.tag.match(/\blang\s*=\s*["']?([A-Za-z-]{2,20})/iu)?.[1] ?? "";
+  // Conditional comments for old browsers can hold an `<html>` without a language before the real one.
+  let lang = "";
+  for (const { tag } of openTags(head, "html")) if ((lang = tag.match(/(?<![\w-])lang\s*=\s*["']?([A-Za-z-]{2,20})/iu)?.[1] ?? "")) break;
   const siteNameTag = [...openTags(head, "meta")].map(item => item.tag).find(tag => /\b(?:property|name)\s*=\s*["']og:site_name["']/iu.test(tag));
   const siteName = siteNameTag?.match(/\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/iu)?.slice(1).find(Boolean) ?? "";
   const title = firstContent(head, "title");
