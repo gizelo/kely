@@ -14,3 +14,6 @@ test-results/
 *.tsbuildinfo
 .claude/worktrees/
 output/
+CLAUDE.local.md
+.claude/launch.json
+.claude/settings.local.json

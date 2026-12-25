@@ -1,6 +1,6 @@
 # Kely studio: architecture contract
 
-The contract for all code in this repository. It defines boundaries so that foundation, onboarding, post creation and visuals can be built by separate contributors without touching the same files. Product reasoning lives in `reports/Kely план возрождения.md`.
+The contract for all code in this repository. It defines boundaries so that foundation, onboarding, post creation and visuals can be built by separate contributors without touching the same files.
 
 ## Principles
 

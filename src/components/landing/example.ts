@@ -1,6 +1,6 @@
 /**
  * The hero example: a real post Kely made about itself, in Kely's own brand. The opening of
- * the text, the source and the cover are copied unchanged from that run; `docs/studio-reports/ui.md` records which post it was.
+ * the text, the source and the cover are copied unchanged from that run.
  */
 export type LandingExample = {
   badge: string;

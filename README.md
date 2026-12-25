@@ -27,9 +27,8 @@ Status: a private beta by link, run on free hosting. Accounts are browser-bound 
 |---|---|
 | [`docs/studio-architecture.md`](docs/studio-architecture.md) | The contract: layout, tables, statuses, model steps, HTTP, ownership per area |
 | [`docs/studio-deploy.md`](docs/studio-deploy.md) | Deploying on Render Free, environment, limits |
-| [`docs/studio-reports/`](docs/studio-reports/) | Dated build reports with measurements |
+| [`docs/studio-evals.md`](docs/studio-evals.md) | How text quality is measured |
 | [`docs/design-research/`](docs/design-research/) | Research behind the slide design |
-| [`reports/`](reports/), [`research_notes/`](research_notes/) | Product and generation-quality research (Russian) |
 | `src/server/studio/` | Server: `brand/`, `post/`, `visual/`, `media/`, `evals/`, the API router, spend guard, store |
 | `src/components/studio/`, `src/components/landing/`, `src/app/` | Client and pages (`/` is the landing, `/studio/*` the app) |
 | `migrations/001_kely.sql` | The whole schema |
@@ -67,7 +66,7 @@ The integration suites create and drop their own throwaway database from `migrat
 
 ## Evals
 
-`scripts/studio-evals.ts` measures drafting quality: six binary judges (specific, grounded, stock phrasing, voice, hook, job), a regression run over a case set, product metrics from the database, and human labels to calibrate the judges against. Canned by default; a live run prints its worst-case cost and stops unless given `--confirm-spend`. Details: [`docs/studio-reports/evals.md`](docs/studio-reports/evals.md).
+`scripts/studio-evals.ts` measures drafting quality: six binary judges (specific, grounded, stock phrasing, voice, hook, job), a regression run over a case set, product metrics from the database, and human labels to calibrate the judges against. Canned by default; a live run prints its worst-case cost and stops unless given `--confirm-spend`. Details: [`docs/studio-evals.md`](docs/studio-evals.md).
 
 ```bash
 node --import tsx scripts/studio-evals.ts cases

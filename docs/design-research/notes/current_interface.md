@@ -1,6 +1,6 @@
 # Current interface: own reading (2026-11-21)
 
-> Dated report. Since 2026-12-07 the repository holds only studio (`docs/studio-reports/clean-project.md`): the September app is gone, migrations 001–029 are one `migrations/001_kely.sql`, the local database is `kely` (not `kely_revival` or `kely_fixture`), and the work is on `main`.
+> Dated report. Since 2026-12-07 the repository holds only studio: the September app is gone, migrations 001–029 are one `migrations/001_kely.sql`, the local database is `kely` (not `kely_revival` or `kely_fixture`), and the work is on `main`.
 
 Sources: September landing at http://localhost:3130/ (screenshot `output/design-research/current/landing-first-screen.jpg`), studio "before" screenshots on branch `claude/studio-design-cb3251` (`.claude/worktrees/studio-design-cb3251/output/studio/design/before/`), the live walk `output/studio/orchestrator-walk/` (Girex, real model output), the audit `docs/studio-reports/design.md` on that branch, and the component copy in `src/components/studio/**` (read only).
 
@@ -31,7 +31,7 @@ Sources: September landing at http://localhost:3130/ (screenshot `output/design-
 | 13 | Slides panel | look ×3, checks report, edit text, plan again, image upload with label + kind, illustration subject | checks only on failure; image label/kind proposed |
 | 14 | Export | ZIP, PDF, TXT, PNG 1…n | one "Download for LinkedIn" + "Copy caption" |
 
-Decisions before the first post is in hand: about 25 explicit choices or fields (excluding the three interview answers and the sign-up), four button presses that only start a step, three waits with no progress, and a review screen with roughly 30 editable items. The founder's principle is that the user supplies only the essence, the description, the business and the features; everything else on this list is Kely's job.
+Decisions before the first post is in hand: about 25 explicit choices or fields (excluding the three interview answers and the sign-up), four button presses that only start a step, three waits with no progress, and a review screen with roughly 30 editable items. The product principle is that the user supplies only the essence, the description, the business and the features; everything else on this list is Kely's job.
 
 ## What the live run shows that canned screenshots hide
 

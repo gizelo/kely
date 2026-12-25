@@ -14,7 +14,7 @@ export function wilson(hits: number, of: number, z = 1.96): Rate {
   return { hits, of, rate: round(p), low: round(Math.max(0, centre - margin)), high: round(Math.min(1, centre + margin)) };
 }
 
-// A "positive" is a post the founder would not publish: the judge's job is to catch those (fail) and let the rest through (pass).
+// A "positive" is a post the labeller would not publish: the judge's job is to catch those (fail) and let the rest through (pass).
 export type Confusion = { caught: number; missed: number; passedGood: number; flaggedGood: number };
 
 export type JudgeCalibration = {
@@ -98,8 +98,8 @@ export function calibrationText(result: Calibration): string {
   const lines = [
     `Human labels: ${result.labels}. Publishable after under two minutes of editing: ${percent(result.publishable)}.`,
     "",
-    "True-positive rate = share of posts the founder would NOT publish that the judge failed.",
-    "True-negative rate = share of posts the founder WOULD publish that the judge passed.",
+    "True-positive rate = share of posts the labeller would NOT publish that the judge failed.",
+    "True-negative rate = share of posts the labeller WOULD publish that the judge passed.",
     `"any" fails a post when at least one judge fails it.`,
     "",
   ];
