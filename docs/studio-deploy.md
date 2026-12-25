@@ -57,6 +57,6 @@ The other studio flags stay unset in the cloud: `KELY_STUDIO_IMAGES_LIVE` (gener
 
 ## Before wider exposure
 
-- Re-test site fetching from inside the Render container against metadata and private addresses (`169.254.169.254`, `[::ffff:127.0.0.1]`, `fd00::/8`, `*.internal`).
+- Re-test site fetching on the deployed service. Addresses, redirects, a changing DNS answer and the browser's own requests are covered locally (`tests/studio-site-safety.test.ts`; the browser by a local probe on 2026-12-25). What only Render can show is how its resolver and private network behave: enter `https://169.254.169.254.nip.io`, `https://10.0.0.1.nip.io` and the service's own internal host name as the website. Each must end in "That address is not a public website"; a "could not find that website" for the first two means the resolver dropped the private answer, which is also safe.
 - Check that Render's `X-Forwarded-For` gives each visitor its own client key; if it appends an internal hop, every visitor shares one guest bucket.
 - Upgrade Playwright and Chromium when a new version is out.

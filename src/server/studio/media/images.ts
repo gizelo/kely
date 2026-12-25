@@ -1,5 +1,6 @@
 import sharp from "sharp";
 import { AppError } from "../../errors";
+import { replaceSpans } from "../scan";
 import { uploadedBytes } from "../store";
 
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
@@ -52,7 +53,7 @@ const escapeAttribute = (value: string) => value.replace(/&(?!(?:#\d+|#x[0-9a-f]
 function safeStyle(css: string) {
   const lowered = css.toLowerCase().replace(/\\/gu, "");
   if (/@import|expression\s*\(|javascript:|behavior\s*:|-moz-binding/u.test(lowered)) return false;
-  for (const match of lowered.matchAll(/url\s*\(\s*(['"]?)([^'")]*)\1\s*\)/gu)) if (!match[2].trim().startsWith("#")) return false;
+  for (const match of lowered.matchAll(/url\s*\(\s*['"]?\s*(.?)/gsu)) if (match[1] !== "#") return false;
   return true;
 }
 
@@ -63,10 +64,11 @@ function safeStyle(css: string) {
 export function sanitizeSvg(source: string): string {
   if (Buffer.byteLength(source, "utf8") > MAX_SVG_BYTES) throw reject("That SVG is too large.");
   if (/<!DOCTYPE|<!ENTITY|<!\[CDATA\[/iu.test(source)) throw reject("SVG files with a DOCTYPE, entities or CDATA are not accepted.");
-  const body = source.replace(/^\uFEFF/u, "").replace(/<\?[\s\S]*?\?>/gu, "").replace(/<!--[\s\S]*?-->/gu, "");
+  const body = replaceSpans(replaceSpans(source.replace(/^\uFEFF/u, ""), /<\?/, /\?>/, ""), /<!--/, /-->/, "");
   const out: string[] = [];
   const stack: { name: string; kept: boolean }[] = [];
-  const dropping = () => stack.some(entry => !entry.kept);
+  let dropped = 0;
+  const dropping = () => dropped > 0;
   const tokens = body.matchAll(/<(\/?)([a-zA-Z][\w:.-]*)((?:\s+[^\s=>\/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*(\/?)>|([^<]+)|(<)/gu);
   let rootSeen = false;
   for (const token of tokens) {
@@ -84,6 +86,7 @@ export function sanitizeSvg(source: string): string {
     if (closing) {
       const open = stack.pop();
       if (!open || open.name !== name) throw reject("That SVG is not well formed.");
+      if (!open.kept) dropped -= 1;
       if (open.kept && !dropping()) out.push(`</${rawName}>`);
       continue;
     }
@@ -105,13 +108,16 @@ export function sanitizeSvg(source: string): string {
       if (name === "svg" && stack.length === 0 && !attributes.some(item => item.startsWith("xmlns="))) attributes.unshift('xmlns="http://www.w3.org/2000/svg"');
       out.push(`<${rawName}${attributes.length ? ` ${attributes.join(" ")}` : ""}${selfClosing ? "/" : ""}>`);
     }
-    if (!selfClosing) stack.push({ name, kept });
+    if (!selfClosing) {
+      stack.push({ name, kept });
+      if (!kept) dropped += 1;
+    }
   }
   if (!rootSeen || stack.length) throw reject("That SVG is not well formed.");
   return out.join("");
 }
 
-const PAINT = /\b(?:fill|stroke|stop-color)\s*[:=]\s*["']?\s*(#[0-9a-f]{3,8}|rgba?\([^)]*\)|[a-z]+)/giu;
+const PAINT = /\b(?:fill|stroke|stop-color)\s*[:=]\s*["']?\s*(#[0-9a-f]{3,8}|rgba?\([^)]{0,80}\)|[a-z]+)/giu;
 const NOT_A_COLOUR = new Set(["none", "transparent", "currentcolor", "inherit", "url"]);
 
 /** A one-colour logo can follow the slide tone; it is recoloured to currentColor so the renderer decides. */
