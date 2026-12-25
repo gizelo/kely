@@ -1,7 +1,9 @@
+# The live service was made by hand and is not linked to this file: a change here reaches it only when it is made in Render too.
 services:
   - type: web
     name: kely-beta-gizelo
     runtime: docker
+    # 0.1 CPU, 512 MB: enough for one person at a time (docs/studio-deploy.md, "Which plan").
     plan: free
     region: frankfurt
     autoDeploy: false
