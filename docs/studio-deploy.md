@@ -94,7 +94,7 @@ The first line of the output names the database host: it must be the Neon one, n
 
 - The service sleeps after 15 idle minutes; the next visit waits about a minute.
 - Slides of one post take about 40 s to draw, on top of the model's time.
-- Site reading is plain HTTP, not a browser. Sites that draw themselves with JavaScript may lose their logo, colours and fonts; the owner can fix them in the brand check.
+- Site reading is plain HTTP, not a browser. Logo, colours and fonts are estimated from the HTML and stylesheets; sites that draw themselves with JavaScript may lose them, and the owner can fix them in the brand check.
 - No generated illustrations: "With pictures" uses site photos and uploads, otherwise drawn graphics.
 - Each account has 60 MB of images and slides and USD 5 of model spend; the whole beta has 600 MB and USD 20. When the shared USD 20 is used up, nobody can generate until the cap is raised.
 - Work made with a code stays; it is not cleaned up. The files of guests of the earlier build are deleted once their session has expired (`retention.ts`).

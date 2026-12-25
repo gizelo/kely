@@ -70,7 +70,7 @@ export function SiteForm({ codes }: { codes: boolean }) {
         {error && <Problem id="site-error">{error}</Problem>}
         <div className="k-go">
           <Button type="submit" icon="globe" busy={busy}>Read my site</Button>
-          <p>Kely takes your words, colours and pictures from it, asks what only you know, and gives you the text and the slides.</p>
+          <p>Kely takes your words, colours and pictures from it, asks what only you know, and gives you the text and the slides.{codes && " Next, it asks for the code from your invitation."}</p>
         </div>
       </form>
       <section className="l-made" aria-label="What goes in and what comes out">

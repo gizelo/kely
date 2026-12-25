@@ -146,9 +146,22 @@ test("a failed re-read of a ready brand returns it to ready with the reason", as
   const brand = await store.createBrand(owner, { name: "Kept brand", website: "https://example.com/", language: "en", examples: [] });
   const runId = background.newRunId();
   await store.updateBrand(owner, brand.id, { status: "analyzing", runId });
-  await background.runBrandStepInBackground(owner, brand.id, runId, async () => { throw new Error("the site did not answer"); }, { keepReady: true });
+  await background.runBrandStepInBackground(owner, brand.id, runId, async () => { throw new Error("the site did not answer"); }, { keep: "ready" });
   const kept = await store.requireBrand(owner, brand.id);
   assert.deepEqual([kept.status, kept.error?.step], ["ready", "analyze"]);
+});
+
+test("a re-read of a brand still being checked that fails or stops returns it to the check", async () => {
+  const owner = await user();
+  const brand = await store.createBrand(owner, { name: "Checked brand", website: "https://example.com/", language: "en", examples: [] });
+  const runId = background.newRunId();
+  await store.updateBrand(owner, brand.id, { status: "analyzing", runId });
+  await background.runBrandStepInBackground(owner, brand.id, runId, async () => { throw new Error("the site did not answer"); }, { keep: "review" });
+  assert.deepEqual((({ status, error }) => [status, error?.step])(await store.requireBrand(owner, brand.id)), ["review", "analyze"]);
+
+  await store.updateBrand(owner, brand.id, { status: "analyzing", runId: background.newRunId(), error: null, progress: background.startProgress("analyze", { counts: { was_review: 1 } }) });
+  await db.pool.query("UPDATE studio_brand SET updated_at=now() - interval '1 hour' WHERE id=$1", [brand.id]);
+  assert.deepEqual((({ status, error }) => [status, error?.code])(await store.brandView(owner, brand.id)), ["review", "interrupted"]);
 });
 
 // ---------- Model calls and spend ----------

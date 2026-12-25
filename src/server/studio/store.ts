@@ -61,6 +61,9 @@ export async function listBrands(ownerId: string): Promise<Brand[]> {
   return rows.map(brandFromRow);
 }
 
+/** The brand the interface opens: the confirmed one, or the newest while none is. `brands` as `listBrands` gives them. */
+export const currentBrand = (brands: Brand[]): Brand | undefined => brands.find(brand => brand.status === "ready") ?? brands[0];
+
 export async function getBrand(ownerId: string, brandId: string): Promise<Brand | null> {
   const { rows: [row] } = await pool.query("SELECT * FROM studio_brand WHERE id=$1 AND owner_id=$2", [brandId, ownerId]);
   return row ? brandFromRow(row) : null;
@@ -250,8 +253,8 @@ export async function setStepProgress(ownerId: string, target: { postId: string 
 
 // Another version, or one written again, leaves the finished versions intact, so the post returns to them.
 const POST_INTERRUPTED = `status=CASE WHEN status='generating' AND coalesce((progress->'counts'->>'version')::int, 1) > 1 THEN 'variants_ready' ELSE 'failed' END, error=jsonb_build_object('step', CASE status WHEN 'rendering' THEN 'render' ELSE 'generate' END, 'code', 'interrupted', 'message', 'This step stopped before it finished. Start it again.'), progress=NULL, updated_at=now()`;
-// A re-read of a confirmed brand carries counts.was_ready in its progress, so an interrupted one returns to ready.
-const BRAND_INTERRUPTED = `status=CASE WHEN progress->'counts'->>'was_ready' = '1' THEN 'ready' ELSE 'failed' END, progress=NULL, error=jsonb_build_object('step','analyze','code','interrupted','message','The analysis stopped before it finished. Start it again.'), updated_at=now()`;
+// A re-read carries counts.was_ready or was_review in its progress, so an interrupted one returns to that status.
+const BRAND_INTERRUPTED = `status=CASE WHEN progress->'counts'->>'was_ready' = '1' THEN 'ready' WHEN progress->'counts'->>'was_review' = '1' THEN 'review' ELSE 'failed' END, progress=NULL, error=jsonb_build_object('step','analyze','code','interrupted','message','The analysis stopped before it finished. Start it again.'), updated_at=now()`;
 
 /** Posts of this owner (or this one post) left generating or rendering by a stopped server become failed, so the step can be started again. */
 export async function failInterruptedPosts(ownerId: string, postId?: string, olderThanSeconds = INTERRUPTED_AFTER_SECONDS) {
