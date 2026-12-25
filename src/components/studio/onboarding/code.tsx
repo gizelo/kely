@@ -43,7 +43,7 @@ export function CodeScreen({ site: siteParam }: { site: string | null }) {
   return (
     <div className="k-page">
       <a className="k-skip" href="#main">Skip to the form</a>
-      <Bar><span className="k-space" /><Link className="k-link" href="/">I don&apos;t have a code</Link></Bar>
+      <Bar><span className="k-space" /><Link className="k-link" href="/">Back to the start</Link></Bar>
       <main id="main" className="k-main" tabIndex={-1}>
         <form className="k-box" onSubmit={event => void submit(event)} noValidate>
           <h1 className="k-h">
@@ -53,7 +53,7 @@ export function CodeScreen({ site: siteParam }: { site: string | null }) {
           {error && <Problem id="code-error">{error.wrongCode ? "That code doesn't open a workspace. Check it letter by letter against your invitation." : error.text}</Problem>}
           <div className="k-go">
             <Button type="submit" icon="check" busy={busy} busyLabel="Opening…">{error ? "Try again" : "Open my workspace"}</Button>
-            <p id="code-help">{site ? `The code came with your invitation. Once it opens, I start reading ${siteHost(site)}.` : "The code came with your invitation. It opens the same workspace on any device."}</p>
+            <p id="code-help">{site ? `Once it opens, I start reading ${siteHost(site)}. The code came with your invitation; if you don't have one, ask whoever told you about Kely.` : "The code came with your invitation. It opens the same workspace on any device. No code yet? Ask whoever told you about Kely."}</p>
           </div>
         </form>
       </main>

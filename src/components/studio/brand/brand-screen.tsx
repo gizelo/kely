@@ -20,7 +20,7 @@ import { BrandSentence, changedWords, isComplete, wordsOf } from "./sentence";
 const FACTS_SHOWN = 6;
 
 /** One brand page for the whole life of a brand: reading, a failed read, the first check, and the settled brand. */
-export function BrandScreen({ user, initial, initialAssets }: { user: ShellUser; initial: BrandVM; initialAssets: AssetVM[] }) {
+export function BrandScreen({ user, initial, initialAssets, asked = "" }: { user: ShellUser; initial: BrandVM; initialAssets: AssetVM[]; asked?: string }) {
   const router = useRouter();
   const [brand, setBrand] = useState(initial);
   const [assets, setAssets] = useState(initialAssets);
@@ -44,8 +44,8 @@ export function BrandScreen({ user, initial, initialAssets }: { user: ShellUser;
   return (
     <StudioShell user={user} brand={reading || failed || checking ? null : brandRef(brand)} at="brand">
       <main id="main" className="k-main" tabIndex={-1}>
-        {reading ? <Reading brand={brand} /> : failed ? <ReadFailed brand={brand} onBrand={setBrand} /> : checking ? <BrandCheck brand={brand} assets={assets} />
-          : <BrandPage brand={brand} assets={assets} onBrand={setBrand} onAssets={setAssets} />}
+        {reading ? <Reading brand={brand} /> : failed ? <ReadFailed brand={brand} asked={asked} onBrand={setBrand} /> : checking ? <BrandCheck brand={brand} assets={assets} asked={asked} onBrand={setBrand} />
+          : <BrandPage brand={brand} assets={assets} asked={asked} onBrand={setBrand} onAssets={setAssets} />}
       </main>
       <CannedStrip canned={brand.canned} />
     </StudioShell>
@@ -63,7 +63,7 @@ function Reading({ brand }: { brand: BrandVM }) {
   );
 }
 
-function ReadFailed({ brand, onBrand }: { brand: BrandVM; onBrand: (brand: BrandVM) => void }) {
+function ReadFailed({ brand, asked, onBrand }: { brand: BrandVM; asked: string; onBrand: (brand: BrandVM) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const kept = brand.facts.length;
@@ -77,7 +77,7 @@ function ReadFailed({ brand, onBrand }: { brand: BrandVM; onBrand: (brand: Brand
       setBusy(false);
     }
   }
-  if (brand.status === "draft") return <SiteStep brand={brand} />;
+  if (brand.status === "draft" || asked) return <SiteStep brand={brand} initialSite={asked} />;
   const code = brand.error?.code;
   if (kept > 0 && (code === "interrupted" || code === "site_timeout" || code === "site_busy")) {
     return (
@@ -113,14 +113,17 @@ function Facts({ facts, title, open, onRemove, disabled, children }: { facts: Br
 
 // ---------- First check ----------
 
-function BrandCheck({ brand, assets }: { brand: BrandVM; assets: AssetVM[] }) {
+function BrandCheck({ brand, assets, asked, onBrand }: { brand: BrandVM; assets: AssetVM[]; asked: string; onBrand: (brand: BrandVM) => void }) {
+  const router = useRouter();
+  // Another site is another company, so it is read into a new brand and nothing found on this one follows it.
+  const [another, setAnother] = useState(Boolean(asked));
   const [words, setWords] = useState(() => wordsOf(brand));
   const [style, setStyle] = useState<BrandStyle>(() => styleOf(brand));
   const [language, setLanguage] = useState<Language>(brand.language);
   const [facts, setFacts] = useState(brand.facts);
   const [hidden, setHidden] = useState<Record<string, boolean>>({});
   const [colors, setColors] = useState(brand.kit?.colors);
-  const [busy, setBusy] = useState<"" | "confirm" | "again">("");
+  const [busy, setBusy] = useState<"" | "confirm" | "again" | "logo">("");
   const [error, setError] = useState("");
   const host = hostOf(brand.website);
 
@@ -157,27 +160,31 @@ function BrandCheck({ brand, assets }: { brand: BrandVM; assets: AssetVM[] }) {
       const kept = { ...(name ? { name } : {}), ...(language !== brand.language ? { language } : {}), ...(kit && recoloured ? { kit } : {}) };
       if (Object.keys(kept).length) await api.updateBrand(brand.id, kept);
       await api.analyzeBrand(brand.id, { style });
-      window.location.reload();
+      window.location.assign(`/studio/brand/${brand.id}`);
     } catch (failure) {
       setError(messageOf(failure));
       setBusy("");
     }
   }
 
+  if (another) return <SiteStep initialSite={asked} detail={`I read ${host || "what you wrote"} before. Another site starts afresh.`} onCancel={() => setAnother(false)} />;
   const shown = assets.map(asset => (asset.id in hidden ? { ...asset, meta: { ...asset.meta, hidden: hidden[asset.id], hiddenBy: hidden[asset.id] ? asset.meta.hiddenBy ?? ("owner" as const) : undefined } } : asset));
   return (
     <>
       <section className="k-box" aria-label="Check the brand">
         <BrandSentence brand={brand} words={words} disabled={Boolean(busy)} onChange={setWords} />
+        {brand.error?.step === "analyze" && !error && <Problem small>I couldn&apos;t read {host || "it"} again. {errorDetail(brand.error)} What I found before is still here.</Problem>}
         {error && <Problem>{error}</Problem>}
         <div className="k-go">
           <Button icon="check" busy={busy === "confirm"} busyLabel="Saving…" disabled={Boolean(busy) || facts.length === 0 || !isComplete(words, brand)} onClick={() => void confirm()}>Looks right</Button>
           {host && <Button variant="plain" icon="again" busy={busy === "again"} busyLabel="Starting…" disabled={Boolean(busy)} onClick={() => void readAgain()}>Read the site again</Button>}
+          <Button variant="link" icon="globe" disabled={Boolean(busy)} onClick={() => setAnother(true)}>{host ? "Wrong site" : "Give a site instead"}</Button>
           <p>Change anything that&apos;s wrong, here or below.</p>
         </div>
       </section>
       <ReadingNotes notes={brand.readingNotes} host={host} />
-      <BrandBoard brand={brand.kit && colors ? { ...brand, kit: { ...brand.kit, colors } } : brand} assets={assets} disabled={Boolean(busy)} onColor={(role, value) => setColors(current => current && { ...current, [role]: value })} />
+      <BrandBoard brand={brand.kit && colors ? { ...brand, kit: { ...brand.kit, colors } } : brand} assets={assets} disabled={Boolean(busy)} onColor={(role, value) => setColors(current => current && { ...current, [role]: value })}
+        logoAction={<div><UploadButton label={brand.kit?.logo.assetId ? "Replace logo" : "Add your logo"} kind="logo" brandId={brand.id} onError={setError} onBusy={on => setBusy(on ? "logo" : "")} onUploaded={({ brand: next }) => { setError(""); onBrand(next); router.refresh(); }} /></div>} />
       {brandImages(assets).length > 0 && <BrandPictures assets={shown} onToggle={asset => setHidden(current => ({ ...current, [asset.id]: !asset.meta.hidden }))} />}
       <Facts open facts={facts} disabled={Boolean(busy)} onRemove={id => setFacts(list => list.filter(item => item.id !== id))}>
         {facts.length === 0 && <Problem small live={false}>I need at least one fact to write from. Read the site again to get them back.</Problem>}
@@ -198,7 +205,7 @@ const descriptionOf = (brand: BrandVM) => ({ audience: plain(brand.brief?.audien
 const following = <T extends Record<string, string>>(typed: T, before: T, after: T, saved: boolean): T =>
   Object.fromEntries(Object.keys(typed).map(key => [key, saved || typed[key] === before[key] ? after[key] : typed[key]])) as T;
 
-function BrandPage({ brand, assets, onBrand, onAssets }: { brand: BrandVM; assets: AssetVM[]; onBrand: (brand: BrandVM) => void; onAssets: Dispatch<SetStateAction<AssetVM[]>> }) {
+function BrandPage({ brand, assets, asked, onBrand, onAssets }: { brand: BrandVM; assets: AssetVM[]; asked: string; onBrand: (brand: BrandVM) => void; onAssets: Dispatch<SetStateAction<AssetVM[]>> }) {
   const router = useRouter();
   const [toast, setToast] = useState("");
   const [error, setError] = useState("");
@@ -268,6 +275,7 @@ function BrandPage({ brand, assets, onBrand, onAssets }: { brand: BrandVM; asset
     <>
       <section className="k-box" aria-label="The brand">
         <BrandSentence brand={brand} words={words} disabled={saving} onChange={setWords} />
+        {asked && <Problem small live={false}>This workspace already writes for {brand.name}, so I didn&apos;t read {asked}. One workspace holds one brand.</Problem>}
         {failedRead && <Problem small>I couldn&apos;t read {host || "the site"} this time. {errorDetail(brand.error)} Your facts, voice and pictures are as they were.</Problem>}
         {error && <Problem small>{error}</Problem>}
         <div className="k-go">
@@ -280,7 +288,7 @@ function BrandPage({ brand, assets, onBrand, onAssets }: { brand: BrandVM; asset
       <ReadingNotes notes={brand.readingNotes} host={host} />
 
       <BrandBoard brand={brand} assets={assets} onColor={setColor} disabled={saving}
-        logoAction={<div><UploadButton label="Replace logo" kind="logo" brandId={brand.id} onError={setError} onUploaded={() => { router.refresh(); void api.getBrand(brand.id).then(next => onBrand(toBrandVM(next.brand))); setToast("Logo saved. New slides will use it."); }} /></div>}
+        logoAction={<div><UploadButton label={brand.kit?.logo.assetId ? "Replace logo" : "Add your logo"} kind="logo" brandId={brand.id} onError={setError} onUploaded={() => { router.refresh(); void api.getBrand(brand.id).then(next => onBrand(toBrandVM(next.brand))); setToast("Logo saved. New slides will use it."); }} /></div>}
         colorAction={<ColourSave brand={brand} onSave={saveColors} saving={saving} />} />
 
       <BrandPictures assets={assets} busyId={busyImage} onToggle={asset => void toggleImage(asset)}

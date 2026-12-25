@@ -1,16 +1,16 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { api, messageOf } from "../client";
 import { Button, Problem } from "../ui";
-import { linesToFacts, MAX_FACTS, nameFromSite, normaliseSite, type BrandVM } from "../view";
+import { linesToFacts, MAX_FACTS, MIN_FACTS, normaliseSite, sentenceLines, type BrandVM } from "../view";
 
 /**
  * Two ways in: a site address Kely reads, or a few lines about the company when there is no site or it won't open.
  * With `brand` it retries an existing brand; without, it creates the account's one brand. `failed` is how the retry's
- * sentence begins and `detail` the reason given under it.
+ * sentence begins and `detail` the reason given under it. `onCancel` leads back to the brand this one would replace.
  */
-export function SiteStep({ brand, initialSite = "", failed = "", detail = "" }: { brand?: BrandVM; initialSite?: string; failed?: string; detail?: string }) {
+export function SiteStep({ brand, initialSite = "", failed = "", detail = "", onCancel }: { brand?: BrandVM; initialSite?: string; failed?: string; detail?: string; onCancel?: () => void }) {
   const known = initialSite || brand?.website.replace(/^https?:\/\//u, "") || "";
   const [way, setWay] = useState<"site" | "words">("site");
   const [site, setSite] = useState(known);
@@ -18,6 +18,8 @@ export function SiteStep({ brand, initialSite = "", failed = "", detail = "" }: 
   const [name, setName] = useState(brand?.name ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // A brand created before its reading failed to start is used again, so a second try does not leave an empty one behind.
+  const created = useRef<string>(undefined);
   const choose = (next: typeof way) => { setWay(next); setError(""); };
 
   async function start(work: () => Promise<string>) {
@@ -38,31 +40,37 @@ export function SiteStep({ brand, initialSite = "", failed = "", detail = "" }: 
     const url = normaliseSite(site);
     if (!url) return setError(site.trim() ? "That doesn't look like a web address. Try something like yourcompany.com." : "Type your site's address first, like yourcompany.com.");
     void start(async () => {
-      if (!brand) return (await api.createBrand({ website: url })).brand.id;
-      await api.updateBrand(brand.id, { website: url });
-      return brand.id;
+      const id = brand?.id ?? created.current;
+      if (!id) return (created.current = (await api.createBrand({ website: url })).brand.id);
+      await api.updateBrand(id, { website: url });
+      return id;
     });
   }
 
   function readWords(event: FormEvent) {
     event.preventDefault();
-    if (!brand && !name.trim()) return setError("What's the company called?");
+    if (!name.trim()) return setError("What's the company called?");
     if (text.trim().length < 40) return setError("Write a few sentences: what the company does, for whom, and one thing that makes it different.");
-    const { facts, rejected } = linesToFacts(text, brand?.facts ?? []);
+    const { facts, rejected } = linesToFacts(sentenceLines(text), brand?.facts ?? []);
+    // Facts found on a site are dropped with the site, so only the owner's own count here.
+    const short = MIN_FACTS - facts.length - (brand?.facts.filter(fact => fact.source === "user").length ?? 0);
+    if (short > 0) return setError(`Add ${short === 1 ? "one more sentence" : `${short} more sentences`}: I need at least ${MIN_FACTS} facts to write from.`);
     if (rejected > 0) return setError(`Only ${facts.length} of those lines fit: a brand holds up to ${MAX_FACTS} facts. Shorten the text and try again.`);
     void start(async () => {
-      const id = brand?.id ?? (await api.createBrand({ name: name.trim() || nameFromSite(""), website: "" })).brand.id;
-      await api.updateBrand(id, { facts: [...(brand?.facts ?? []), ...facts], ...(brand ? { website: "" } : {}) });
+      const known = brand?.id ?? created.current;
+      const id = known ?? (created.current = (await api.createBrand({ name: name.trim(), website: "" })).brand.id);
+      await api.updateBrand(id, { facts: [...(brand?.facts ?? []), ...facts], ...(known ? { website: "" } : {}), ...(name.trim() !== brand?.name ? { name: name.trim() } : {}) });
       return id;
     });
   }
 
+  const back = onCancel && <Button variant="link" icon="back" disabled={busy} onClick={onCancel}>Back</Button>;
   const described = error ? "step-error" : undefined;
   if (way === "words") {
     return (
       <form className="k-box" onSubmit={readWords} noValidate>
         <h1 className="k-h is-m">
-          {brand ? `Here's what ${brand.name} does.` : <>We&apos;re called <span className="k-nowrap"><input className="k-f" style={{ width: "9em" }} aria-label="Company name" autoComplete="organization" placeholder="your company" maxLength={100} value={name} aria-describedby={described} onChange={event => { setName(event.target.value); setError(""); }} />,</span> and here&apos;s what we do.</>}
+          We&apos;re called <span className="k-nowrap"><input className="k-f" style={{ width: "9em" }} aria-label="Company name" autoComplete="organization" placeholder="your company" maxLength={100} value={name} aria-describedby={described} onChange={event => { setName(event.target.value); setError(""); }} />,</span> and here&apos;s what we do.
         </h1>
         <div>
           <label className="k-visually-hidden" htmlFor="about">What the company does, for whom, and what makes it different</label>
@@ -72,6 +80,7 @@ export function SiteStep({ brand, initialSite = "", failed = "", detail = "" }: 
         <div className="k-go">
           <Button type="submit" icon="text" busy={busy} busyLabel="Starting…">Read this</Button>
           <Button variant="plain" icon="globe" disabled={busy} onClick={() => choose("site")}>Give a site instead</Button>
+          {back}
           <p>A few lines from your site or pitch deck are enough. I split them into facts.</p>
         </div>
       </form>
@@ -89,6 +98,7 @@ export function SiteStep({ brand, initialSite = "", failed = "", detail = "" }: 
       <div className="k-go">
         <Button type="submit" icon={retry ? "again" : "globe"} busy={busy} busyLabel="Starting…">{retry && site.trim() === known ? "Read it again" : "Read my site"}</Button>
         <Button variant="plain" icon="pen" disabled={busy} onClick={() => choose("words")}>{retry ? "Tell me about it instead" : "I don't have a site"}</Button>
+        {back}
         <p>{detail || "I read the public pages, show you what I found, and then ask only about what isn't there."}</p>
       </div>
     </form>
