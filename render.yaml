@@ -3,8 +3,8 @@ services:
   - type: web
     name: kely-beta-gizelo
     runtime: docker
-    # 1 CPU, 2 GB. On 512 MB two people drawing slides at once run out of memory (docs/studio-deploy.md, "Which plan").
-    plan: 1c-2g
+    # 0.1 CPU, 512 MB: enough for one person at a time (docs/studio-deploy.md, "Which plan").
+    plan: free
     region: frankfurt
     autoDeploy: false
     healthCheckPath: /api/health

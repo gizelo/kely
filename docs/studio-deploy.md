@@ -1,17 +1,19 @@
 # Deploying Kely on Render
 
-A private beta by link: friends sign in with personal codes, on one Render web service and one Neon Free database.
+A private beta by link: friends sign in with personal codes, on one Render Free web service (512 MB, 0.1 CPU) and one Neon Free database.
 
-As of 2026-12-25 the service still runs the build of 2026-12-13 on the Free plan with guest access. This page describes the next deploy: personal codes, higher spend ceilings and a 2 GB plan.
+As of 2026-12-25 the service still runs the build of 2026-12-13 with guest access. This page describes the next deploy: personal codes and higher spend ceilings, on the same Free plan.
 
 ## What runs
 
-- `render.yaml` describes one Docker web service, `kely-beta-gizelo`, `plan: 1c-2g`, `autoDeploy: false`, health check `/api/health`. The live service was created by hand and is not linked to the file as a Blueprint, so neither the plan nor a variable in the file reaches it by itself: set both in Render.
+- `render.yaml` describes one Docker web service, `kely-beta-gizelo`, `plan: free`, `autoDeploy: false`, health check `/api/health`. The live service was created by hand and is not linked to the file as a Blueprint, so neither the plan nor a variable in the file reaches it by itself: set both in Render.
 - The image (`Dockerfile`) holds the app, `chromium-headless-shell` for slide rendering and `tini` as PID 1, and runs as `node`.
 - On start, `scripts/cloud-start.ts` applies pending migrations when `KELY_MIGRATE_ON_START=true`, checks that the schema matches `migrations/`, and then starts Next.js on `$PORT`. A failed check stops the start with a message that names no secrets.
 - `/` is the landing. With codes on, its site field leads to `/studio/sign-in`, which asks for the code and then starts reading the site.
 
 ## Which plan
+
+The beta runs on Free (decided 2026-12-25). It suits one person at a time, so invite friends at different times: when memory runs out, Render restarts the service and a step that was running has to be started again. If that happens often, move to `1c-2g` on the service's Compute page; `0.5c-512mb` is faster but has the same memory.
 
 Prices from [render.com/pricing](https://render.com/pricing) on 2026-12-25. Render's older names are Starter for `0.5c-512mb` and Standard for `1c-2g`. Compute is billed to the second, and the Hobby workspace itself is free.
 
@@ -58,10 +60,9 @@ The database already holds `001_kely.sql`; the first start of the new build appl
 1. In Render, open `kely-beta-gizelo` → Environment. Check that `KELY_BASE_URL`, `KELY_DATABASE_URL` and `OPENAI_API_KEY` are set, and that the OpenAI key's project has a budget limit.
 2. Set the variables that differ from the running build, without deploying yet: `KELY_STUDIO_CODES=true`, `KELY_STUDIO_GUEST=false`, `KELY_STUDIO_LIVE=false`, `KELY_STUDIO_SPEND_CAP_USD=20`, `KELY_STUDIO_OWNER_CAP_USD=5`, `KELY_STUDIO_OWNER_MAX_MB=60`.
 3. Deploy the latest commit of `main` by hand and wait for `/api/health`.
-4. Change the plan on the service's Compute page. Render deploys once more to apply it.
-5. Make a code for yourself and go through the whole flow in canned mode: code, site, brand check, a post, slides, download. Canned output is labelled and costs nothing.
-6. Set `KELY_STUDIO_LIVE=true`, deploy, and make one real post. `scripts/access-code.ts list` shows what it cost.
-7. Make the friends' codes.
+4. Make a code for yourself and go through the whole flow in canned mode: code, site, brand check, a post, slides, download. Canned output is labelled and costs nothing.
+5. Set `KELY_STUDIO_LIVE=true`, deploy, and make one real post. `scripts/access-code.ts list` shows what it cost.
+6. Make the friends' codes.
 
 If the new build misbehaves, roll back to the previous deploy in Render and set `KELY_STUDIO_GUEST` and the two caps back (`true`, `5`, `0.5`). The new migrations can stay: the old build's start check ignores them.
 
@@ -91,6 +92,8 @@ The first line of the output names the database host: it must be the Neon one, n
 
 ## Limits
 
+- The service sleeps after 15 idle minutes; the next visit waits about a minute.
+- Slides of one post take about 40 s to draw, on top of the model's time.
 - Site reading is plain HTTP, not a browser. Sites that draw themselves with JavaScript may lose their logo, colours and fonts; the owner can fix them in the brand check.
 - No generated illustrations: "With pictures" uses site photos and uploads, otherwise drawn graphics.
 - Each account has 60 MB of images and slides and USD 5 of model spend; the whole beta has 600 MB and USD 20. When the shared USD 20 is used up, nobody can generate until the cap is raised.
