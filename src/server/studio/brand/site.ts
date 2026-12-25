@@ -2,6 +2,7 @@ import path from "node:path";
 import type { Browser, BrowserContext, Page, Route } from "@playwright/test";
 import { z } from "zod";
 import { AppError } from "../../errors";
+import { firstContent, openTags, replaceSpans, spans, stripTags } from "../scan";
 import { chromiumEnv, studioSiteRender } from "../env";
 import type { StyleProbe } from "./kit";
 import { browserRequestAllowed, ByteBudget, decodeText, OFFLINE_CHROMIUM_ARGS, sameSite, SafeFetcher, siteUrl, Slots, type Resolver } from "./net";
@@ -83,12 +84,18 @@ export function pickPages(home: URL, links: { href: string; nav: boolean }[], li
   return scored.sort((a, b) => a.score - b.score || a.order - b.order).slice(0, limit).map(item => item.url);
 }
 
-function staticLinks(html: string) {
+export function staticLinks(html: string) {
+  const bounded = html.slice(0, 1024 * 1024);
   const links: { href: string; nav: boolean }[] = [];
-  const navRanges = [...html.matchAll(/<(header|nav)\b[\s\S]*?<\/\1>/giu)].map(match => [match.index ?? 0, (match.index ?? 0) + match[0].length]);
-  for (const match of html.slice(0, 1024 * 1024).matchAll(/<a\b[^>]*\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/giu)) {
-    const at = match.index ?? 0;
-    links.push({ href: (match[1] ?? match[2] ?? "").replace(/&amp;/gu, "&"), nav: navRanges.some(([start, end]) => at >= start && at < end) });
+  // Both lists and the links run left to right, so each list is walked once.
+  const regions = ["header", "nav"].map(name => ({ list: [...spans(bounded, new RegExp(`<${name}\\b`), new RegExp(`</${name}>`))], next: 0 }));
+  const inRegion = (region: (typeof regions)[number], at: number) => {
+    while (region.next < region.list.length && region.list[region.next].end <= at) region.next += 1;
+    return region.next < region.list.length && region.list[region.next].start <= at;
+  };
+  for (const { at, tag } of openTags(bounded, "a")) {
+    const href = tag.match(/(?<![\w-])href\s*=\s*(?:"([^"]*)"|'([^']*)')/iu);
+    if (href) links.push({ href: (href[1] ?? href[2] ?? "").replace(/&amp;/gu, "&"), nav: regions.filter(region => inRegion(region, at)).length > 0 });
   }
   return links;
 }
@@ -402,7 +409,7 @@ class SiteBrowser {
   }
 }
 
-const tidy = (text: string) => text.replace(/[ \t\f\v ]+/gu, " ").replace(/\s*\n\s*/gu, "\n").replace(/\n{3,}/gu, "\n\n").trim();
+const tidy = (text: string) => text.replace(/[^\S\n]+/gu, " ").replace(/\s*\n\s*/gu, "\n").replace(/\n{3,}/gu, "\n\n").trim();
 
 async function staticPage(fetcher: SafeFetcher, url: URL) {
   const fetched = await fetcher.fetch(url, {
@@ -420,11 +427,9 @@ const compact = (value: string, maximum: number) => decodeEntities(value).replac
 /** Title and visible text of static HTML; scripts, styles, templates and comments never reach the text. */
 export function pageText(html: string) {
   const bounded = html.slice(0, 512 * 1024);
-  const title = compact(bounded.match(/<title\b[^>]*>([\s\S]*?)<\/title>/iu)?.[1] ?? "", 200);
-  const withoutExecutable = bounded
-    .replace(/<(?:script|style|template|noscript|svg)\b[\s\S]*?<\/(?:script|style|template|noscript|svg)>/giu, " ")
-    .replace(/<!--([\s\S]*?)-->/gu, " ");
-  return { title, text: compact(withoutExecutable.replace(/<[^>]+>/gu, " "), 12_000) };
+  const title = compact(firstContent(bounded, "title"), 200);
+  const withoutExecutable = replaceSpans(bounded, /<(?:script|style|template|noscript|svg)\b/, /<\/(?:script|style|template|noscript|svg)>/, " ");
+  return { title, text: compact(stripTags(replaceSpans(withoutExecutable, /<!--/, /-->/, " "), " "), 12_000) };
 }
 
 /**
@@ -544,16 +549,18 @@ const decodeEntities = (text: string) => text.replace(/&amp;/gu, "&").replace(/&
 /** `<html lang>`, `og:site_name` and `<title>` from static HTML, for when the home page could not be rendered. */
 export function staticIdentity(html: string): Omit<SiteIdentity, "logoAlt"> {
   const head = html.slice(0, 512 * 1024);
-  const lang = head.match(/<html\b[^>]*\blang\s*=\s*["']?([A-Za-z-]{2,20})/iu)?.[1] ?? "";
-  const siteNameTag = (head.match(/<meta\b[^>]*>/giu) ?? []).find(tag => /\b(?:property|name)\s*=\s*["']og:site_name["']/iu.test(tag));
+  // Conditional comments for old browsers can hold an `<html>` without a language before the real one.
+  let lang = "";
+  for (const { tag } of openTags(head, "html")) if ((lang = tag.match(/(?<![\w-])lang\s*=\s*["']?([A-Za-z-]{2,20})/iu)?.[1] ?? "")) break;
+  const siteNameTag = [...openTags(head, "meta")].map(item => item.tag).find(tag => /\b(?:property|name)\s*=\s*["']og:site_name["']/iu.test(tag));
   const siteName = siteNameTag?.match(/\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/iu)?.slice(1).find(Boolean) ?? "";
-  const title = head.match(/<title\b[^>]*>([\s\S]*?)<\/title>/iu)?.[1] ?? "";
+  const title = firstContent(head, "title");
   return { lang, siteName: decodeEntities(siteName).trim().slice(0, 200), title: decodeEntities(title).replace(/\s+/gu, " ").trim().slice(0, 200) };
 }
 
 /** The og:image of a static page, for when the home page could not be rendered. */
 export function shareImage(html: string, base: URL): string | null {
-  for (const tag of html.slice(0, 512 * 1024).match(/<meta\b[^>]*>/giu) ?? []) {
+  for (const { tag } of openTags(html.slice(0, 512 * 1024), "meta")) {
     if (!/\b(?:property|name)\s*=\s*["'](?:og:image(?::url)?|twitter:image)["']/iu.test(tag)) continue;
     const content = tag.match(/\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/iu);
     const value = (content?.[1] ?? content?.[2] ?? "").replace(/&amp;/gu, "&").trim();
