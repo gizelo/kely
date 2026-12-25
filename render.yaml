@@ -1,8 +1,10 @@
+# The live service was made by hand and is not linked to this file: a change here reaches it only when it is made in Render too.
 services:
   - type: web
     name: kely-beta-gizelo
     runtime: docker
-    plan: free
+    # 1 CPU, 2 GB. On 512 MB two people drawing slides at once run out of memory (docs/studio-deploy.md, "Which plan").
+    plan: 1c-2g
     region: frankfurt
     autoDeploy: false
     healthCheckPath: /api/health
