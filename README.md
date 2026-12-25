@@ -26,7 +26,7 @@ Status: a private beta by link, run on free hosting. Accounts are browser-bound 
 | Where | What |
 |---|---|
 | [`docs/studio-architecture.md`](docs/studio-architecture.md) | The contract: layout, tables, statuses, model steps, HTTP, ownership per area |
-| [`docs/studio-deploy.md`](docs/studio-deploy.md) | Deploying on Render Free, environment, limits |
+| [`docs/studio-deploy.md`](docs/studio-deploy.md) | Deploying on Render, which plan, giving a friend a code, limits |
 | [`docs/studio-evals.md`](docs/studio-evals.md) | How text quality is measured |
 | [`docs/design-research/`](docs/design-research/) | Research behind the slide design |
 | `src/server/studio/` | Server: `brand/`, `post/`, `visual/`, `media/`, `evals/`, the API router, spend guard, store |
@@ -74,4 +74,4 @@ node --import tsx scripts/studio-evals.ts cases
 
 ## Deploying
 
-One Docker web service on Render Free (512 MB, 0.1 CPU) and a Neon Free database, described in `render.yaml`. Migrations run on start. The free tier sets real limits: sites are read as plain HTML rather than in a browser, a six-slide render takes up to about a minute and a half, the service sleeps after 15 idle minutes, generated illustrations are off, and each guest has 40 MB of storage and USD 0.5 of model spend. The full guide is [`docs/studio-deploy.md`](docs/studio-deploy.md).
+One Docker web service on Render and a Neon Free database, described in `render.yaml`; friends sign in with personal codes. Migrations run on start. Sites are read as plain HTML rather than in a browser, generated illustrations are off, and each account has 60 MB of storage and USD 5 of model spend. The full guide is [`docs/studio-deploy.md`](docs/studio-deploy.md).
