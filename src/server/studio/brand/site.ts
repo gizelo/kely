@@ -514,6 +514,7 @@ async function collect(start: URL, brandName: string, fetcher: SafeFetcher, brow
     const look = await readStaticLook(fetcher, first!.html, first!.url, brandName).catch(() => null);
     reading.probe = look?.probe ?? null;
     reading.logos = look?.logos ?? [];
+    reading.images = look?.images ?? [];
   }
   reading.home = home.href;
   const fromStatic = first ? staticIdentity(first.html) : null;

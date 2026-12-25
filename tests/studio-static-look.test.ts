@@ -53,6 +53,13 @@ test("backgrounds follow the browser's order: layers, see-through rules and cond
   assert.equal(await background("p{color:#123456;background:#eeeeee}", `<div class="no-cookie-banner"><p>Some words to read</p></div>`), "#EEEEEE");
 });
 
+test("the page's own pictures are offered, without icons, small ones and a wall of alike", async () => {
+  const { images } = await lookOf(page(`<nav><img src="/menu.jpg"></nav><section><h2>Our <em>roastery</em></h2><img src="/a-400.jpg" srcset="/a-400.jpg 400w, /a-1600.jpg 1600w, /a-4000.jpg 4000w"><img src="/small.jpg" width="80"><img src="/icon-cup.png"><img src="/cup.svg"></section>
+    <section>${[1, 2, 3, 4, 5].map(index => `<img src="/team/${index}.jpg" alt="Roaster ${index}">`).join("")}</section>`), [], base, "Acme");
+  assert.deepEqual(images[0], { srcs: ["https://acme.example.com/a-1600.jpg", "https://acme.example.com/a-400.jpg"], label: "Our roastery", via: "img" });
+  assert.deepEqual(images.slice(1).map(image => image.label), ["Roaster 1", "Roaster 2", "Roaster 3"]);
+});
+
 test("a page without styles says nothing about colours", async () => {
   assert.equal((await lookOf(page("<p>Only words here, and no styles at all.</p>"), [], base, "Acme")).probe, null);
 });

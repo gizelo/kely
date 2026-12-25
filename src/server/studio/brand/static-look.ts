@@ -2,10 +2,10 @@ import type { Rgb } from "../media/color";
 import { openTags, replaceSpans, spans } from "../scan";
 import type { StyleProbe } from "./kit";
 import { ByteBudget, decodeText, type SafeFetcher } from "./net";
-import type { LogoCandidate } from "./site";
+import type { ImageCandidate, LogoCandidate } from "./site";
 
 /**
- * The brand's logo, colours and fonts from a page's HTML and stylesheets, for hosts where no browser can open the site.
+ * The brand's logo, colours, fonts and pictures from a page's HTML and stylesheets, for hosts where no browser can open the site.
  * Only styles that reach an element of the page count, so a framework's unused palette does not become the brand's.
  * It is an estimate: there is no layout, so the amount of text stands in for painted area. Page and CSS are untrusted:
  * every scan is linear, and elements, rules, selector checks and bytes are bounded.
@@ -25,6 +25,8 @@ const MAX_CHECKS = 1_000_000;
 const MAX_TAKEN = 4_000;
 const MAX_READ = 6_000_000;
 const MAX_VARIABLES = 100_000;
+/** Pictures offered from one page: each is fetched, decoded and stored on a small host. */
+const MAX_PICTURES = 8;
 /** Elements styled before other work gets a turn. */
 const TURN = 100;
 /** The width the styles are read for, as in the browser reading. */
@@ -485,6 +487,9 @@ function svgMarkup(element: Element, computed: Map<Element, Style>): string {
 
 const closest = (element: Element, test: (node: Element) => boolean) => { for (let node: Element | null = element; node; node = node.parent) if (test(node)) return node; return null; };
 
+/** A heading's words. */
+const wordsIn = (element: Element): string => element.children.slice(0, 20).map(child => (typeof child === "string" ? decode(child) : child.children.filter(inner => typeof inner === "string").join(" "))).join(" ").replace(/\s+/gu, " ").trim().slice(0, 200);
+
 /** An address on the page as https, or null. */
 function addressOf(value: string, base: URL): URL | null {
   try {
@@ -557,11 +562,48 @@ function logosOf(elements: Element[], computed: Map<Element, Style>, base: URL, 
   return logos;
 }
 
-export async function lookOf(html: string, sheets: string[], base: URL, brandName: string): Promise<{ probe: StyleProbe | null; logos: LogoCandidate[] }> {
+const NO_PICTURE = /logo|icon|sprite|avatar|badge|flag|emoji|pixel|track|spacer|placeholder|payment|app-?store|google-?play|qr-?code|gravatar|captcha|overlay|divider/iu;
+/** Cookie notices, and rows of other companies' marks. */
+const OTHERS = /cookie|consent|gdpr|sponsor|partner|client|customer-?logo|logos|trusted/iu;
+
+/** The widest file of a `srcset` that is no wider than a slide needs. */
+function widest(srcset: string): string | undefined {
+  const files = srcset.slice(0, 20_000).split(/,\s+/u).map(entry => entry.trim().split(/\s+/u)).flatMap(([src, size]) => (/^\d{1,5}w$/u.test(size ?? "") ? [{ src, width: parseInt(size, 10) }] : []));
+  return files.filter(file => file.width <= 2_000).sort((a, b) => b.width - a.width)[0]?.src;
+}
+
+/** The page's own pictures in page order, at most three from one section. Their real size is known only once fetched. */
+function picturesOf(elements: Element[], computed: Map<Element, Style>, base: URL): ImageCandidate[] {
+  const pictures: ImageCandidate[] = [];
+  const known = new Set<string>();
+  const perSection = new Map<Element | null, number>();
+  const headings = new Map<Element | null, string>();
+  const sectionOf = (element: Element) => closest(element, node => ["section", "article", "header", "main"].includes(node.name));
+  for (const element of elements) {
+    if (pictures.length >= MAX_PICTURES) break;
+    if (/^h[1-3]$/u.test(element.name)) headings.set(sectionOf(element), wordsIn(element));
+    if (element.name !== "img" || computed.get(element)!.hidden || closest(element, node => ["nav", "footer", "svg"].includes(node.name) || (node.name !== "body" && node.name !== "html" && OTHERS.test(marks(node))))) continue;
+    const set = element.attributes.get("srcset") ?? element.attributes.get("data-srcset") ?? "";
+    const srcs = [widest(set), sourceOf(element)].flatMap(source => { const url = source && !/^data:/iu.test(source) ? addressOf(source, base) : null; return url && !/\.(?:svg|gif)$/iu.test(url.pathname) ? [url.href] : []; });
+    const alt = element.attributes.get("alt")?.trim() ?? "";
+    const size = (name: string) => { const value = element.attributes.get(name) ?? ""; return /^\d+(?:px)?$/u.test(value) ? parseInt(value, 10) : Infinity; };
+    if (!srcs.length || known.has(srcs[0]) || size("width") < 200 || size("height") < 140 || NO_PICTURE.test(`${marks(element)} ${alt} ${new URL(srcs[0]).pathname.slice(0, 500)}`)) continue;
+    const section = sectionOf(element);
+    const count = (perSection.get(section) ?? 0) + 1;
+    perSection.set(section, count);
+    if (count > (section ? 3 : MAX_PICTURES)) continue;
+    known.add(srcs[0]);
+    pictures.push({ srcs: [...new Set(srcs)], label: (alt || headings.get(section) || "").slice(0, 300), via: "img" });
+  }
+  return pictures;
+}
+
+export async function lookOf(html: string, sheets: string[], base: URL, brandName: string): Promise<{ probe: StyleProbe | null; logos: LogoCandidate[]; images: ImageCandidate[] }> {
   const elements = parsePage(html);
   const computed = await computeStyles(elements, parseStyles(sheets));
   const theme = elements.find(element => element.name === "meta" && element.attributes.get("name")?.toLowerCase() === "theme-color" && !/dark/iu.test(element.attributes.get("media") ?? ""));
-  return { probe: probeOf(elements, computed, solidColour(theme?.attributes.get("content") ?? "")), logos: logosOf(elements, computed, baseOf(elements, base), brandName) };
+  const from = baseOf(elements, base);
+  return { probe: probeOf(elements, computed, solidColour(theme?.attributes.get("content") ?? "")), logos: logosOf(elements, computed, from, brandName), images: picturesOf(elements, computed, from) };
 }
 
 /** Fetches the page's stylesheets, each address checked like the page's own, and reads the look from them. */
