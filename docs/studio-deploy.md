@@ -46,7 +46,7 @@ The other studio flags stay unset in the cloud: `KELY_STUDIO_IMAGES_LIVE` (gener
 
 ## Limits on the free tier
 
-- Site reading is plain HTTP, not a browser. Sites that draw themselves with JavaScript may lose their logo, colours and fonts; the owner can fix them in the brand check.
+- Site reading is plain HTTP, not a browser. Logo, colours and fonts are estimated from the HTML and stylesheets; sites that draw themselves with JavaScript may lose them, and the owner can fix them in the brand check.
 - A 6-slide render takes about 45 s to 1.5 min (cold 72–84 s); the progress panel says so after 20 s.
 - The service sleeps after 15 idle minutes; the next visit waits about a minute.
 - No generated illustrations: "With pictures" uses site photos and uploads, otherwise drawn graphics.

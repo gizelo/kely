@@ -6,6 +6,7 @@ import { firstContent, openTags, replaceSpans, spans, stripTags } from "../scan"
 import { chromiumEnv, studioSiteRender } from "../env";
 import type { StyleProbe } from "./kit";
 import { browserRequestAllowed, ByteBudget, decodeText, OFFLINE_CHROMIUM_ARGS, sameSite, SafeFetcher, siteUrl, Slots, type Resolver } from "./net";
+import { readStaticLook } from "./static-look";
 
 export type SitePage = { url: string; title: string; text: string; via: "static" | "rendered" };
 export type LogoCandidate = { kind: "svg"; svg: string } | { kind: "img"; src: string; alt?: string };
@@ -509,6 +510,10 @@ async function collect(start: URL, brandName: string, fetcher: SafeFetcher, brow
     reading.images = rendered.images;
     reading.screenshot = rendered.screenshot;
     home = new URL(rendered.url);
+  } else {
+    const look = await readStaticLook(fetcher, first!.html, first!.url, brandName).catch(() => null);
+    reading.probe = look?.probe ?? null;
+    reading.logos = look?.logos ?? [];
   }
   reading.home = home.href;
   const fromStatic = first ? staticIdentity(first.html) : null;
