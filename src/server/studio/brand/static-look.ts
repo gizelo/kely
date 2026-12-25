@@ -1,5 +1,5 @@
 import type { Rgb } from "../media/color";
-import { openTags, replaceSpans } from "../scan";
+import { openTags, replaceSpans, spans } from "../scan";
 import type { StyleProbe } from "./kit";
 import { ByteBudget, decodeText, type SafeFetcher } from "./net";
 import type { LogoCandidate } from "./site";
@@ -20,7 +20,13 @@ const MAX_SHEETS = 8;
 const SHEET_BYTES = 1536 * 1024;
 const ALL_SHEETS_BYTES = 3 * 1024 * 1024;
 const MAX_RULES = 40_000;
-const MAX_CHECKS = 2_000_000;
+const MAX_CHECKS = 1_000_000;
+/** Declarations taken by one element, characters of values read, and custom properties kept, over the whole page. */
+const MAX_TAKEN = 4_000;
+const MAX_READ = 6_000_000;
+const MAX_VARIABLES = 100_000;
+/** Elements styled before other work gets a turn. */
+const TURN = 100;
 /** The width the styles are read for, as in the browser reading. */
 const VIEWPORT = 1440;
 
@@ -110,6 +116,8 @@ export function parsePage(source: string): Element[] {
 
 type Compound = { tag: string; ids: string[]; classes: string[]; attributes: [string, string | null][] };
 type Rule = { chain: Compound[]; weight: number; order: number; declarations: [string, string][] };
+/** Rules outside any `@layer` win over those inside one, whatever their selectors. */
+const LAYERED = -5e4;
 type Styles = Map<string, Rule[]>;
 
 const KEPT = /^(?:--[\w-]+|color|background|background-color|background-image|font-family|display|visibility|fill|stroke)$/u;
@@ -153,7 +161,7 @@ function applies(condition: string) {
   if (/^@(?:layer|scope)\b/u.test(text)) return true;
   if (/^@supports\b/u.test(text)) return !/\bnot\b/u.test(text);
   if (!/^@media\b/u.test(text)) return false;
-  if (/\bprint\b|\bspeech\b|\bnot\b|dark|prefers-reduced|prefers-contrast|forced-colors/u.test(text)) return false;
+  if (/\bprint\b|\bspeech\b|\bnot\b|dark|prefers-reduced|prefers-contrast|forced-colors|hover\s*:\s*none|pointer\s*:\s*(?:coarse|none)|max-device|max-height|portrait/u.test(text)) return false;
   for (const [, bound, value, unit] of text.matchAll(/(min|max)-width\s*:\s*([\d.]{1,8})(px|r?em)/gu)) if (bound === "min" ? pixels(value, unit) > VIEWPORT : pixels(value, unit) < VIEWPORT) return false;
   for (const [, sign, value, unit] of text.matchAll(/\bwidth\s*([<>])=?\s*([\d.]{1,8})(px|r?em)/gu)) if (sign === ">" ? pixels(value, unit) > VIEWPORT : pixels(value, unit) < VIEWPORT) return false;
   return true;
@@ -178,18 +186,28 @@ function split(text: string, separator: string) {
   return parts;
 }
 
-const declarationsIn = (text: string): [string, string][] => split(text, ";").flatMap(line => {
-  const colon = line.indexOf(":");
-  const property = line.slice(0, colon).trim();
-  const name = property.startsWith("--") ? property : property.toLowerCase();
-  const value = line.slice(colon + 1).trim();
-  return colon > 0 && KEPT.test(name) && value && value.length <= 1_000 ? [[name, value] as [string, string]] : [];
-}).slice(0, MAX_DECLARATIONS);
+/** The declarations this reader uses. Of one property only the last three count: the rest are fallbacks for old browsers. */
+function declarationsIn(text: string): [string, string][] {
+  const kept: [string, string][] = [];
+  const seen = new Map<string, number>();
+  for (const line of split(text, ";").reverse()) {
+    const colon = line.indexOf(":");
+    const property = line.slice(0, Math.max(0, colon)).trim();
+    const name = property.startsWith("--") ? property : property.toLowerCase();
+    const value = line.slice(colon + 1).trim();
+    if (!KEPT.test(name) || !value || value.length > 1_000) continue;
+    const count = (seen.get(name) ?? 0) + 1;
+    seen.set(name, count);
+    if (count <= (name.startsWith("--") ? 1 : 3)) kept.push([name, value]);
+    if (kept.length >= MAX_DECLARATIONS) break;
+  }
+  return kept.reverse();
+}
 
 export function parseStyles(sheets: string[]): Styles {
   const styles: Styles = new Map();
   let order = 0;
-  const add = (selectors: string, body: string) => {
+  const add = (selectors: string, body: string, layered: boolean) => {
     const declarations = declarationsIn(body);
     if (!declarations.length) return;
     for (const selector of split(selectors, ",")) {
@@ -198,7 +216,7 @@ export function parseStyles(sheets: string[]): Styles {
       if (!parsed) continue;
       const last = parsed.chain.at(-1)!;
       const key = last.ids.length ? `#${last.ids[0]}` : last.classes.length ? `.${last.classes[0]}` : last.tag || "*";
-      const rule = { chain: parsed.chain, weight: parsed.specificity, order: order += 1, declarations };
+      const rule = { chain: parsed.chain, weight: parsed.specificity + (layered ? LAYERED : 0), order: order += 1, declarations };
       const list = styles.get(key);
       if (list) list.push(rule); else styles.set(key, [rule]);
     }
@@ -206,7 +224,7 @@ export function parseStyles(sheets: string[]): Styles {
   for (const sheet of sheets) {
     const css = replaceSpans(sheet, /\/\*/, /\*\//, " ");
     // One entry per open block: a group to look into, a rule whose own declarations are collected, or something skipped.
-    const blocks: { kind: "group" | "rule" | "skip"; prelude: string; body: string[] }[] = [];
+    const blocks: { kind: "group" | "rule" | "skip"; prelude: string; body: string[]; layered: boolean }[] = [];
     let quote = "";
     let parentheses = 0;
     let from = 0;
@@ -224,12 +242,12 @@ export function parseStyles(sheets: string[]): Styles {
       } else if (char === "{") {
         const prelude = css.slice(from, at).trim();
         const inside = !current || current.kind === "group";
-        blocks.push({ kind: !inside ? "skip" : prelude.startsWith("@") ? (applies(prelude) ? "group" : "skip") : "rule", prelude, body: [] });
+        blocks.push({ kind: !inside ? "skip" : prelude.startsWith("@") ? (applies(prelude) ? "group" : "skip") : "rule", prelude, body: [], layered: Boolean(current?.layered) || /^@layer\b/iu.test(prelude) });
         parentheses = 0;
         from = at + 1;
       } else if (char === "}") {
         const closed = blocks.pop();
-        if (closed?.kind === "rule") add(closed.prelude, [...closed.body, css.slice(from, at)].join(";"));
+        if (closed?.kind === "rule") add(closed.prelude, [...closed.body, css.slice(from, at)].join(";"), closed.layered);
         parentheses = 0;
         from = at + 1;
       }
@@ -257,8 +275,8 @@ function fromOklch(lightness: number, chroma: number, hue: number): Rgb {
     .map(value => 255 * (value <= 0.0031308 ? 12.92 * value : 1.055 * value ** (1 / 2.4) - 0.055)) as Rgb;
 }
 
-/** One CSS colour as `rgb(r, g, b)`, or null when it is not a colour this reads or lets much of what is behind it through. */
-export function solidColour(value: string): string | null {
+/** One CSS colour, or null when it is not one this reads. */
+function parseColour(value: string): { solid: string; alpha: number } | null {
   const text = value.trim().toLowerCase().slice(0, 120);
   let rgb: Rgb | undefined = Object.hasOwn(NAMED, text) ? NAMED[text] : undefined;
   let alpha = 1;
@@ -277,14 +295,30 @@ export function solidColour(value: string): string | null {
     rgb = kind === "rgb" ? [number(0, 255), number(1, 255), number(2, 255)] : kind === "hsl" ? fromHsl(((number(0, 360) % 360) + 360) % 360, parseFloat(parts[1]) / 100, parseFloat(parts[2]) / 100) : fromOklch(number(0, 1), number(1, 0.4), number(2, 360));
     if (parts[3]) alpha = number(3, 1);
   }
-  if (!rgb || !rgb.every(Number.isFinite) || !(alpha >= 0.9)) return null;
-  return `rgb(${rgb.map(channel => Math.max(0, Math.min(255, Math.round(channel)))).join(", ")})`;
+  if (!rgb || !rgb.every(Number.isFinite) || !Number.isFinite(alpha)) return null;
+  return { solid: `rgb(${rgb.map(channel => Math.max(0, Math.min(255, Math.round(channel)))).join(", ")})`, alpha };
 }
 
-const colourIn = (value: string) => split(value.replace(/\s+/gu, " "), " ").map(solidColour).find(Boolean) ?? null;
+/** One CSS colour as `rgb(r, g, b)`; null also for one that lets much of what is behind it through. */
+export function solidColour(value: string): string | null {
+  const colour = parseColour(value);
+  return colour && colour.alpha >= 0.9 ? colour.solid : null;
+}
+
+/** For `color` and backgrounds: as `solidColour`, but an empty string for a colour that is read and is see-through. */
+const colourOrClear = (value: string) => { const colour = parseColour(value); return colour ? (colour.alpha >= 0.9 ? colour.solid : "") : null; };
+const wordsOf = (value: string) => split(value.replace(/\s+/gu, " "), " ").slice(0, 16);
+/** What a background paints: a colour, an empty string for nothing solid (see-through, a picture, a gradient), null when unread. */
+function backgroundIn(value: string): string | null {
+  if (/^(?:none|transparent|0(?: 0)?|inherit|initial|unset)$/iu.test(value)) return "";
+  const colours = wordsOf(value).map(colourOrClear).filter(colour => colour !== null);
+  return colours.find(Boolean) ?? (colours.length || /gradient\(|url\(/iu.test(value) ? "" : null);
+}
+
+const colourIn = (value: string) => wordsOf(value).map(solidColour).find(Boolean) ?? null;
 const gradientColour = (value: string) => {
   const inside = value.match(/gradient\((.*)\)/su)?.[1];
-  return inside ? split(inside, ",").map(stop => colourIn(stop.trim())).find(Boolean) ?? null : null;
+  return inside ? split(inside, ",").slice(0, 16).map(stop => colourIn(stop.trim())).find(Boolean) ?? null : null;
 };
 
 // ---------- Reading ----------
@@ -308,14 +342,18 @@ const fits = (element: Element, compound: Compound) =>
   (!compound.tag || compound.tag === element.name) && compound.ids.every(id => element.attributes.get("id") === id) && compound.classes.every(name => element.classes.has(name))
   && compound.attributes.every(([name, value]) => (value === null ? element.attributes.has(name) : element.attributes.get(name) === value));
 
-function computeStyles(elements: Element[], styles: Styles): Map<Element, Style> {
+async function computeStyles(elements: Element[], styles: Styles): Promise<Map<Element, Style>> {
   const computed = new Map<Element, Style>();
   let checks = 0;
-  for (const element of elements) {
+  let characters = 0;
+  let kept = 0;
+  for (const [place, element] of elements.entries()) {
+    if (place % TURN === TURN - 1) await new Promise(done => setImmediate(done));
     const above = element.parent ? computed.get(element.parent) : undefined;
     const matched: { value: string; name: string; weight: number; order: number }[] = [];
     const take = (declarations: [string, string][], weight: number, order: number) => {
       for (const [name, value] of declarations) {
+        if (matched.length >= MAX_TAKEN) return;
         const important = /!\s*important$/iu.test(value);
         matched.push({ name, value: important ? value.slice(0, value.lastIndexOf("!")).trim() : value, weight: weight + (important ? 1e6 : 0), order });
       }
@@ -324,9 +362,11 @@ function computeStyles(elements: Element[], styles: Styles): Map<Element, Style>
     for (const key of ["*", element.name, ...[...element.classes].map(name => `.${name}`), ...(id ? [`#${id}`] : [])]) {
       for (const rule of styles.get(key) ?? []) {
         if ((checks += 1) > MAX_CHECKS) break;
-        if (!fits(element, rule.chain.at(-1)!)) continue;
+        const last = rule.chain.at(-1)!;
+        checks += last.classes.length;
+        if (!fits(element, last)) continue;
         let index = rule.chain.length - 2;
-        for (let node = element.parent; node && index >= 0; node = node.parent) { checks += 1; if (fits(node, rule.chain[index])) index -= 1; }
+        for (let node = element.parent; node && index >= 0; node = node.parent) { checks += 1 + rule.chain[index].classes.length; if (fits(node, rule.chain[index])) index -= 1; }
         if (index >= 0) continue;
         checks += rule.declarations.length;
         take(rule.declarations, rule.weight, rule.order);
@@ -336,25 +376,33 @@ function computeStyles(elements: Element[], styles: Styles): Map<Element, Style>
     matched.sort((a, b) => b.weight - a.weight || b.order - a.order);
 
     let variables: Record<string, string> = above?.variables ?? Object.create(null);
-    if (matched.some(item => item.name.startsWith("--"))) {
-      variables = Object.create(variables);
-      for (const item of matched) if (item.name.startsWith("--") && !Object.hasOwn(variables, item.name)) variables[item.name] = item.value;
+    // Only what differs from the parent's is kept: a rule for `*` would otherwise be copied to every element.
+    const named = new Set<string>();
+    let copied = false;
+    for (const item of matched) {
+      if (!item.name.startsWith("--") || named.has(item.name)) continue;
+      named.add(item.name);
+      if (above?.variables[item.name] === item.value || kept >= MAX_VARIABLES) continue;
+      if (!copied) { variables = Object.create(variables); copied = true; }
+      variables[item.name] = item.value;
+      kept += 1;
     }
     /** The strongest declaration that can be read; one this reader does not know is passed over, as a browser would. */
     const pick = <T>(names: string[], read: (value: string) => T | null): T | null => {
       for (const item of matched) {
         if (!names.includes(item.name)) continue;
+        if ((characters += 10 + item.value.length * (item.value.includes("var(") ? 10 : 1)) > MAX_READ) return null;
         const value = resolve(item.value, variables);
         const result = value === null ? null : read(value);
         if (result !== null) return result;
       }
       return null;
     };
-    const own = pick(["background", "background-color"], value => (/^(?:none|transparent|0(?: 0)?|inherit|initial|unset)$/iu.test(value) ? "" : colourIn(value))) || null;
+    const own = pick(["background", "background-color"], backgroundIn) || null;
     const display = pick(["display"], value => value.toLowerCase());
     const paint = (name: string) => pick([name], value => (/^(?:none|currentcolor)$/iu.test(value) ? value : solidColour(value)));
     computed.set(element, {
-      color: pick(["color"], value => (/^(?:inherit|currentcolor)$/iu.test(value) ? above?.color ?? null : solidColour(value))) ?? above?.color ?? "rgb(0, 0, 0)",
+      color: pick(["color"], value => (/^(?:inherit|currentcolor)$/iu.test(value) ? "" : colourOrClear(value))) || above?.color || "rgb(0, 0, 0)",
       background: own ?? above?.background ?? null, own,
       button: own ?? pick(["background", "background-image"], gradientColour),
       font: pick(["font-family"], value => (/^(?:inherit|initial|unset)$/iu.test(value) ? null : unescape(value.slice(0, 500)))) ?? above?.font ?? "",
@@ -375,22 +423,31 @@ function probeOf(elements: Element[], computed: Map<Element, Style>, themeColour
   const [backgrounds, foregrounds, actions, fonts] = [tally(), tally(), tally(), tally()];
   const add = (map: Map<string, number>, key: string, value: number) => map.set(key, (map.get(key) ?? 0) + value);
   const banners = new Set<Element>();
+  const letters = new Map<Element, number>();
+  for (const element of elements.toReversed()) {
+    const own = (letters.get(element) ?? 0) + element.text;
+    letters.set(element, own);
+    if (element.parent) letters.set(element.parent, (letters.get(element.parent) ?? 0) + own);
+  }
+  const all = elements.reduce((sum, element) => sum + element.text, 0);
+  /** A notice about cookies, not a page wrapper whose class mentions one. */
+  const isBanner = (element: Element) => !["html", "body"].includes(element.name) && COOKIE.test(marks(element)) && letters.get(element)! * 2 < all;
   let heading: StyleProbe["heading"] = null;
   const root = elements.filter(element => element.name === "body" || element.name === "html").map(element => computed.get(element)!);
   const rootBackground = root.map(style => style.own).findLast(Boolean) ?? "rgb(255, 255, 255)";
   for (const element of elements) {
     const style = computed.get(element)!;
-    if ((element.parent && banners.has(element.parent)) || (!["html", "body"].includes(element.name) && COOKIE.test(marks(element)))) { banners.add(element); continue; }
+    if ((element.parent && banners.has(element.parent)) || isBanner(element)) { banners.add(element); continue; }
     if (style.hidden) continue;
-    const letters = element.text || (element.name === "input" ? 8 : 0);
+    const shown = element.text || (element.name === "input" ? 8 : 0);
     if (["a", "button"].includes(element.name) || element.attributes.get("role") === "button" || (element.name === "input" && element.attributes.get("type") === "submit")) {
       if (style.button) add(actions, style.button, 10);
     }
     if (!heading && ["h1", "h2"].includes(element.name)) heading = { font: style.font, color: style.color };
-    if (letters < 2) continue;
-    add(foregrounds, style.color, letters);
-    add(backgrounds, style.background ?? rootBackground, letters);
-    if (style.font && ["p", "li", "span", "div", "td", "dd"].includes(element.name)) add(fonts, style.font, letters);
+    if (shown < 2) continue;
+    add(foregrounds, style.color, shown);
+    add(backgrounds, style.background ?? rootBackground, shown);
+    if (style.font && ["p", "li", "span", "div", "td", "dd"].includes(element.name)) add(fonts, style.font, shown);
   }
   const sorted = (map: Map<string, number>) => [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 24);
   // Colours the site names as its own, for a page that shows no coloured button.
@@ -419,7 +476,7 @@ function svgMarkup(element: Element, computed: Map<Element, Style>): string {
     const style = computed.get(node)!;
     const paint = (["fill", "stroke"] as const).flatMap(name => (style[name] ? [[name, style[name]!] as const] : []));
     let attributes = node.rawAttributes;
-    for (const [name] of paint) attributes = attributes.replace(new RegExp(`(?<=\\s)${name}\\s*=\\s*(?:"[^"]*"|'[^']*')`, "iu"), "");
+    for (const [name] of paint) attributes = attributes.replace(new RegExp(`(?<=\\s)${name}\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s"'>]+)`, "iu"), "");
     attributes = `${attributes.trimEnd()}${paint.map(([name, value]) => ` ${name}="${value}"`).join("")}`;
     return `<${node.rawName}${attributes}>${node.children.map(child => (typeof child === "string" ? child : write(child))).join("")}</${node.rawName}>`;
   };
@@ -428,6 +485,35 @@ function svgMarkup(element: Element, computed: Map<Element, Style>): string {
 
 const closest = (element: Element, test: (node: Element) => boolean) => { for (let node: Element | null = element; node; node = node.parent) if (test(node)) return node; return null; };
 
+/** An address on the page as https, or null. */
+function addressOf(value: string, base: URL): URL | null {
+  try {
+    const url = new URL(value, base);
+    if (url.protocol === "http:") url.protocol = "https:";
+    return url;
+  } catch { return null; }
+}
+
+/** The address relative ones on the page start from. */
+function baseOf(elements: Element[], page: URL) {
+  const href = elements.find(element => element.name === "base" && element.attributes.has("href"))?.attributes.get("href");
+  return (href && addressOf(href, page)) || page;
+}
+
+/** Whether a `data:` picture shows something: pages that load pictures late put an empty one in their place. */
+function drawn(value: string) {
+  if (!/^data:image\/svg/iu.test(value)) return value.length > 300;
+  const comma = value.indexOf(",");
+  const body = value.slice(comma + 1, comma + 20_000);
+  const svg = /;base64$/iu.test(value.slice(0, comma)) ? Buffer.from(body, "base64").toString("utf8") : body;
+  return /(?:<|%3c)(?:path|rect|circle|ellipse|polygon|polyline|line|text|image)\b/iu.test(svg);
+}
+
+function sourceOf(image: Element) {
+  const sources: string[] = ["data-src", "data-lazy-src", "src", "data-srcset", "srcset"].map(key => { const value = image.attributes.get(key)?.trim(); return key.endsWith("srcset") ? value?.split(/[\s,]+/u)[0] : value; }).filter(value => value !== undefined).filter(Boolean);
+  return sources.find(value => !/^data:/iu.test(value)) ?? sources.find(drawn);
+}
+
 function logosOf(elements: Element[], computed: Map<Element, Style>, base: URL, brandName: string): LogoCandidate[] {
   const name = brandName.toLowerCase().split(" ")[0];
   const found: { score: number; candidate: LogoCandidate }[] = [];
@@ -435,7 +521,7 @@ function logosOf(elements: Element[], computed: Map<Element, Style>, base: URL, 
   for (const element of elements) {
     if (!["img", "svg"].includes(element.name) || computed.get(element)!.hidden || (element.parent && closest(element.parent, node => node.name === "svg"))) continue;
     if ((seen += 1) > 60) break;
-    const source = element.name === "img" ? [element.attributes.get("src"), element.attributes.get("data-src"), element.attributes.get("srcset")?.trim().split(/[\s,]+/u)[0]].find(value => value && !/^data:image\/(?:gif|png);base64,.{0,200}$/u.test(value)) : undefined;
+    const source = element.name === "img" ? sourceOf(element) : undefined;
     const text = [element, element.parent, element.parent?.parent].flatMap(node => (node ? [marks(node), ...["alt", "aria-label", "title"].map(key => node.attributes.get(key) ?? "")] : [])).concat(source?.slice(0, 500) ?? "").join(" ").toLowerCase();
     let score = 0;
     let home = false;
@@ -457,7 +543,8 @@ function logosOf(elements: Element[], computed: Map<Element, Style>, base: URL, 
       const svg = svgMarkup(element, computed);
       if (svg.length <= 250_000 && !/<use\b/iu.test(svg)) found.push({ score, candidate: { kind: "svg", svg } });
     } else if (source) {
-      try { found.push({ score, candidate: { kind: "img", src: source.startsWith("data:") ? source : new URL(source, base).href, alt: (element.attributes.get("alt") ?? "").slice(0, 200) } }); } catch { /* not an address */ }
+      const src = addressOf(source, base)?.href;
+      if (src) found.push({ score, candidate: { kind: "img", src, alt: (element.attributes.get("alt") ?? "").slice(0, 200) } });
     }
   }
   const logos = found.sort((a, b) => b.score - a.score).slice(0, 3).map(item => item.candidate);
@@ -465,34 +552,33 @@ function logosOf(elements: Element[], computed: Map<Element, Style>, base: URL, 
   const size = (element: Element) => parseInt(element.attributes.get("sizes") ?? "180", 10) || 0;
   const icon = elements.filter(element => element.name === "link" && /^apple-touch-icon/iu.test(element.attributes.get("rel") ?? "") && element.attributes.get("href")).sort((a, b) => size(b) - size(a))[0]
     ?? elements.find(element => element.name === "link" && /\bicon\b/iu.test(element.attributes.get("rel") ?? "") && /\.svg(?:[?#]|$)/iu.test(element.attributes.get("href") ?? ""));
-  if (icon) { try { logos.push({ kind: "img", src: new URL(icon.attributes.get("href")!, base).href }); } catch { /* not an address */ } }
+  const mark = icon && addressOf(icon.attributes.get("href")!, base);
+  if (mark) logos.push({ kind: "img", src: mark.href });
   return logos;
 }
 
-export function lookOf(html: string, sheets: string[], base: URL, brandName: string): { probe: StyleProbe | null; logos: LogoCandidate[] } {
+export async function lookOf(html: string, sheets: string[], base: URL, brandName: string): Promise<{ probe: StyleProbe | null; logos: LogoCandidate[] }> {
   const elements = parsePage(html);
-  const computed = computeStyles(elements, parseStyles(sheets));
+  const computed = await computeStyles(elements, parseStyles(sheets));
   const theme = elements.find(element => element.name === "meta" && element.attributes.get("name")?.toLowerCase() === "theme-color" && !/dark/iu.test(element.attributes.get("media") ?? ""));
-  return { probe: probeOf(elements, computed, solidColour(theme?.attributes.get("content") ?? "")), logos: logosOf(elements, computed, base, brandName) };
+  return { probe: probeOf(elements, computed, solidColour(theme?.attributes.get("content") ?? "")), logos: logosOf(elements, computed, baseOf(elements, base), brandName) };
 }
 
 /** Fetches the page's stylesheets, each address checked like the page's own, and reads the look from them. */
 export async function readStaticLook(fetcher: SafeFetcher, html: string, base: URL, brandName: string) {
   const bounded = replaceSpans(html.slice(0, MAX_HTML), /<!--/, /-->/, "");
+  const from = [...openTags(bounded, "base")].map(({ tag }) => attributesOf(tag.slice(5)).get("href")).find(Boolean);
+  const start = (from && addressOf(from, base)) || base;
   const wanted: ({ at: number; url: URL } | { at: number; css: string })[] = [];
   for (const { at, tag } of openTags(bounded, "link")) {
     const attributes = attributesOf(tag.slice(5));
     if (!/\bstylesheet\b/iu.test(attributes.get("rel") ?? "") || /\balternate\b/iu.test(attributes.get("rel") ?? "") || /print|dark/iu.test(attributes.get("media") ?? "")) continue;
-    let url: URL;
-    try { url = new URL(attributes.get("href") ?? "", base); } catch { continue; }
-    if (url.protocol === "http:") url.protocol = "https:";
-    if (!/^(?:fonts\.googleapis\.com|use\.typekit\.net)$/u.test(url.hostname) && wanted.filter(item => "url" in item).length < MAX_SHEETS) wanted.push({ at, url });
+    const url = addressOf(attributes.get("href") ?? "", start);
+    if (url && !/^(?:fonts\.googleapis\.com|use\.typekit\.net)$/u.test(url.hostname) && wanted.filter(item => "url" in item).length < MAX_SHEETS) wanted.push({ at, url });
   }
-  for (const { at } of openTags(bounded, "style")) {
-    const start = bounded.indexOf(">", at) + 1;
-    const end = indexOfClose(bounded, "style", start);
-    if (end < 0) break;
-    wanted.push({ at, css: bounded.slice(start, end) });
+  for (const { start: at, end } of spans(bounded, /<style\b/, /<\/style/)) {
+    const block = bounded.slice(at, end - "</style".length);
+    wanted.push({ at, css: block.slice(block.indexOf(">") + 1) });
   }
   const budget = new ByteBudget(ALL_SHEETS_BYTES);
   const sheets = await Promise.all(wanted.sort((a, b) => a.at - b.at).map(async item => {
