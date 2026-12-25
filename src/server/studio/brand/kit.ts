@@ -18,7 +18,8 @@ const FONT_MAP: [RegExp, StudioFont][] = [
   [/^(?:rubik|fira sans|ibm plex sans|ysabeau|helvetica|arial|roboto|open sans|lato|noto sans|segoe|system-ui|-apple-system|blinkmacsystemfont|sf pro|ui-sans-serif|source sans|work sans|mulish|karla|public sans|geist|sans-serif$)/iu, "Inter"],
 ];
 
-const families = (stack: string) => stack.split(",").map(part => part.trim().replace(/^["']|["']$/gu, "")).filter(Boolean);
+// The page itself reports its font names, so their length is bounded before any pattern runs.
+const families = (stack: string) => stack.slice(0, 1_000).split(",").map(part => part.trim().replace(/^["']|["']$/gu, "")).filter(Boolean);
 
 /** The first declared family, ignoring the fallbacks frameworks append ("Inter Fallback", "__Inter_abc"). */
 export function primaryFamily(stack: string) {

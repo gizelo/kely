@@ -23,6 +23,7 @@ export function isPublicAddress(address: string) {
       ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.0.2.0", 24],
       ["192.88.99.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.100.0", 24],
       ["203.0.113.0", 24], ["224.0.0.0", 4], ["240.0.0.0", 4],
+      ["168.63.129.16", 32], // Azure's host service, on a public address
     ];
     return !blocked.some(([base, bits]) => inV4(address, base, bits));
   }
@@ -35,10 +36,14 @@ export function isPublicAddress(address: string) {
     const value = parseInt(mappedHex[1], 16) * 65536 + parseInt(mappedHex[2], 16);
     return isPublicAddress(`${value >>> 24}.${(value >>> 16) & 255}.${(value >>> 8) & 255}.${value & 255}`);
   }
-  return /^[23]/u.test(normalized) &&
-    !/^2001:db8(?::|$)/u.test(normalized) &&
-    !/^2001:(?:0{1,4})?(?::|$)/u.test(normalized) &&
-    !/^2002(?::|$)/u.test(normalized);
+  // Global unicast is 2000::/3; a shorter first group such as `2::1` is 0002::, outside it.
+  const groups = normalized.match(/^([23][0-9a-f]{3}):([0-9a-f]{0,4})/u);
+  if (!groups) return false;
+  const first = parseInt(groups[1], 16);
+  const second = parseInt(groups[2] || "0", 16);
+  if (first === 0x2001 && (second < 0x200 || second === 0xdb8)) return false; // 2001::/23 (Teredo, benchmarking, ORCHID) and documentation
+  if (first === 0x2002) return false; // 6to4 carries an IPv4 address
+  return !(first === 0x3fff && second < 0x1000); // documentation
 }
 
 export function assertPublicResolution(addresses: ResolvedAddress[]) {
@@ -63,7 +68,7 @@ export function pinnedLookup(selected: ResolvedAddress): LookupFunction {
 
 export type Resolver = (hostname: string) => Promise<ResolvedAddress[]>;
 
-const BLOCKED_HOST = /(?:^|\.)(?:localhost|local|internal|intranet|lan|home|corp|invalid|test|example)$/iu;
+const BLOCKED_HOST = /(?:^|\.)(?:localhost|local|internal|intranet|lan|home|corp|localdomain|svc|arpa|invalid|test|example)$/iu;
 
 const unsafe = () => new AppError("site_blocked", "That address is not a public website, so Kely did not open it.", 422);
 
@@ -80,7 +85,8 @@ export function siteUrl(value: string): URL {
 
 export function assertOpenable(url: URL) {
   if (url.protocol !== "https:" || url.username || url.password || (url.port && url.port !== "443")) throw unsafe();
-  const host = url.hostname.replace(/^\[|\]$/gu, "");
+  // `localhost.` names the same host as `localhost`.
+  const host = url.hostname.replace(/^\[|\]$|\.$/gu, "");
   if (isIP(host)) { if (!isPublicAddress(host)) throw unsafe(); return; }
   if (!host.includes(".") || BLOCKED_HOST.test(host)) throw unsafe();
 }
@@ -102,7 +108,8 @@ export async function publicAddresses(hostname: string, resolve: Resolver = reso
   return addresses;
 }
 
-const bareHost = (url: URL) => url.hostname.toLowerCase().replace(/^www\./u, "");
+// `www.com` keeps its www: without it every .com would count as the same site.
+const bareHost = (url: URL) => url.hostname.toLowerCase().replace(/^www\.(?=[^.]+\.)/u, "");
 
 /** Same registrable site, approximated without a public-suffix list: the host, its www twin and its subdomains. */
 export function sameSite(base: URL, candidate: URL) {

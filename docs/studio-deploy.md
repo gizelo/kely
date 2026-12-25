@@ -60,7 +60,7 @@ The database already holds `001_kely.sql`; the first start of the new build appl
 1. In Render, open `kely-beta-gizelo` → Environment. Check that `KELY_BASE_URL`, `KELY_DATABASE_URL` and `OPENAI_API_KEY` are set, and that the OpenAI key's project has a budget limit.
 2. Set the variables that differ from the running build, without deploying yet: `KELY_STUDIO_CODES=true`, `KELY_STUDIO_GUEST=false`, `KELY_STUDIO_LIVE=false`, `KELY_STUDIO_SPEND_CAP_USD=20`, `KELY_STUDIO_OWNER_CAP_USD=5`, `KELY_STUDIO_OWNER_MAX_MB=60`.
 3. Deploy the latest commit of `main` by hand and wait for `/api/health`.
-4. Make a code for yourself and go through the whole flow in canned mode: code, site, brand check, a post, slides, download. Canned output is labelled and costs nothing.
+4. Make a code for yourself and go through the whole flow in canned mode: code, site, brand check, a post, slides, download. Canned output is labelled and costs nothing. Do the site-fetch check from "Before wider exposure" now, before any friend has a code.
 5. Set `KELY_STUDIO_LIVE=true`, deploy, and make one real post. `scripts/access-code.ts list` shows what it cost.
 6. Make the friends' codes.
 
@@ -102,5 +102,5 @@ The first line of the output names the database host: it must be the Neon one, n
 
 ## Before wider exposure
 
-- Re-test site fetching from inside the Render container against metadata and private addresses (`169.254.169.254`, `[::ffff:127.0.0.1]`, `fd00::/8`, `*.internal`).
+- Re-test site fetching on the deployed service. Addresses, redirects, a changing DNS answer and the browser's own requests are covered locally (`tests/studio-site-safety.test.ts`; the browser by a local probe on 2026-12-25). What only Render can show is how its resolver and private network behave: enter `https://169.254.169.254.nip.io`, `https://10.0.0.1.nip.io` and the service's own internal host name as the website. Each must end in "That address is not a public website"; a "could not find that website" for the first two means the resolver dropped the private answer, which is also safe.
 - Upgrade Playwright and Chromium when a new version is out.

@@ -1,5 +1,6 @@
 import sharp from "sharp";
 import { AppError } from "../../errors";
+import { replaceSpans } from "../scan";
 import { uploadedBytes } from "../store";
 
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
@@ -49,10 +50,16 @@ const SVG_ATTRIBUTES = new Set([
 
 const escapeAttribute = (value: string) => value.replace(/&(?!(?:#\d+|#x[0-9a-f]+|[a-z]+);)/giu, "&amp;").replace(/"/gu, "&quot;").replace(/</gu, "&lt;");
 
+const character = (code: number) => (code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : " ");
+
 function safeStyle(css: string) {
-  const lowered = css.toLowerCase().replace(/\\/gu, "");
+  // Entities and CSS escapes are read first, so `u\72l(` is seen as the `url(` it is.
+  const lowered = css
+    .replace(/&#(?:x([0-9a-f]+)|(\d+));?/giu, (_, hex, decimal) => character(hex ? parseInt(hex, 16) : Number(decimal)))
+    .replace(/\\([0-9a-f]{1,6})\s?/giu, (_, hex) => character(parseInt(hex, 16)))
+    .toLowerCase().replace(/\\/gu, "");
   if (/@import|expression\s*\(|javascript:|behavior\s*:|-moz-binding/u.test(lowered)) return false;
-  for (const match of lowered.matchAll(/url\s*\(\s*(['"]?)([^'")]*)\1\s*\)/gu)) if (!match[2].trim().startsWith("#")) return false;
+  for (const match of lowered.matchAll(/url\s*\(\s*['"]?\s*(.?)/gsu)) if (match[1] !== "#") return false;
   return true;
 }
 
@@ -63,11 +70,13 @@ function safeStyle(css: string) {
 export function sanitizeSvg(source: string): string {
   if (Buffer.byteLength(source, "utf8") > MAX_SVG_BYTES) throw reject("That SVG is too large.");
   if (/<!DOCTYPE|<!ENTITY|<!\[CDATA\[/iu.test(source)) throw reject("SVG files with a DOCTYPE, entities or CDATA are not accepted.");
-  const body = source.replace(/^\uFEFF/u, "").replace(/<\?[\s\S]*?\?>/gu, "").replace(/<!--[\s\S]*?-->/gu, "");
+  const body = replaceSpans(replaceSpans(source.replace(/^\uFEFF/u, ""), /<\?/, /\?>/, ""), /<!--/, /-->/, "");
   const out: string[] = [];
   const stack: { name: string; kept: boolean }[] = [];
-  const dropping = () => stack.some(entry => !entry.kept);
-  const tokens = body.matchAll(/<(\/?)([a-zA-Z][\w:.-]*)((?:\s+[^\s=>\/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*(\/?)>|([^<]+)|(<)/gu);
+  let dropped = 0;
+  const dropping = () => dropped > 0;
+  // An unquoted value cannot start with a quote: read two ways, a run of attributes would take exponential time.
+  const tokens = body.matchAll(/<(\/?)([a-zA-Z][\w:.-]*)((?:\s+[^\s=>\/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>"'][^\s>]*))?)*)\s*(\/?)>|([^<]+)|(<)/gu);
   let rootSeen = false;
   for (const token of tokens) {
     const [, closing, rawName, rawAttributes, selfClosing, text, stray] = token;
@@ -84,6 +93,7 @@ export function sanitizeSvg(source: string): string {
     if (closing) {
       const open = stack.pop();
       if (!open || open.name !== name) throw reject("That SVG is not well formed.");
+      if (!open.kept) dropped -= 1;
       if (open.kept && !dropping()) out.push(`</${rawName}>`);
       continue;
     }
@@ -105,13 +115,16 @@ export function sanitizeSvg(source: string): string {
       if (name === "svg" && stack.length === 0 && !attributes.some(item => item.startsWith("xmlns="))) attributes.unshift('xmlns="http://www.w3.org/2000/svg"');
       out.push(`<${rawName}${attributes.length ? ` ${attributes.join(" ")}` : ""}${selfClosing ? "/" : ""}>`);
     }
-    if (!selfClosing) stack.push({ name, kept });
+    if (!selfClosing) {
+      stack.push({ name, kept });
+      if (!kept) dropped += 1;
+    }
   }
   if (!rootSeen || stack.length) throw reject("That SVG is not well formed.");
   return out.join("");
 }
 
-const PAINT = /\b(?:fill|stroke|stop-color)\s*[:=]\s*["']?\s*(#[0-9a-f]{3,8}|rgba?\([^)]*\)|[a-z]+)/giu;
+const PAINT = /\b(?:fill|stroke|stop-color)\s*[:=]\s*(?:["']\s*)?(#[0-9a-f]{3,8}|rgba?\([^)]{0,80}\)|[a-z]+)/giu;
 const NOT_A_COLOUR = new Set(["none", "transparent", "currentcolor", "inherit", "url"]);
 
 /** A one-colour logo can follow the slide tone; it is recoloured to currentColor so the renderer decides. */
@@ -127,7 +140,7 @@ export function recolourSingleColour(svg: string): { svg: string; singleColour: 
   }
   if (colours.size > 1) return { svg, singleColour: false };
   const [colour] = colours;
-  const pattern = new RegExp(`((?:fill|stroke)\\s*[:=]\\s*["']?\\s*)${colour.replace(/[()[\].*+?^$|\\]/gu, "\\$&").replace(/,/gu, ",\\s*")}`, "giu");
+  const pattern = new RegExp(`((?:fill|stroke)\\s*[:=]\\s*(?:["']\\s*)?)${colour.replace(/[()[\].*+?^$|\\]/gu, "\\$&").replace(/,/gu, ",\\s*")}`, "giu");
   return { svg: svg.replace(pattern, "$1currentColor"), singleColour: true };
 }
 
