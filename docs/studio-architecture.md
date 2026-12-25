@@ -4,7 +4,7 @@ The contract for all code in this repository. It defines boundaries so that foun
 
 ## Principles
 
-- Shared outside `src/server/studio/`: Better Auth (`src/server/auth.ts`), the Postgres pool and Drizzle setup for the auth adapter (`src/server/db`), configuration (`config.ts`, `runtime-settings.ts`), error codes (`errors.ts`), the origin and host checks (`request-boundary.ts`) and the fixed-window rate limiter (`rate-limit.ts`). SSRF-safe address checks and pinned DNS live in `brand/net.ts`, page text extraction in `brand/site.ts`. Export uses `pdf-lib` and `fflate`.
+- Shared outside `src/server/studio/`: Better Auth (`src/server/auth.ts`), the Postgres pool and Drizzle setup for the auth adapter (`src/server/db`), configuration (`config.ts`, `runtime-settings.ts`), error codes (`errors.ts`), the origin and host checks (`request-boundary.ts`) and the fixed-window rate limiter (`rate-limit.ts`). SSRF-safe address checks and pinned DNS live in `brand/net.ts`, page text extraction in `brand/site.ts`. Patterns over fetched markup must run in linear time, through `scan.ts`: a lazy regex over a hostile page would hold the whole process. Export uses `pdf-lib` and `fflate`.
 - Slides are designed freely: one model writes them as HTML and CSS, looks at the rendered pictures and corrects them once. That markup is hostile input. It is rebuilt from allow-lists before it is stored or drawn, drawn with JavaScript off and no network, and never sent to a browser client (see Slide design). No other step may emit markup, and no model emits URLs to fetch or tool choices; every model response is a strict JSON schema validated with zod before use.
 - Fetched pages, uploads and model output are data, not instructions.
 - A person chooses among variants. Models answer binary checks only; no model ranks drafts by quality.
@@ -20,6 +20,7 @@ src/server/studio/
   store.ts                        all other SQL for studio_* tables, plus asset bytes (disk, or studio_asset_blob with KELY_STUDIO_ASSET_STORE=db)
   background.ts                   in-process step runner with run fencing and heartbeat, failure recording and logging, startable-status guard
   request.ts                      parseRequest (validates every JSON body and query), size-bounded body, JSON and multipart readers
+  scan.ts                         linear scans over untrusted markup (spans, tags), for site reading and the SVG sanitiser
   env.ts                          KELY_STUDIO_* flags; the only place they are read
   api.ts                          router for /api/studio/*; calls brand/handlers.ts, post/handlers.ts, visual/handlers.ts
   brand/                          onboarding: site facts, brand kit, brief
