@@ -791,6 +791,15 @@ export const NEEDS_PATTERN = /\[NEEDS:\s*([^\]]*)\]/gu;
 export const gapsIn = (text: string) => [...text.matchAll(NEEDS_PATTERN)].map(match => ({ token: match[0], ask: match[1].trim() }));
 
 export const MAX_FACTS = 60;
+/** A brand is written from at least this many facts; a reading that ends with fewer asks the owner for more. */
+export const MIN_FACTS = 3;
+// Words whose full stop does not end a sentence, in the languages Kely reads.
+const ABBREVIATIONS = new Set("dr prof mr mrs ms st inc ltd co corp no approx ca vs e.g i.e z.b u.a d.h bzw inkl exkl zzgl ggf nr str mwst sog вул ім просп тис напр".split(" "));
+/** Prose about a company, one sentence per line. Initials and common abbreviations do not end a sentence. */
+export const sentenceLines = (text: string) => text.replace(/(\S*?)([.!?…]["”»)]?)[^\S\n]+(?=["“„«(]?[\p{Lu}\d])/gu, (whole, word: string, stop: string) => {
+  const bare = word.replace(/^[("“„«]+/u, "");
+  return stop.startsWith(".") && (/^\p{L}$/u.test(bare) || ABBREVIATIONS.has(bare.toLowerCase())) ? whole : `${word}${stop}\n`;
+});
 const splitFactLines = (text: string) => text.split(/\n+/u).flatMap(line => (line.length <= 400 ? [line] : line.split(/(?<=[.!?])\s+/u))).map(line => line.trim().slice(0, 400)).filter(line => line.length >= 3);
 
 /**

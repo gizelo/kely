@@ -6,6 +6,7 @@ import { firstContent, openTags, replaceSpans, spans, stripTags } from "../scan"
 import { chromiumEnv, studioSiteRender } from "../env";
 import type { StyleProbe } from "./kit";
 import { browserRequestAllowed, ByteBudget, decodeText, OFFLINE_CHROMIUM_ARGS, sameSite, SafeFetcher, siteUrl, Slots, type Resolver } from "./net";
+import { readStaticLook, withoutNotices } from "./static-look";
 
 export type SitePage = { url: string; title: string; text: string; via: "static" | "rendered" };
 export type LogoCandidate = { kind: "svg"; svg: string } | { kind: "img"; src: string; alt?: string };
@@ -419,7 +420,7 @@ async function staticPage(fetcher: SafeFetcher, url: URL) {
   if (fetched.status !== 200) throw new AppError("site_unreachable", `The site answered with HTTP ${fetched.status}.`, 422);
   if (!["text/html", "application/xhtml+xml"].includes(fetched.contentType)) throw new AppError("site_unreadable", "That address is not a web page.", 422);
   const html = decodeText(fetched);
-  return { url: fetched.url, ...pageText(html), html };
+  return { url: fetched.url, ...pageText(withoutNotices(html)), html };
 }
 
 const compact = (value: string, maximum: number) => decodeEntities(value).replace(/\s+/gu, " ").trim().slice(0, maximum);
@@ -509,6 +510,11 @@ async function collect(start: URL, brandName: string, fetcher: SafeFetcher, brow
     reading.images = rendered.images;
     reading.screenshot = rendered.screenshot;
     home = new URL(rendered.url);
+  } else {
+    const look = await readStaticLook(fetcher, first!.html, first!.url, brandName).catch(() => null);
+    reading.probe = look?.probe ?? null;
+    reading.logos = look?.logos ?? [];
+    reading.images = look?.images ?? [];
   }
   reading.home = home.href;
   const fromStatic = first ? staticIdentity(first.html) : null;

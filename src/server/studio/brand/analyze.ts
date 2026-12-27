@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { AppError } from "../../errors";
-import { type Asset, type Brand, type BrandBrief, type BrandFact, type BrandKit, type BrandStyle } from "../../../shared/studio";
+import { MIN_FACTS, type Asset, type Brand, type BrandBrief, type BrandFact, type BrandKit, type BrandStyle } from "../../../shared/studio";
 import { callModel, STUDIO_MODELS } from "../openai";
 import { heartbeat, logFailure, reportStage } from "../background";
 import { appendEvent, createAsset, isStorageFull, listAssets, readAssetBytes, requireBrand, StaleRun, updateBrand } from "../store";
@@ -18,7 +18,6 @@ import { phrasesFoundIn, verifyFacts, type CandidateFact } from "./quotes";
 import { fetchImage, readSite, siteNotesForOwner, type ImageCandidate, type LogoCandidate, type SiteReading } from "./site";
 
 const MAX_SITE_FACTS = 12;
-const MIN_FACTS = 3;
 const MIN_TEXT_FOR_MODEL = 300;
 const MAX_SITE_IMAGES = 20;
 const MAX_SITE_GRAPHICS = 6;
@@ -211,6 +210,7 @@ export function finishBrief(output: BriefOutput, input: { examples: Brand["examp
 }
 
 function shortfall(brand: Brand, reading: SiteReading | null, siteError: AppError | null, kept: number) {
+  if (!brand.website && kept > 0) return new AppError("nothing_to_analyze", `Kely needs at least ${MIN_FACTS} facts to write from and has ${kept}. Add a sentence or two: what you sell, to whom, and a concrete detail.`, 422);
   if (!brand.website) return new AppError("nothing_to_analyze", "Kely needs something to read. Give your website, or describe the business in a few sentences.", 422);
   if (siteError) return new AppError(siteError.code, `${siteError.message} You can also describe the business in a few sentences, and Kely will write from that.`, 422);
   const host = (() => { try { return new URL(reading?.home ?? brand.website).hostname; } catch { return "your site"; } })();
@@ -305,13 +305,13 @@ export async function runAnalysis(ownerId: string, brandId: string, options: { r
   const facts = numberFacts(siteFacts, userFacts);
   const summary = { canned, siteImages: siteImages.length, imagesDescribed: described, imageCandidates: reading?.images.length ?? 0, pages: pages.length, rendered: pages.filter(page => page.via === "rendered").length, proposed, verified: siteFacts.length, userFacts: userFacts.length, notes: reading?.notes ?? [], ownerNotes };
   if (facts.length < MIN_FACTS) {
-    // A confirmed brand keeps what it had when a re-read finds too little.
+    // A brand an earlier reading finished keeps what it had when a re-read finds too little.
     if (!options.keepOnShortfall) {
       const unchanged = { ...kit, logo: { ...kit.logo, wordmark: original.kit?.logo.wordmark ?? original.name.slice(0, 60) }, origin: { ...kit.origin!, ...owners } };
       await updateBrand(ownerId, brandId, { facts, kit: unchanged, canned }, ["analyzing"], options.runId);
     }
     await appendEvent(ownerId, { brandId, type: "brand_analysis_short", payload: { ...summary, code: siteError?.code ?? "site_too_thin" } });
-    throw shortfall(brand, reading, siteError, siteFacts.length);
+    throw shortfall(brand, reading, siteError, brand.website ? siteFacts.length : facts.length);
   }
 
   // Only a reading that passed the check above: a bot check must not become the look every later design follows.

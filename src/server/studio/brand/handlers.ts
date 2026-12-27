@@ -16,10 +16,10 @@ export async function analyzeBrand(user: StudioUser, brandId: string, input: Ana
   const current = await requireBrand(user.id, brandId);
   const from = startableFrom(current, ["draft", "review", "ready"], "analyze");
   const runId = newRunId();
-  const keepReady = current.status === "ready";
-  const progress = startProgress("analyze", keepReady ? { counts: { was_ready: 1 } } : {});
+  const keep = current.status === "ready" || (current.status === "review" && current.brief) ? current.status : undefined;
+  const progress = startProgress("analyze", keep ? { counts: { [`was_${keep}`]: 1 } } : {});
   await updateBrand(user.id, brandId, { status: "analyzing", runId, error: null, progress, ...(input.style ? { kit: withStyle(current, input.style) } : {}) }, from);
-  void runBrandStepInBackground(user.id, brandId, runId, () => runAnalysis(user.id, brandId, { runId, keepOnShortfall: keepReady }), { progress, keepReady });
+  void runBrandStepInBackground(user.id, brandId, runId, () => runAnalysis(user.id, brandId, { runId, keepOnShortfall: keep !== undefined }), { progress, keep });
   return { brand: await brandView(user.id, brandId) };
 }
 
@@ -56,7 +56,7 @@ export async function updateBrandDetails(user: StudioUser, brandId: string, inpu
   const from: BrandStatus[] = touchesReview ? ["review", "ready"] : ["draft", "review", "ready", "failed"];
   if (confirm) requireCondition((patch.brief ?? current.brief) && (patch.kit ?? current.kit), "invalid_state", "Analyse the brand before confirming it.", 409);
   const kit = ownedIdentity(current, patch);
-  const brand = await updateBrand(user.id, brandId, { ...patch, ...(kit ? { kit } : {}), ...(confirm ? { status: "ready" as const } : {}) }, from);
+  const brand = await updateBrand(user.id, brandId, { ...patch, ...(kit ? { kit } : {}), ...(confirm ? { status: "ready" as const, error: null } : {}) }, from);
   if (confirm) await appendEvent(user.id, { brandId, type: "brand_confirmed", payload: { canned: brand.canned } });
   return { brand: await withReadingNotes(user.id, brand) };
 }

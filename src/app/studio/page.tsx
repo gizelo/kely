@@ -2,14 +2,14 @@ import { redirect } from "next/navigation";
 import { PostsHome } from "@/components/studio/post/posts-home";
 import { plain } from "@/components/studio/brand/plain";
 import { brandRef, toPostRowVM } from "@/components/studio/view";
-import { listBrands, listPosts } from "@/server/studio/store";
+import { currentBrand, listBrands, listPosts } from "@/server/studio/store";
 import { requireStudioUser } from "./session";
 
 export const dynamic = "force-dynamic";
 
 export default async function StudioHome({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const user = await requireStudioUser();
-  const [brand] = await listBrands(user.id);
+  const brand = currentBrand(await listBrands(user.id));
   if (!brand) redirect("/studio/brand/new");
   if (brand.status !== "ready") redirect(`/studio/brand/${brand.id}`);
   const posts = await listPosts(user.id, brand.id);

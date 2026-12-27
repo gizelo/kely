@@ -172,7 +172,7 @@ export function nameFromSite(site: string): string {
   return words ? `${words[0].toUpperCase()}${words.slice(1)}`.slice(0, 100) : "My brand";
 }
 
-export { linesToFacts, MAX_FACTS } from "../../shared/studio";
+export { linesToFacts, MAX_FACTS, MIN_FACTS, sentenceLines } from "../../shared/studio";
 
 /** The stored reason for a failed step, without the catch-all sentence that only repeats what the screen already says. */
 export function errorDetail(error: { code: string; message: string } | null | undefined): string {

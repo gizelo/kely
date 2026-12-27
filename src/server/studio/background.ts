@@ -119,10 +119,11 @@ export function runPostStepInBackground(ownerId: string, postId: string, runId: 
 }
 
 /**
- * Like runPostStepInBackground for the brand analysis. With `keepReady`, a brand that was already confirmed returns to
- * ready with the failure recorded instead of becoming failed, so new posts are not blocked by a failed re-read.
+ * Like runPostStepInBackground for the brand analysis. With `keep`, a brand that an earlier reading finished returns to
+ * that status with the failure recorded instead of becoming failed: a confirmed one still takes new posts, and one being
+ * checked can still be confirmed.
  */
-export function runBrandStepInBackground(ownerId: string, brandId: string, runId: string, work: () => Promise<void>, options: { progress?: StepProgress; keepReady?: boolean } = {}): Promise<void> {
+export function runBrandStepInBackground(ownerId: string, brandId: string, runId: string, work: () => Promise<void>, options: { progress?: StepProgress; keep?: "ready" | "review" } = {}): Promise<void> {
   const ids = { step: "analyze", brandId, runId };
   const writer = options.progress ? new ProgressWriter(next => setStepProgress(ownerId, { brandId }, runId, next), options.progress) : undefined;
   return track(activeRun.run({ beat: () => touchBrandRun(ownerId, brandId, runId), progress: writer }, async () => {
@@ -131,7 +132,7 @@ export function runBrandStepInBackground(ownerId: string, brandId: string, runId
     } catch (error) {
       if (error instanceof StaleRun) { console.info("Studio step stopped: a newer run took over.", ids); return; }
       logFailure("brand analysis", ids, error);
-      await updateBrand(ownerId, brandId, { status: options.keepReady ? "ready" : "failed", error: stepError("analyze", error), progress: null }, ["analyzing"], runId)
+      await updateBrand(ownerId, brandId, { status: options.keep ?? "failed", error: stepError("analyze", error), progress: null }, ["analyzing"], runId)
         .catch(failure => { if (!(failure instanceof StaleRun)) logFailure("recording a brand failure", ids, failure); });
     } finally {
       await writer?.drained();

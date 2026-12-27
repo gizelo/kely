@@ -9,12 +9,12 @@ import { normaliseSite, siteHost } from "../view";
 
 /**
  * After an account exists: the one brand is created from the carried site and its reading starts at once.
- * Without a site, or when the account already has a brand, the studio decides where to go.
+ * Without a site the studio decides where to go; when the account already has a brand, its page says why the site was not read.
  */
 export async function startFromSite(site: string | null) {
   if (!site) return window.location.assign("/studio");
   const { brands } = await api.listBrands();
-  if (brands.length > 0) return window.location.assign("/studio");
+  if (brands.length > 0) return window.location.assign(`/studio/brand/new?site=${encodeURIComponent(siteHost(site))}`);
   const { brand } = await api.createBrand({ website: site });
   await api.analyzeBrand(brand.id).catch(() => undefined);
   window.location.assign(`/studio/brand/${brand.id}`);
