@@ -1,6 +1,6 @@
 import type { Answer, Post, Question } from "../../../shared/studio";
 import type { MaterialItem } from "./material";
-import type { composeOutputSchema, critiqueOutputSchema, questionsOutputSchema, rewriteOutputSchema, swapOutputSchema } from "./prompts";
+import type { captionChangeOutputSchema, composeOutputSchema, critiqueOutputSchema, questionsOutputSchema, rewriteOutputSchema, swapOutputSchema } from "./prompts";
 import type { z } from "zod";
 
 // Canned model outputs, returned by callModel when live calls are off. Each is labelled so nobody
@@ -79,3 +79,5 @@ export function knownQuestionIds(post: Pick<Post, "questions">, answers: Answer[
   const ids = new Set(post.questions.map(question => question.id));
   return answers.every(answer => ids.has(answer.questionId));
 }
+
+export const cannedCaption = (caption: string, request: string): z.input<typeof captionChangeOutputSchema> => ({ caption: `${caption}\n\n${CANNED} asked: ${request}`, question: "" });

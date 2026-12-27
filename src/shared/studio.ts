@@ -470,6 +470,12 @@ export type SlidePlan = z.infer<typeof slidePlanSchema>;
 /** Full redesigns after a post's first design, and changes asked for in the owner's words. Each is a paid model call. */
 export const MAX_SLIDE_REDESIGNS = 3;
 export const MAX_SLIDE_WORD_EDITS = 10;
+/** Caption changes asked for in the owner's words, per post. Each is a paid model call. */
+export const MAX_CAPTION_WORD_EDITS = 10;
+
+/** What an account gets before the waitlist while KELY_STUDIO_TRIAL is on. */
+export const TRIAL_POSTS = 1;
+export const TRIAL_EDITS = 2;
 
 /**
  * Slides a model wrote as HTML and CSS. The markup is stored sanitised and stays on the server: a browser client only
@@ -625,7 +631,15 @@ export type Post = z.infer<typeof postSchema>;
 
 /** A post as it leaves the server. */
 export type ListedPost = Omit<Post, "slides"> & { slides: PostSlidesView | null };
+/** One change asked for in the conversation, and what Kely answered. */
+export type PostChange = { request: string; result: string; assetId?: string; undone?: boolean };
+export type Trial = { postsLeft: number; editsLeft: number };
 export type PostView = ListedPost & {
+  changes: PostChange[];
+  /** The latest change can be taken back: what it changed is still as it left it. */
+  canUndo: boolean;
+  /** What is left of the free allowance; null when the account has none to count. */
+  trial: Trial | null;
   variants: Variant[];
   assets: Asset[];
   /** What is left of MAX_SLIDE_REDESIGNS and MAX_SLIDE_WORD_EDITS. */
@@ -750,8 +764,15 @@ export const renderRequestSchema = z.object({
 }).strict();
 export type RenderRequest = z.infer<typeof renderRequestSchema>;
 
-/** POST posts/:id/revise-slides: what to change on the slides, in the owner's words. */
-export const reviseSlidesRequestSchema = z.object({ request: required(500) }).strict();
+/** POST posts/:id/revise-caption: what to change in the caption, in the owner's words. */
+export const reviseCaptionRequestSchema = z.object({ request: required(500) }).strict();
+export type ReviseCaptionRequest = z.infer<typeof reviseCaptionRequestSchema>;
+
+/** POST posts/:id/undo and POST membership. */
+export const emptyRequestSchema = z.object({}).strict();
+
+/** POST posts/:id/revise-slides: what to change on the slides, in the owner's words. `assetId` is a photo sent with the request. */
+export const reviseSlidesRequestSchema = z.object({ request: required(500), assetId: id.optional(), slide: z.number().int().min(0).max(5).optional() }).strict();
 export type ReviseSlidesRequest = z.infer<typeof reviseSlidesRequestSchema>;
 
 export const exportFormatSchema = z.enum(["png", "zip", "pdf", "caption"]);

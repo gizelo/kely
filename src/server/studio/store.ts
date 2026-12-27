@@ -3,15 +3,15 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { PoolClient } from "pg";
 import { pool, transaction } from "../db";
-import { studioAssetRoot, studioAssetStore, studioOwnerBytesCap, studioTotalBytesCap } from "./env";
+import { studioAssetRoot, studioAssetStore, studioOwnerBytesCap, studioTotalBytesCap, studioTrialEnabled } from "./env";
 import { AppError } from "../errors";
 import {
   angleSchema, answerSchema, assetMetaSchema, assetSchema, brandBriefSchema, brandExampleSchema, brandFactSchema, brandKitSchema, brandSchema,
   critiqueSpanSchema, draftSchema, eventSchema, languageSchema, postSchema, postSlidesSchema, questionSchema, stepErrorSchema, stepProgressSchema, variantSchema,
-  isDesign, MAX_SLIDE_REDESIGNS, MAX_SLIDE_WORD_EDITS,
+  isDesign, MAX_CAPTION_WORD_EDITS, MAX_SLIDE_REDESIGNS, MAX_SLIDE_WORD_EDITS, TRIAL_EDITS, TRIAL_POSTS,
   type Angle, type Answer, type Asset, type AssetContentType, type AssetKind, type AssetMeta, type Brand, type BrandBrief,
   type BrandExample, type BrandFact, type BrandKit, type BrandStatus, type BrandView, type CritiqueSpan, type Draft, type Language, type ListedPost, type Platform,
-  type Post, type PostJob, type PostSlides, type PostSlidesView, type PostStatus, type PostView, type Question, type StepError, type StepProgress, type StudioEvent, type Variant,
+  type Post, type PostChange, type PostJob, type PostSlides, type PostSlidesView, type PostStatus, type PostView, type Question, type SlideDesign, type StepError, type StepProgress, type StudioEvent, type Trial, type Variant,
 } from "../../shared/studio";
 import { slideTexts } from "./visual/sanitize";
 
@@ -143,15 +143,24 @@ function postFromRow(row: Row): Post {
   });
 }
 
+/** Refuses a post past the free allowance. The lock keeps two parallel requests from both taking the last one. */
+async function assertTrialPost(client: PoolClient, ownerId: string) {
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended('studio_trial_post:' || $1, 0))", [ownerId]);
+  if ((await trialLeft(ownerId, client))?.postsLeft === 0) throw trialExhausted();
+}
+
 export type NewPost = { brandId: string; platform: Platform; job: PostJob; jobInferred?: boolean; idea: string; withPictures?: boolean };
 
 export async function createPost(ownerId: string, input: NewPost): Promise<Post> {
   await requireBrand(ownerId, input.brandId);
-  const { rows: [row] } = await pool.query(
-    "INSERT INTO studio_post(id,owner_id,brand_id,platform,job,job_inferred,idea,with_pictures) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *",
-    [randomUUID(), ownerId, input.brandId, input.platform, input.job, input.jobInferred ?? false, input.idea, input.withPictures ?? true],
-  );
-  return postFromRow(row);
+  return transaction(async client => {
+    if (studioTrialEnabled()) await assertTrialPost(client, ownerId);
+    const { rows: [row] } = await client.query(
+      "INSERT INTO studio_post(id,owner_id,brand_id,platform,job,job_inferred,idea,with_pictures) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *",
+      [randomUUID(), ownerId, input.brandId, input.platform, input.job, input.jobInferred ?? false, input.idea, input.withPictures ?? true],
+    );
+    return postFromRow(row);
+  });
 }
 
 /** The platform of the owner's most recent post for this brand, so a new post starts where the last one went. */
@@ -488,6 +497,53 @@ export async function slideChangesLeft(ownerId: string, postId: string): Promise
   return { redesigns: Math.max(0, MAX_SLIDE_REDESIGNS - Math.max(0, row.designs - 1)), wordEdits: Math.max(0, MAX_SLIDE_WORD_EDITS - row.edits), designed: row.designs > 0 };
 }
 
+// ---------- Changes asked for in the conversation ----------
+
+type Surface = { finalText: string } | { slides: SlideDesign };
+/** `before` and `after` are absent when Kely only answered, for example with a question. */
+type StoredChange = { request: string; result: string; assetId?: string; before?: Surface; after?: { finalText: string } | { assetIds: string[] } };
+
+/** Records a request, the reply and, when something changed, what undo needs. */
+export const recordChange = (ownerId: string, postId: string, change: StoredChange) => appendEvent(ownerId, { postId, type: "post_changed", payload: change });
+
+const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((value, index) => value === b[index]);
+
+/** The post's changes in order, and the latest one that can be taken back: nothing later has touched what it changed. */
+export async function postChanges(ownerId: string, post: Pick<Post, "id" | "status" | "finalText" | "slides">): Promise<{ changes: PostChange[]; undo: { eventId: string; before: Surface } | null }> {
+  const { rows } = await pool.query<{ id: string; type: string; payload: StoredChange & { changeId?: string } }>(
+    "SELECT id, type, payload FROM studio_event WHERE owner_id=$1 AND post_id=$2 AND type IN ('post_changed','post_change_undone') ORDER BY created_at, id", [ownerId, post.id]);
+  const undone = new Set(rows.flatMap(row => row.payload.changeId ?? []));
+  const made = rows.filter(row => row.type === "post_changed");
+  const last = made.findLast(row => row.payload.before && !undone.has(row.id));
+  const after = last?.payload.after;
+  const untouched = post.status === "ready" && after !== undefined && ("finalText" in after ? after.finalText === post.finalText : sameList(after.assetIds, post.slides?.assetIds ?? []));
+  return {
+    changes: made.map(({ id, payload: { request, result, assetId } }) => ({ request, result, ...(assetId ? { assetId } : {}), ...(undone.has(id) ? { undone: true } : {}) })),
+    undo: last && untouched ? { eventId: last.id, before: last.payload.before! } : null,
+  };
+}
+
+export async function captionEditsLeft(ownerId: string, postId: string): Promise<number> {
+  const { rows: [row] } = await pool.query<{ used: number }>("SELECT count(*)::int AS used FROM studio_event WHERE owner_id=$1 AND post_id=$2 AND type='caption_words_used'", [ownerId, postId]);
+  return Math.max(0, MAX_CAPTION_WORD_EDITS - row.used);
+}
+
+// ---------- Free allowance ----------
+
+export const trialExhausted = () => new AppError("trial_exhausted", "You've used your free allowance. Everything you made is saved and can still be downloaded.", 402);
+
+/** Null without an allowance to count. A request that changed nothing does not use one up; an undone change does. */
+export async function trialLeft(ownerId: string, client: Queryable = pool): Promise<Trial | null> {
+  if (!studioTrialEnabled()) return null;
+  const { rows: [used] } = await client.query<{ posts: number; edits: number }>(
+    "SELECT (SELECT count(*) FROM studio_post WHERE owner_id=$1)::int AS posts, (SELECT count(*) FROM studio_event WHERE owner_id=$1 AND type='post_changed' AND payload ? 'before')::int AS edits", [ownerId]);
+  return { postsLeft: Math.max(0, TRIAL_POSTS - used.posts), editsLeft: Math.max(0, TRIAL_EDITS - used.edits) };
+}
+
+export async function assertTrialEdit(ownerId: string) {
+  if ((await trialLeft(ownerId))?.editsLeft === 0) throw trialExhausted();
+}
+
 // ---------- Views ----------
 
 /** What a browser may see of the slides: a design's markup never leaves the server. */
@@ -504,8 +560,8 @@ const listedPost = (post: Post): ListedPost => ({ ...post, slides: slidesView(po
 export async function postView(ownerId: string, postId: string): Promise<PostView> {
   await failInterruptedPosts(ownerId, postId);
   const post = await requirePost(ownerId, postId);
-  const [variants, assets, { redesigns, wordEdits }] = await Promise.all([listVariants(ownerId, postId), listAssets(ownerId, { postId }), slideChangesLeft(ownerId, postId)]);
-  return { ...listedPost(post), variants, assets, slideChanges: { redesigns, wordEdits } };
+  const [variants, assets, { redesigns, wordEdits }, { changes, undo }, trial] = await Promise.all([listVariants(ownerId, postId), listAssets(ownerId, { postId }), slideChangesLeft(ownerId, postId), postChanges(ownerId, post), trialLeft(ownerId)]);
+  return { ...listedPost(post), variants, assets, slideChanges: { redesigns, wordEdits }, changes, canUndo: Boolean(undo), trial };
 }
 
 export async function brandView(ownerId: string, brandId: string): Promise<BrandView> {

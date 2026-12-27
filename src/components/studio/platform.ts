@@ -12,3 +12,11 @@ export function rememberPlatform(platform: Platform) {
 export function rememberedPlatform(): Platform | null {
   try { return platformSchema.safeParse(localStorage.getItem(KEY)).data ?? null; } catch { return null; }
 }
+
+/** One shared post. An explicit destination wins over this business’s last choice. */
+export function channelFor(idea: string, last: Platform | null): Platform {
+  const instagram = /(?<!\p{L})(?:instagram|insta|инстаграм[ае]?|інстаграм[іу]?)(?!\p{L})/iu.test(idea);
+  const linkedin = /(?<!\p{L})(?:linked\s?in|линкедин[ае]?|лінкедін[іу]?)(?!\p{L})/iu.test(idea);
+  if (instagram !== linkedin) return instagram ? "instagram" : "linkedin";
+  return last ?? "instagram";
+}

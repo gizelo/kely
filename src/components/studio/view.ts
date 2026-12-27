@@ -4,32 +4,33 @@ import { brandStyle, gapsIn as sharedGaps, isAnswered, isDesign, type Angle, typ
  * What the screens use from a post. Pages map the server view into this shape before it reaches the browser, so the
  * pipeline's internals (angle checks, critique reasons, rejected angles) are not part of the interface's contract.
  */
-export type VariantVM = Pick<Variant, "id" | "position" | "text" | "canned"> & {
+export type VariantVM = Pick<Variant, "id" | "position" | "text" | "canned" | "createdAt"> & {
   angle: Pick<Angle, "idea" | "hook" | "ref_id" | "ref_quote" | "form" | "reader">;
   draft: Pick<Draft, "used_refs" | "length_note" | "set_note">;
   spans: Pick<CritiqueSpan, "id" | "text" | "replacement" | "applied">[];
 };
 export type AssetVM = Pick<Asset, "id" | "kind" | "url" | "meta">;
-export type PostVM = Pick<Post, "id" | "brandId" | "platform" | "job" | "jobInferred" | "title" | "progress" | "idea" | "status" | "questions" | "answers" | "chosenVariantId" | "finalText" | "error" | "canned" | "withPictures" | "createdAt" | "updatedAt"> & Pick<PostView, "slides" | "slideChanges"> & {
+export type PostVM = Pick<Post, "id" | "brandId" | "platform" | "job" | "jobInferred" | "title" | "progress" | "idea" | "status" | "questions" | "answers" | "chosenVariantId" | "finalText" | "error" | "canned" | "withPictures" | "createdAt" | "updatedAt"> & Pick<PostView, "slides" | "slideChanges" | "changes" | "canUndo" | "trial"> & {
   variants: VariantVM[];
-  assets: AssetVM[];
+  assets: (AssetVM & Pick<Asset, "createdAt">)[];
 };
 export type PostRowVM = Pick<Post, "id" | "idea" | "title" | "platform" | "status" | "questions" | "answers" | "error" | "progress" | "createdAt" | "updatedAt"> & { cover: string | null };
 export type BrandVM = Omit<BrandView, "examples"> & { exampleCount: number; voiceSample: string | null };
 
 export function toPostVM(post: PostView): PostVM {
   return {
+    changes: post.changes, canUndo: post.canUndo, trial: post.trial,
     id: post.id, brandId: post.brandId, platform: post.platform, job: post.job, jobInferred: post.jobInferred, title: post.title, progress: post.progress,
     idea: post.idea, status: post.status, questions: post.questions, answers: post.answers,
     chosenVariantId: post.chosenVariantId, finalText: post.finalText, slides: post.slides, slideChanges: post.slideChanges, error: post.error, canned: post.canned, withPictures: post.withPictures,
     createdAt: post.createdAt, updatedAt: post.updatedAt,
     variants: post.variants.map(variant => ({
-      id: variant.id, position: variant.position, text: variant.text, canned: variant.canned,
+      id: variant.id, position: variant.position, text: variant.text, canned: variant.canned, createdAt: variant.createdAt,
       angle: { idea: variant.angle.idea, hook: variant.angle.hook, ref_id: variant.angle.ref_id, ref_quote: variant.angle.ref_quote, form: variant.angle.form, reader: variant.angle.reader },
       draft: { used_refs: variant.draft.used_refs, length_note: variant.draft.length_note, set_note: variant.draft.set_note },
       spans: variant.spans.map(span => ({ id: span.id, text: span.text, replacement: span.replacement, applied: span.applied })),
     })),
-    assets: post.assets.map(asset => ({ id: asset.id, kind: asset.kind, url: asset.url, meta: asset.meta })),
+    assets: post.assets.map(asset => ({ id: asset.id, kind: asset.kind, url: asset.url, meta: asset.meta, createdAt: asset.createdAt })),
   };
 }
 
@@ -42,7 +43,7 @@ export type BrandRef = { id: string; name: string; logoUrl: string | null };
 export const brandRef = (brand: Pick<Brand, "id" | "name" | "kit">): BrandRef => ({ id: brand.id, name: brand.name, logoUrl: brand.kit?.logo.assetId ? `/api/studio/assets/${brand.kit.logo.assetId}` : null });
 
 /** What a post screen needs from its brand. */
-export type BrandForPost = BrandRef & { facts: BrandFact[]; style: BrandStyle };
+export type BrandForPost = BrandRef & { pictures?: AssetVM[]; facts: BrandFact[]; style: BrandStyle };
 export const brandForPost = (brand: Pick<Brand, "id" | "name" | "facts" | "language" | "kit">): BrandForPost => ({ ...brandRef(brand), facts: brand.facts, style: brandStyle(brand) });
 
 export function toBrandVM(brand: BrandView): BrandVM {
@@ -83,6 +84,16 @@ export const gapsIn = (text: string): Gap[] => sharedGaps(text).map(gap => ({ to
 export function fillGap(text: string, token: string, value: string): string {
   const index = text.indexOf(token);
   if (index < 0) return text;
+  if (!value.trim()) {
+    // Drop a standalone label whose only value was the missing detail.
+    const start = text.lastIndexOf("\n", index) + 1;
+    const end = text.indexOf("\n", index + token.length);
+    const prefix = text.slice(start, index);
+    const tail = text.slice(index + token.length, end < 0 ? undefined : end);
+    if (/^[^.!?\n:]*:\s*$/u.test(prefix) && /^[\s.!?]*$/u.test(tail)) {
+      return (text.slice(0, start) + (end < 0 ? "" : text.slice(end + 1))).trim();
+    }
+  }
   const next = `${text.slice(0, index)}${value.trim()}${text.slice(index + token.length)}`;
   return next.replace(/[ \t]{2,}/gu, " ").replace(/ +([,.;:!?])/gu, "$1").replace(/\(\s*\)/gu, "").replace(/[ \t]+\n/gu, "\n");
 }
@@ -91,7 +102,8 @@ export const paragraphs = (text: string) => text.split(/\n{2,}|\n(?=\S)/u).map(p
 
 // ---------- Questions ----------
 
-export { isAnswered };
+/** Answered or skipped: Kely has no reason to ask it again. */
+export const isSettled = (post: Pick<Post, "answers">, question: Pick<Question, "id">) => isAnswered(post, question) || post.answers.some(answer => answer.questionId === question.id && answer.skipped);
 export const answerText = (post: Pick<Post, "answers">, questionId: string) => post.answers.find(answer => answer.questionId === questionId)?.answer ?? "";
 /** The whole sentence the owner finished: the question's opening and the answer after it. */
 export const finishedSentence = (question: Pick<Question, "opening">, answer: string) => (question.opening ? `${question.opening} ${answer}` : answer);
@@ -134,8 +146,8 @@ export function postStatus(post: PostRowVM): string {
     case "draft": return "Preparing the questions";
     case "questions_ready": return post.questions.length ? `${answeredCount(post)} of ${post.questions.length} details added` : "Ready to write";
     case "generating": return "Writing the post";
-    case "variants_ready": return "Written, take a version";
-    case "text_final": return "Slides not drawn yet";
+    case "variants_ready": return "Ready to review";
+    case "text_final": return "Finish your post";
     case "rendering": return "Drawing the slides";
     case "ready": return "Ready to download";
     case "failed": {

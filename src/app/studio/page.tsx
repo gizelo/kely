@@ -1,4 +1,4 @@
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { PostsHome } from "@/components/studio/post/posts-home";
 import { plain } from "@/components/studio/brand/plain";
 import { brandRef, toPostRowVM } from "@/components/studio/view";
@@ -9,11 +9,14 @@ export const dynamic = "force-dynamic";
 
 export default async function StudioHome({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const user = await requireStudioUser();
-  const [brand] = await listBrands(user.id);
+  const { brand: selected, new: empty, saved } = await searchParams;
+  const brands = await listBrands(user.id);
+  const brand = selected === undefined ? brands[0] : brands.find(item => item.id === selected);
+  if (!brand && selected !== undefined) notFound();
   if (!brand) redirect("/studio/brand/new");
   if (brand.status !== "ready") redirect(`/studio/brand/${brand.id}`);
   const posts = await listPosts(user.id, brand.id);
   // Brands read before topics existed offer their shorter facts instead.
   const topics = brand.brief?.topics?.length ? brand.brief.topics : brand.facts.map(fact => plain(fact.claim).replace(/\.$/u, "")).filter(claim => claim.length <= 110).slice(0, 5);
-  return <PostsHome user={user} brand={brandRef(brand)} topics={topics} withPictures={brand.kit?.postStyle?.decisions.picturesDefault ?? true} initialPosts={posts.map(toPostRowVM)} empty={(await searchParams).new !== undefined} />;
+  return <PostsHome saved={saved === "1" && !user.guest} key={brand.id} user={user} brand={brandRef(brand)} topics={topics} withPictures={brand.kit?.postStyle?.decisions.picturesDefault ?? true} initialPosts={posts.map(toPostRowVM)} empty={empty !== undefined} />;
 }

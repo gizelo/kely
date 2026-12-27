@@ -1,28 +1,75 @@
-import { PLATFORMS } from "../../../shared/studio";
-import { Icon, PLATFORM_ICON } from "../icons";
-import { titleOf, type PostVM } from "../view";
+"use client";
 
-export const POST_STAGES = ["Idea", "Details", "Text", "Slides"] as const;
-export type PostStage = (typeof POST_STAGES)[number];
+import { Fragment, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { Problem } from "../ui";
+import type { PostVM } from "../view";
+import type { PostStageProps } from "./post-screen";
 
-/** The post's title and where it stands between the idea and the slides. A finished stage opens when `open` has a way to it. */
-export function PostHead({ post, at, done, open }: { post: PostVM; at: PostStage; done: boolean; open: Partial<Record<PostStage, () => void>> }) {
-  const now = POST_STAGES.indexOf(at);
+/** A request on its way: its words come from the field, its photo from the post once it is uploaded. */
+export type PendingRequest = { text: string; photo: boolean };
+
+function History({ post, pending }: { post: PostVM; pending?: PendingRequest | null }) {
+  const { changes } = post;
+  const written = post.variants[0]?.createdAt;
+  const loose = post.assets.filter(asset => asset.kind === "photo" && !asset.meta.hidden && !changes.some(change => change.assetId === asset.id));
+  const photos = loose.filter(asset => !written || asset.createdAt < written);
+  const sent = pending?.photo ? loose.findLast(asset => !photos.includes(asset)) : null;
+  const photoOnly = photos.length && post.idea === "Create a post about the attached photo. Ask me about any details you need.";
   return (
-    <div className="k-head">
-      <h1><Icon name={PLATFORM_ICON[post.platform]} size={26} /><span className="k-visually-hidden">{PLATFORMS[post.platform]} post: </span>{titleOf(post)}</h1>
-      <ol className="k-path" aria-label="Stages of this post">
-        {POST_STAGES.map((stage, index) => {
-          const state = index < now || (done && index === now) ? "done" : index === now ? "now" : "todo";
-          const go = open[stage];
-          const face = <><i aria-hidden="true">{state === "done" ? <Icon name="check" size={16} /> : index + 1}</i>{stage}</>;
-          return (
-            <li key={stage} className={`is-${state}`} aria-current={index === now ? "step" : undefined}>
-              {go && index !== now ? <button type="button" onClick={go}>{face}</button> : <span>{face}</span>}
-            </li>
-          );
-        })}
-      </ol>
-    </div>
+    <>
+      <div className="post-bubble">
+        {photos.map(photo => <img src={photo.url} key={photo.id} alt={photo.meta.label || "Your photo"} />)}
+        {!photoOnly && post.idea}
+      </div>
+      {post.questions.map(question => {
+        const answer = post.answers.find(item => item.questionId === question.id);
+        return answer && !answer.skipped && answer.answer ? (
+          <Fragment key={question.id}>
+            <p>{question.question}</p>
+            <p className="post-bubble">{answer.answer}</p>
+          </Fragment>
+        ) : null;
+      })}
+      {changes.map(({ request, result, assetId, undone }, index) => {
+        const image = assetId && post.assets.find(asset => asset.id === assetId && !asset.meta.hidden);
+        return (
+          <Fragment key={index}>
+            {(request || image) && <div className="post-bubble">{image && <img src={image.url} alt={image.meta.label || "Your photo"} />}{request}</div>}
+            {undone ? <p className="post-undone">Undone. I put back what was there before.</p> : <p>{result}</p>}
+          </Fragment>
+        );
+      })}
+      {pending && <div className="post-bubble">{sent && <img src={sent.url} alt={sent.meta.label || "Your photo"} />}{pending.text}</div>}
+    </>
+  );
+}
+
+type Panels = Pick<PostStageProps, "post" | "update"> & {
+  children?: ReactNode; composer?: ReactNode; preview: ReactNode; signup?: ReactNode; pending?: PendingRequest | null;
+};
+
+/** Only the conversation scrolls on desktop. New replies stay visible without moving the page or the input. */
+export function Workspace({ post, update, children, composer, preview, signup, pending }: Panels) {
+  const log = useRef<HTMLDivElement>(null);
+  const offer = useRef<HTMLDivElement>(null);
+  const toEnd = () => { if (log.current) log.current.scrollTop = log.current.scrollHeight; };
+  useLayoutEffect(toEnd, [post.status, post.answers.length, post.changes.length, post.canUndo, update.error, signup, pending]);
+  // In one column the offer opens below the preview, out of sight.
+  useEffect(() => { if (signup) offer.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [Boolean(signup)]);
+  return (
+    <>
+      <section className="post-conversation" aria-label="Conversation">
+        {post.canned && <span className="post-canned" role="note" title="This server uses placeholder text and slides. No AI model was called.">Sample output · AI off</span>}
+        {signup ? <div className="post-signup" ref={offer}>{signup}</div> : <>
+          <div className="post-log" ref={log} role="log" aria-label="Post history" onLoadCapture={toEnd}>
+            <History post={post} pending={pending} />
+            {children}
+            {update.error && <Problem small>{update.error}</Problem>}
+          </div>
+        </>}
+        {composer && <div className="post-compose-slot" hidden={Boolean(signup)}>{composer}</div>}
+      </section>
+      <section className="post-visual" aria-label="Post preview">{preview}</section>
+    </>
   );
 }

@@ -2,12 +2,15 @@
 
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
-import { api } from "./client";
+import { api, messageOf } from "./client";
 import { Icon } from "./icons";
-import { BrandMark, Button } from "./ui";
+import { postsPath } from "./paths";
+import { PlanProvider } from "./plan";
+import { Popover } from "./select";
+import { Button, Problem } from "./ui";
 import type { BrandRef } from "./view";
 
-export type ShellUser = { name: string; email: string; guest?: boolean };
+export type ShellUser = { name: string; email: string; guest?: boolean; canRegister?: boolean };
 
 export function Bar({ home = "/", children }: { home?: string; children?: ReactNode }) {
   return (
@@ -18,46 +21,48 @@ export function Bar({ home = "/", children }: { home?: string; children?: ReactN
   );
 }
 
-/** A guest has nothing to sign back in with, so signing out would only lose the work. */
-function Account({ user }: { user: ShellUser }) {
+function Account({ user, brand }: { user: ShellUser; brand?: BrandRef | null }) {
   const [busy, setBusy] = useState(false);
-  if (user.guest) return <span>Your work stays in this browser for 7 days after your last visit.</span>;
+  const [error, setError] = useState("");
   async function signOut() {
     setBusy(true);
-    await api.signOut().catch(() => undefined);
-    window.location.assign("/");
+    try { await api.signOut(); window.location.assign("/"); }
+    catch (failure) { setBusy(false); setError(messageOf(failure)); }
   }
-  return (
-    <>
-      <span className="k-foot-who"><Icon name="user" size={18} />{user.name || user.email}</span>
-      <Button variant="link" icon="leave" busy={busy} busyLabel="Signing out…" onClick={() => void signOut()}>Sign out</Button>
-    </>
-  );
+  return <>
+    <Popover label="Account" align="right" className="k-profile" disabled={busy} trigger={user.guest ? <Icon name="user" size={20}/> : (user.name || user.email).slice(0, 2).toUpperCase()}>
+      {user.guest ? <>
+        <p>Your work stays in this browser for 7 days after your last visit.</p>
+        {user.canRegister && <Link href={brand ? `/studio/sign-up?brand=${brand.id}` : "/studio/sign-up"}><Icon name="user" size={18}/>Create an account</Link>}
+      </> : <>
+        <p>{user.email.endsWith(".invalid") ? user.name : user.email}</p>
+        <Button variant="link" icon="leave" onClick={() => void signOut()}>Sign out</Button>
+      </>}
+    </Popover>
+    {error && <Problem>{error}</Problem>}
+  </>;
 }
 
-/**
- * The studio frame. The links to posts and the brand appear once the brand is confirmed: before that every one of them
- * would lead back to the same screen. `head` is a row of the page's own under the navigation.
- */
-export function StudioShell({ user, brand, at, head, children }: { user: ShellUser; brand?: BrandRef | null; at?: "posts" | "brand"; head?: ReactNode; children: ReactNode }) {
+export function StudioShell({ user, brand, pictures, at, head, children }: { user: ShellUser; brand?: BrandRef | null; pictures?: string[]; at?: "posts" | "brand" | "businesses"; head?: ReactNode; children: ReactNode }) {
   return (
-    <div className="k-page">
-      <a className="k-skip" href="#main">Skip to the page</a>
-      <Bar home="/studio">
-        {brand && (
-          <>
-            <nav className="k-nav" aria-label="Main">
-              <Link href="/studio" aria-current={at === "posts" ? "page" : undefined}><Icon name="posts" />Posts</Link>
-              <Link href={`/studio/brand/${brand.id}`} aria-current={at === "brand" ? "page" : undefined} aria-label={`Brand: ${brand.name}`}><BrandMark brand={brand} size={26} /><span className="k-nav-brand">{brand.name}</span></Link>
-            </nav>
-            {/* A full load, so the composer starts empty even from the page it stands on. */}
-            <a className="k-new" href="/studio?new"><Icon name="plus" /><span>New post</span></a>
-          </>
-        )}
-      </Bar>
-      {head}
-      {children}
-      <footer className="k-foot"><Account user={user} /></footer>
-    </div>
+    <PlanProvider user={user} brand={brand} pictures={pictures}>
+      <div className="k-page">
+        <a className="k-skip" href="#main">Skip to the page</a>
+        <Bar home={brand ? postsPath(brand.id) : "/studio"}>
+          <nav className="k-nav" aria-label="Main">
+            {brand ? <Popover label={brand.name} trigger={<><span>{brand.name}</span><Icon name="down" size={16} /></>}>
+              {at !== "posts" && <Link href={postsPath(brand.id)}><Icon name="posts" size={18}/>All posts</Link>}
+              <Link href={`/studio/brand/${brand.id}`} aria-current={at === "brand" ? "page" : undefined}><Icon name="pen" size={18}/>Business profile</Link>
+              <Link href="/studio/businesses"><Icon name="slides" size={18}/>Switch business</Link>
+              <Link href="/studio/brand/new"><Icon name="plus" size={18}/>Add business</Link>
+            </Popover> : <Link href="/studio/businesses">Businesses</Link>}
+          </nav>
+          <span className="k-space" />
+          <Account user={user} brand={brand} />
+        </Bar>
+        {head}
+        {children}
+      </div>
+    </PlanProvider>
   );
 }

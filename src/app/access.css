@@ -1,0 +1,96 @@
+/* The same email form fits the standalone entry page and the post conversation. */
+.access-page .k-bar .k-link {
+  min-height: 40px;
+  padding: 8px 18px;
+  border-radius: 100px;
+  background: var(--neutral);
+  font-size: 15px;
+}
+.access-page .k-bar .k-link:hover { background: var(--neutral-hover); text-decoration: none; }
+.access-main {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: clamp(20px, 4dvh, 60px) 20px clamp(36px, 12dvh, 132px);
+}
+.access-content {
+  width: min(100%, 410px);
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  text-align: left;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.access-content > .k-link {
+  justify-self: start;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-size: 15px;
+}
+.access-content :is(h1, h2) {
+  font-size: clamp(25px, 2.4vw, 35px);
+  line-height: 1.16;
+  font-weight: 800;
+  letter-spacing: -.04em;
+  margin: 0;
+  text-wrap: balance;
+}
+.access-content > p { font-size: 16px; line-height: 1.5; margin: 0; color: var(--ink-2); }
+.access-content .k-btn {
+  font-size: 16px;
+  min-height: 48px;
+  padding: 11px 22px;
+  border-radius: 32px;
+  text-align: center;
+  white-space: normal;
+}
+.access-fields {
+  display: grid;
+  min-width: 0;
+  gap: 18px;
+  padding-top: 12px;
+}
+.access-fields label { display: block; font-size: 15px; font-weight: 700; margin-bottom: 6px; }
+.access-fields .k-input {
+  font-size: 16px;
+  min-height: 49px;
+  width: 100%;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid #b9aea3;
+  border-radius: 13px;
+  padding: 11px 15px;
+}
+.access-fields .k-input:hover { border-color: #796e63; }
+.access-fields .k-input:focus { outline: 0; box-shadow: 0 0 0 3px #ffe67b80; border-color: var(--ink); }
+.access-fields .k-input[aria-invalid=true] { border-color: #aa3122; }
+.access-fields .k-bad { font-size: 14px; font-weight: 600; color: #962e1e; gap: 7px; }
+.access-fields .k-bad svg { width: 18px; height: 18px; }
+.access-fields > div > .k-bad { margin-top: 6px; }
+.access-fields small { display: block; margin-top: 7px; font-size: 14px; color: var(--ink-2); }
+.access-password { position: relative; }
+.access-password .k-input { padding-right: 52px; }
+.access-password button {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+}
+.access-password button:hover { background: var(--neutral); }
+.access-offer [role=status] { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 15px; margin-bottom: 8px; }
+.access-offer [role=status] span { background: var(--accent); display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; }
+.access-offer h2 { font-size: clamp(24px, 2.15vw, 30px); }
+.access-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; margin-top: 8px; }
+.access-actions .k-link { font-size: 15px; }
+@media (max-height: 700px) {
+  .access-content { gap: 8px; }
+  .access-fields { gap: 12px; padding-top: 8px; }
+  .access-page .access-main { padding-block: 16px 32px; }
+}

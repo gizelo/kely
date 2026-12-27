@@ -4,8 +4,8 @@ import { AppError } from "../../errors";
 import { heartbeat, logFailure, newRunId, reportStage, runPostStepInBackground, startableFrom, startProgress, type StudioUser } from "../background";
 import { sitePage } from "../brand/look";
 import { studioLive } from "../env";
-import { appendEvent, assertAssetRoom, createAssets, lastDrawnSlides, listAssets, postView, readAssetBytes, requireBrand, requirePost, slideChangesLeft, StaleRun, updatePost } from "../store";
-import { changeSlides, chooseDesignImages, designSlides, reviseSlides, type BrandLook, type Designed, type DesignBrief, type DesignImage, type DesignImageChoice } from "./design";
+import { appendEvent, assertAssetRoom, assertTrialEdit, createAssets, getAsset, lastDrawnSlides, listAssets, postView, readAssetBytes, recordChange, requireBrand, requirePost, slideChangesLeft, StaleRun, updatePost } from "../store";
+import { changeSlides, chooseDesignImages, EXTENSIONS, designSlides, reviseSlides, type BrandLook, type Designed, type DesignBrief, type DesignImage, type DesignImageChoice } from "./design";
 import { renderDesign, SLIDE_HEIGHT, SLIDE_WIDTH, type DesignRender } from "./renderer";
 import { withSlideTexts } from "./sanitize";
 
@@ -83,6 +83,7 @@ async function finish(run: Run, design: SlideDesign, render: DesignRender, reaso
   const { todo: _todo, stale: _stale, problem: _problem, ...finished } = design;
   await updatePost(ownerId, post.id, { slides: { ...finished, assetIds: stored.map(asset => asset.id), checks: render.checks }, canned: post.canned || canned, status: "ready", progress: null }, ["rendering"], runId);
   await appendEvent(ownerId, { postId: post.id, type: "slides_rendered", payload: { reason, count: design.slides.length, milliseconds: render.milliseconds, errors: errorsIn(render), canned: post.canned || canned, ...(revised === undefined ? {} : { revised }) } });
+  return stored.map(asset => asset.id);
 }
 
 /**
@@ -192,20 +193,57 @@ export async function renderDesignSlides(user: StudioUser, post: Post, input: Re
   });
 }
 
-/** POST /api/studio/posts/:id/revise-slides. ready → rendering → ready: one model call changes the slides as the owner asked. */
+const MAX_STORED_IMAGES = 12;
+
+/** Adds a photo sent with a request to the pictures a design may name, dropping an unused one when the list is full. */
+function withPhoto(design: SlideDesign, photo: Asset): { design: SlideDesign; name: string } {
+  const known = design.images.find(image => image.assetId === photo.id);
+  if (known) return { design, name: known.name };
+  const markup = [design.css, ...design.slides].join("\n");
+  const images = [...design.images];
+  while (images.length >= MAX_STORED_IMAGES) {
+    const spare = images.findLastIndex(image => !markup.includes(`assets/${image.name}`));
+    if (spare < 0) throw new AppError("too_many_assets", "These slides already use as many pictures as they can hold.", 409);
+    images.splice(spare, 1);
+  }
+  const name = `picture-${photo.id.slice(0, 8)}.${EXTENSIONS[photo.contentType]}`;
+  return { design: { ...design, images: [...images, { name, assetId: photo.id }] }, name };
+}
+
+/**
+ * POST /api/studio/posts/:id/revise-slides. ready → rendering → ready: one model call changes the slides as the owner
+ * asked. With `slide` only that one may look different; with `assetId` the photo sent along has to end up on the slides.
+ */
 export async function reviseSlidesInWords(user: StudioUser, postId: string, input: ReviseSlidesRequest): Promise<PostResponse> {
   const post = await requirePost(user.id, postId);
-  const design = drawnDesign(post.slides);
-  if ((await slideChangesLeft(user.id, postId)).wordEdits === 0) throw new AppError("word_edit_limit_reached", `This post has used its ${MAX_SLIDE_WORD_EDITS} changes by request. You can still edit the text on the slides yourself.`, 409);
+  const before = drawnDesign(post.slides);
+  const { slide, request } = input;
+  if (slide !== undefined && !before.slides[slide]) throw new AppError("invalid_input", "This slide does not exist.", 400);
+  const photo = input.assetId ? await getAsset(user.id, input.assetId) : null;
+  if (input.assetId && (photo?.postId !== postId || photo.kind !== "photo" || photo.meta.hidden)) throw new AppError("not_found", "That photo is not part of this post.", 404);
+  await assertTrialEdit(user.id);
+  if ((await slideChangesLeft(user.id, postId)).wordEdits === 0) throw new AppError("word_edit_limit_reached", `This post has used its ${MAX_SLIDE_WORD_EDITS} slide changes. You can still change the caption.`, 409);
+  const { design, name } = photo ? withPhoto(before, photo) : { design: before, name: null };
   return startRun(user, post, { reuse: true }, async run => {
     await assertAssetRoom(user.id, DESIGN_ROOM_BYTES);
     const images = await storedImages(run, design);
-    const pngs = await Promise.all(design.assetIds.map(async id => (await readAssetBytes(user.id, id)).bytes));
+    const pngs = await Promise.all(before.assetIds.map(async id => (await readAssetBytes(user.id, id)).bytes));
     const brief = await briefFor(run, images);
-    const changed = await counted(run, "slide_words_used", () => changeSlides({ ownerId: user.id, postId }, brief, design, pngs, input.request));
-    if (changed.css.trim() === design.css.trim() && changed.slides.every((html, index) => html === design.slides[index])) throw new AppError("nothing_changed", "Kely found nothing to change for this request. Try saying it another way.", 422);
+    const changed = await counted(run, "slide_words_used", () => changeSlides({ ownerId: user.id, postId }, brief, design, pngs, request, { slide, photo: images.find(image => image.name === name) }));
+    if (changed.css.trim() === design.css.trim() && changed.slides.every((html, index) => html === design.slides[index])) throw new AppError("nothing_changed", "I found nothing to change for this request. Try saying it another way.", 422);
+    if (name && ![changed.css, ...changed.slides].some(markup => markup.includes(`assets/${name}`))) throw new AppError("photo_not_used", "I couldn't place your photo. Tell me which slide it belongs on.", 422);
     const next: SlideDesign = { ...design, css: changed.css, slides: changed.slides, todo: "draw" };
-    await keep(run, next, changed.canned);
-    await finish(run, next, await draw(next, images), "words", changed.canned);
+    // Shared CSS can change other slides even when their markup is the same, so the drawn slides are compared before
+    // any of it is stored.
+    const render = await draw(next, images);
+    if (slide !== undefined && render.pngs.some((png, index) => index !== slide && !png.equals(pngs[index]))) throw new AppError("scope_mismatch", "The change affected other slides. Try a more specific request.", 422);
+    if (render.pngs.length === pngs.length && render.pngs.every((png, index) => png.equals(pngs[index]))) throw new AppError("nothing_changed", "Nothing on the slides looks different after that. Try saying it another way.", 422);
+    const assetIds = await finish(run, next, render, "words", changed.canned);
+    const { problem: _problem, ...clean } = before;
+    const where = slide === undefined ? "the slides" : `slide ${slide + 1}`;
+    await recordChange(user.id, postId, {
+      request: request.replace(/^On slide [1-6] only: |^On every slide: /u, ""), result: photo ? `I put your photo on ${where}.` : `I changed ${where}.`,
+      ...(photo ? { assetId: photo.id } : {}), before: { slides: clean }, after: { assetIds },
+    });
   });
 }

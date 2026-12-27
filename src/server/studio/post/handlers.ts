@@ -1,7 +1,7 @@
 import { brandStyle, gapsIn, isDesign, MAX_VERSIONS, unansweredRequired, type AnotherVersionRequest, type AnswersRequest, type Brand, type ChooseRequest, type CreatePostRequest, type GenerateRequest, type PostResponse, type PostStatus, type QuestionsRequest, type TextRequest, type UpdatePostRequest } from "../../../shared/studio";
 import { AppError } from "../../errors";
 import { failPostStep, logFailure, newRunId, runPostStepInBackground, startableFrom, startProgress, type StudioUser } from "../background";
-import { addVariant, appendEvent, createPost, getVariant, lastPlatform, StaleRun, listVariants, postView, replaceVariants, requireBrand, requirePost, slideChangesLeft, updatePost, type NewVariant } from "../store";
+import { addVariant, appendEvent, createPost, getVariant, lastPlatform, listAssets, StaleRun, listVariants, postView, replaceVariants, requireBrand, requirePost, slideChangesLeft, updatePost, type NewVariant } from "../store";
 import { assertRedesignLeft } from "../visual/design-run";
 import { renderSlides } from "../visual/handlers";
 import { knownQuestionIds } from "./canned";
@@ -15,6 +15,13 @@ import { styleViolations, wordCount } from "./style";
 export { unansweredRequired };
 
 const AFTER_QUESTIONS: PostStatus[] = ["questions_ready", "variants_ready", "text_final", "ready"];
+
+/** Captions and interview questions can use the existing upload analysis without another vision call. */
+async function photoHints(ownerId: string, postId: string) {
+  const assets = await listAssets(ownerId, { postId });
+  return assets.filter(asset => asset.kind === "photo" && !asset.meta.hidden)
+    .map(asset => asset.meta.labelBy ? asset.meta.label?.slice(0, 250) : null);
+}
 
 /** POST /api/studio/posts. Posts are made only for a brand the owner has confirmed. */
 export async function startPost(user: StudioUser, input: CreatePostRequest): Promise<PostResponse> {
@@ -46,7 +53,7 @@ export async function prepareQuestions(user: StudioUser, postId: string, _input:
   const from = startableFrom(post, ["draft", "questions_ready"], "questions");
   const brand = await requireBrand(user.id, post.brandId);
   await failPostStep(user.id, postId, "questions", from, async () => {
-    const { questions, job, title, canned } = await writeQuestions({ ownerId: user.id, post, brand });
+    const { questions, job, title, canned } = await writeQuestions({ ownerId: user.id, post, brand, photos: await photoHints(user.id, postId) });
     await updatePost(user.id, postId, { questions, answers: [], job, title, error: null, canned: post.canned || canned, status: "questions_ready" }, from);
     await appendEvent(user.id, { postId, type: "questions_prepared", payload: { count: questions.length, purposes: questions.map(question => question.purpose), job, jobInferred: post.jobInferred, canned } });
   });
@@ -64,7 +71,7 @@ export async function swapRequiredQuestion(user: StudioUser, postId: string, que
   if (!asked) throw new AppError("not_found", "That question is not part of this post.", 404);
   if (asked.swappedFrom) throw new AppError("swap_used", "Kely already asked this one another way. A short answer is enough, even a partial one.", 409);
   const brand = await requireBrand(user.id, post.brandId);
-  const { question, canned } = await swapQuestion({ ownerId: user.id, post, brand }, asked);
+  const { question, canned } = await swapQuestion({ ownerId: user.id, post, brand, photos: await photoHints(user.id, postId) }, asked);
   // Re-read after the model call so a second, parallel swap of the same question cannot overwrite the first.
   const latest = await requirePost(user.id, postId);
   if (latest.questions.find(item => item.id === questionId)?.swappedFrom) throw new AppError("swap_used", "Kely already asked this one another way. A short answer is enough, even a partial one.", 409);
@@ -113,7 +120,7 @@ export async function generateVariants(user: StudioUser, postId: string, _input:
   void runPostStepInBackground(user.id, postId, runId, "generate", async () => {
     const current = await requirePost(user.id, postId);
     const brand = await requireBrand(user.id, current.brandId);
-    const { angles, variant, canned } = await writePost({ ownerId: user.id, post: current, brand });
+    const { angles, variant, canned } = await writePost({ ownerId: user.id, post: current, brand, photos: await photoHints(user.id, postId) });
     await replaceVariants(user.id, postId, [variant], runId);
     await updatePost(user.id, postId, { angles, canned: current.canned || canned, status: "variants_ready", progress: null }, ["generating"], runId);
     await appendEvent(user.id, {
@@ -166,7 +173,7 @@ export async function addVersion(user: StudioUser, postId: string, input: Anothe
   void runPostStepInBackground(user.id, postId, runId, "generate", async () => {
     const current = await requirePost(user.id, postId);
     const brand = await requireBrand(user.id, current.brandId);
-    const written = await orKeepVersions(user, postId, runId, "Kely could not write another version. The ones you have are as they were.", () => writeAnotherPost({ ownerId: user.id, post: current, brand }, existing, input.wish));
+    const written = await orKeepVersions(user, postId, runId, "Kely could not write another version. The ones you have are as they were.", async () => writeAnotherPost({ ownerId: user.id, post: current, brand, photos: await photoHints(user.id, postId) }, existing, input.wish));
     if (!written) return;
     const stored = await addVariant(user.id, postId, written.variant, runId);
     await updatePost(user.id, postId, { angles: written.angles, canned: current.canned || written.canned, status: "variants_ready", progress: null }, ["generating"], runId);

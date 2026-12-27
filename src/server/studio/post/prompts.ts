@@ -309,3 +309,26 @@ export function rewritePrompt(writer: string, angleId: string, draft: string, sp
     ].join("\n"),
   };
 }
+
+// ---------- A change to the finished caption, in the owner's words ----------
+
+export const captionChangeOutputSchema = z.object({
+  caption: z.string().describe("The whole caption after the change."),
+  question: z.string().describe("One short question when the change needs a fact that nobody has given, otherwise an empty string."),
+}).strict();
+
+export function captionChangePrompt(writer: string, caption: string, request: string): Prompt {
+  return {
+    developer: writer,
+    user: [
+      "This call: change the finished caption below as the owner asks. Do not write a new post.",
+      "Make this change and nothing else. Every sentence it does not concern stays word for word, in the same language and voice, unless the request is about the language or the voice.",
+      "What the owner states in the request is a fact you may use. Never add any other fact, number, name or claim. If the change cannot be made without one, return the caption unchanged and ask for it in question, in the language of the request. Do not use [NEEDS: ...] here.",
+      "",
+      "<<<CAPTION", caption, "CAPTION>>>",
+      "",
+      "The owner's request:",
+      "<<<REQUEST", request, "REQUEST>>>",
+    ].join("\n"),
+  };
+}

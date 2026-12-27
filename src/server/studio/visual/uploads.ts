@@ -1,5 +1,5 @@
 import sharp from "sharp";
-import { imageTreatmentSchema, LANGUAGES, POST_IN_PROGRESS, type Brand, type ImageTreatment, type PostImageUpdateRequest, type PostResponse } from "../../../shared/studio";
+import { imageTreatmentSchema, LANGUAGES, POST_IN_PROGRESS, type Asset, type Brand, type ImageTreatment, type PostImageUpdateRequest, type PostResponse } from "../../../shared/studio";
 import { requireCondition } from "../../errors";
 import { logFailure, type StudioUser } from "../background";
 import { studioLive } from "../env";
@@ -50,7 +50,7 @@ async function describeUpload(ownerId: string, postId: string, brand: Pick<Brand
  * and re-encoded by the onboarding image check; without a label the vision model describes it, and without a treatment
  * code decides photo or screenshot. It is stored as a post-scoped photo the planner can place.
  */
-export async function uploadPostImage(user: StudioUser, postId: string, request: Request): Promise<PostResponse> {
+export async function uploadPostImage(user: StudioUser, postId: string, request: Request): Promise<PostResponse & {asset: Asset}> {
   const post = await requirePost(user.id, postId);
   requireCondition(!POST_IN_PROGRESS.includes(post.status), "invalid_state", "Wait until the current step finishes before adding images.", 409);
   const form = await readForm(request, MAX_UPLOAD_BYTES);
@@ -72,7 +72,7 @@ export async function uploadPostImage(user: StudioUser, postId: string, request:
   const treatment: ImageTreatment = chosen?.success ? chosen.data : SCREEN_WORDS.test(description) || await looksLikeScreenshot(prepared.bytes) ? "screenshot" : "photo";
   const asset = await createAsset(user.id, { postId, kind: "photo", contentType: prepared.contentType, bytes: prepared.bytes, meta: { width: prepared.width, height: prepared.height, label, labelBy: given ? "owner" : description ? "model" : undefined, source: "upload", treatment } });
   await appendEvent(user.id, { postId, type: "post_image_uploaded", payload: { assetId: asset.id, treatment, described: !given && Boolean(description), width: prepared.width, height: prepared.height } });
-  return { post: await postView(user.id, postId) };
+  return { asset, post: await postView(user.id, postId) };
 }
 
 /** PATCH /api/studio/posts/:id/assets with `{ assetId, label?, hidden? }`: relabels a post image or leaves it off the slides. */

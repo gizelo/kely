@@ -1,7 +1,7 @@
 "use client";
 
 import type { BrandBrief, UpdateBrandRequest } from "../../../shared/studio";
-import { Blank } from "../ui";
+import { GrowingText } from "../ui";
 import type { BrandVM } from "../view";
 
 export type BrandWords = { name: string; is: string; audience: string; voice: string };
@@ -26,14 +26,23 @@ export function changedWords(words: BrandWords, brand: BrandVM): Pick<UpdateBran
   return { ...out, brief: next };
 }
 
-/** The brand in one sentence, each underlined part open to change. Briefs written before the short phrases show only the name. */
-export function BrandSentence({ brand, words, onChange, disabled }: { brand: BrandVM; words: BrandWords; onChange: (words: BrandWords) => void; disabled?: boolean }) {
-  const blank = (key: keyof BrandWords, label: string, placeholder: string) => <Blank label={label} value={words[key]} placeholder={placeholder} disabled={disabled} maxLength={LIMITS[key]} onChange={value => onChange({ ...words, [key]: value })} />;
+/** Compact, labelled fields replace the editable sentence. Long text stays visible while editing. */
+export function BrandFields({ brand, words, onChange, disabled }: { brand: BrandVM; words: BrandWords; onChange: (words: BrandWords) => void; disabled?: boolean }) {
+  const field = (key: keyof BrandWords, label: string) => (
+    <label className="k-field">
+      <span className="k-label">{label}</span>
+      <GrowingText className="k-textarea" value={words[key]} disabled={disabled} maxLength={LIMITS[key]}
+        aria-invalid={!words[key].trim()} required onChange={event => onChange({ ...words, [key]: event.target.value.replace(/\n/gu, " ") })} />
+    </label>
+  );
   return (
-    <h1 className="k-h is-m">
-      {brand.brief?.short
-        ? <>{blank("name", "The company's name", "The company")} is {blank("is", "What it is", "a kind of business")}. It writes for {blank("audience", "Who it writes for", "its readers")} and sounds {blank("voice", "How it sounds", "like itself")}.</>
-        : <>Here&apos;s what I know about {blank("name", "The company's name", "The company")}.</>}
-    </h1>
+    <div className="ob-fields">
+      {field("name", "Business name")}
+      {brand.brief?.short && <>
+        {field("is", "What you do")}
+        {field("audience", "Who you reach")}
+        {field("voice", "How you sound")}
+      </>}
+    </div>
   );
 }

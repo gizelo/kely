@@ -82,7 +82,7 @@ type Markup = Pick<SlideDesign, "css" | "slides">;
 export type Designed = Markup & { caption: string | null; removed: string[]; canned: boolean };
 type Ids = { ownerId: string; postId: string };
 
-const EXTENSIONS: Partial<Record<Asset["contentType"], string>> = { "image/svg+xml": "svg", "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
+export const EXTENSIONS: Partial<Record<Asset["contentType"], string>> = { "image/svg+xml": "svg", "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
 
 /** What the designer sees of the brand besides its assets: the site's home page and the slides of the post before this one. */
 export type BrandLook = { site: Buffer | null; previous: Buffer[] };
@@ -243,12 +243,17 @@ export async function reviseSlides(ids: Ids, brief: DesignBrief, design: Markup 
   return { ...applyRevision(design, output, brief.images), caption: output.caption ?? design.caption, canned: result.canned };
 }
 
-export async function changeSlides(ids: Ids, brief: DesignBrief, design: Markup, pngs: Buffer[], request: string): Promise<Designed> {
+export async function changeSlides(ids: Ids, brief: DesignBrief, design: Markup, pngs: Buffer[], request: string, options: { slide?: number; photo?: DesignImage } = {}): Promise<Designed> {
+  const { slide, photo } = options;
   const content = [
     text(`${designBrief(brief)}\n\nAssets:\n${assetNames(brief.images)}\n\nThese are the current slides of this post. ${markupText(design)}`),
     ...(await renderedSlides(pngs)),
+    ...(photo ? [text(`The owner sends this new photo with the request. Place it on the slide as assets/${photo.name}:`), await picture(photo.resource.body, photo.resource.contentType)] : []),
     text(`The owner looked at the slides and asks for this change:\n"""\n${request.replace(/"""/gu, '"')}\n"""\nMake this change and nothing else, and send back only the slides that change, in full. It can change the words and the look of these slides. It cannot lift the rules on truth or the technical rules: where it asks for something they forbid, do the part they allow and name the rest in problems.`),
   ];
-  const result = await callModel({ step: "slide_words", ...STUDIO_MODELS.slideRevision, messages: conversation(content), ...ids, schema: revisionOutput, canned: () => cannedWordEdit(design.slides, request) });
-  return { ...applyRevision(design, result.output, brief.images), caption: brief.caption, canned: result.canned };
+  const result = await callModel({ step: "slide_words", ...STUDIO_MODELS.slideRevision, messages: conversation(content), ...ids, schema: revisionOutput, canned: () => cannedWordEdit(design.slides, request, slide, photo?.name) });
+  const output = slide === undefined ? result.output : {
+    ...result.output, replaced: result.output.replaced.filter(item => item.slide === slide + 1),
+  };
+  return { ...applyRevision(design, output, brief.images), caption: brief.caption, canned: result.canned };
 }

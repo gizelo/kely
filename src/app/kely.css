@@ -1,20 +1,16 @@
-/* The single source of styling for the landing and the studio. One sentence whose underlined parts can be changed is the
-   main input of a screen. Around it, a grey block is where the owner acts, a white outlined card is something made or known,
-   black marks what is chosen, and the one accent only ever sits under near-black text, on the main action. */
-
 :root {
-  --ground: #ffffff;
-  --ink: #121212;
+  --ground: #fdfaf7;
+  --ink: #211d19;
   --ink-2: #55554f;
-  --accent: #d2f755;
-  --accent-hover: #c3ea3e;
-  --neutral: #f3f3f1;
-  --neutral-hover: #e7e7e3;
+  --accent: #ffe67b;
+  --accent-hover: #ffdb51;
+  --neutral: #f4eee8;
+  --neutral-hover: #eee4da;
   --line: #dcdcd7;
   --chip: var(--neutral);
   --chip-hover: var(--neutral-hover);
   --side: max(48px, calc((100vw - 1320px) / 2));
-  --font: var(--font-gabarito), "Gabarito", "Avenir Next", system-ui, sans-serif;
+  --font: "Brand Manrope", "Avenir Next", system-ui, sans-serif;
 }
 
 /* The faces slides are set in, loaded only by the brand page's type specimens. */
@@ -28,7 +24,7 @@
 /* ---------- Base ---------- */
 *, *::before, *::after { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
-body { margin: 0; background: var(--ground); color: var(--ink); font: 500 18px/1.5 var(--font); -webkit-font-smoothing: antialiased; overflow-x: hidden; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 500 16px/1.5 var(--font); -webkit-font-smoothing: antialiased;  }
 h1, h2, h3, p, figure, blockquote, ul, ol, dl, dd { margin: 0; padding: 0; }
 h2 { font-size: 24px; font-weight: 700; line-height: 1.3; letter-spacing: -0.01em; }
 h3 { font-size: 18px; font-weight: 700; line-height: 1.4; }
@@ -64,6 +60,8 @@ input.k-f:focus-visible, .k-big:focus-visible { box-shadow: 0 4px 0 var(--ink); 
 .k-logo { font-weight: 800; font-size: 28px; line-height: 44px; letter-spacing: -0.02em; text-decoration: none; }
 .k-nav { flex: 1; min-width: 0; display: flex; gap: 6px; }
 .k-nav a:first-child, .k-nav .k-mark { flex: none; }
+.k-nav .k-nav-businesses { flex: none; }
+.k-business-name { min-width: 0; overflow-wrap: anywhere; }
 .k-nav a, .k-new { display: inline-flex; align-items: center; gap: 9px; min-width: 0; min-height: 46px; padding: 0 16px; border-radius: 14px; font-weight: 600; text-decoration: none; }
 .k-nav a:hover { background: var(--neutral); }
 .k-nav [aria-current] { background: var(--neutral); font-weight: 700; }
@@ -375,8 +373,8 @@ textarea.k-input { display: block; resize: none; field-sizing: content; line-hei
 .k-facts-side > :first-child { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
 .k-facts-side a { text-underline-offset: 0.2em; }
 
-.k-toast-region { position: fixed; left: 0; right: 0; bottom: 28px; z-index: 40; display: flex; justify-content: center; padding: 0 16px; pointer-events: none; }
-.k-toast { background: var(--ink); color: var(--ground); border-radius: 16px; padding: 13px 24px; font-weight: 700; }
+.k-toast-region { position: fixed; left: 0; right: 0; top: 14px; z-index: 120; display: flex; justify-content: center; padding: 0 16px; pointer-events: none; }
+.k-toast { background: var(--ink); color: white; border-radius: 40px; padding: 11px 22px; font-size: 15px; font-weight: 700; box-shadow: var(--float); }
 .k-canned { padding: 8px var(--side); background: var(--neutral); font-size: 16px; }
 
 /* ---------- Landing ---------- */
@@ -406,7 +404,8 @@ textarea.k-input { display: block; resize: none; field-sizing: content; line-hei
   .k-bar { padding-block: 10px; gap: 8px; }
   .k-logo { font-size: 24px; padding-right: 4px; }
   .k-nav { gap: 2px; }
-  .k-nav a { padding: 0 10px; gap: 7px; min-height: 44px; }
+  .k-nav a { padding: 0 7px; gap: 7px; min-height: 44px; }
+  .k-nav-posts { display: none; }
   .k-new { width: 44px; min-height: 44px; padding: 0; justify-content: center; flex: none; }
   .k-new span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .k-head { padding-block: 6px 4px; }
@@ -468,4 +467,118 @@ textarea.k-input { display: block; resize: none; field-sizing: content; line-hei
   *, *::before, *::after { transition-duration: 0ms !important; scroll-behavior: auto !important; }
   .k-spin, .k-wait .k-bones i { animation: none; }
   .k-spin { border-right-color: currentColor; opacity: 0.6; }
+}
+
+/* Butter — shared controls */
+:root { --bar-height: 68px; --line: #e6dfd8; --float: 0 3px 8px #35241406, 0 14px 36px #35241414; }
+@media (max-height: 760px) { :root { --bar-height: 58px; } }
+.k-bar { height: var(--bar-height); flex: none; padding: 0 clamp(18px, 3vw, 58px); gap: 14px; }
+.k-logo { font-size: 30px; letter-spacing: -.065em; }
+.k-nav { align-items: center; flex: 0 1 auto; gap: 8px; }
+.k-nav::before { content: "/"; font-size: 20px; font-weight: 650; }
+.k-pop { min-width: 0; max-width: 100%; }
+.k-pop-trigger { display: flex; align-items: center; gap: 8px; border-radius: 12px; font-weight: 750; padding: 8px 10px; min-height: 40px; max-width: 100%; }
+.k-pop-trigger span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.k-pop-trigger:hover, .k-pop-trigger[aria-expanded=true] { background: var(--neutral); }
+.k-pop-trigger[aria-expanded=true] svg:last-child:not(:only-child) { transform: rotate(180deg); }
+.k-profile { flex: none; }
+.k-profile .k-pop-trigger { background: var(--neutral); border-radius: 50%; width: 40px; height: 40px; justify-content: center; font-size: 14px; }
+.k-profile .k-pop-trigger:hover, .k-profile .k-pop-trigger[aria-expanded=true] { background: var(--neutral-hover); }
+.k-pop-panel { position: fixed; z-index: 100; width: min(226px, 100vw - 24px); display: grid; gap: 2px; overflow-y: auto; overscroll-behavior: contain; background: white; border: 1px solid var(--line); border-radius: 18px; padding: 6px; box-shadow: var(--float); color: var(--ink); text-align: left; }
+.k-pop-panel :is(button,a) { display: flex; align-items: center; gap: 11px; width: 100%; padding: 10px 12px; min-height: 42px; border-radius: 12px; font-size: 15px; font-weight: 650; line-height: 1.35; text-decoration: none; }
+.k-pop-panel :is(button,a):hover, .k-pop-panel :is(button,a):focus-visible { background: var(--neutral); outline-offset: -2px; }
+.k-pop-panel p { margin: 0 6px 3px; padding: 9px 6px 13px; font-size: 14px; color: var(--ink-2); overflow-wrap: anywhere; border-bottom: 1px solid var(--line); }
+.k-profile .k-pop-panel { width: min(266px, 100vw - 24px); }
+.k-choice .k-pop-panel { width: min(195px, 100vw - 24px); }
+.k-choice .k-pop-trigger { background: white; border: 1px solid var(--line); border-radius: 40px; padding: 7px 15px; font-size: 15px; }
+.k-choice .k-pop-trigger:is(:hover,[aria-expanded=true]) { border-color: #b7aca0; }
+.k-choice .k-pop-trigger:disabled { opacity: .6; }
+.k-choice [aria-selected=true] { background: #fff5cb; }
+.k-choice [role=option] span { flex: 1; }
+.k-btn, .k-btn.is-small { border-radius: 50px; }
+.k-btn { min-height: 48px; font-size: 16px; padding-inline: 22px; }
+.k-btn:not(.is-plain):enabled, a.k-btn:not(.is-plain) { background: var(--ink); color: white; }
+.k-btn:not(.is-plain):enabled:hover, a.k-btn:not(.is-plain):hover { background: #433932; }
+.k-btn[aria-busy=true] { white-space: normal; }
+.k-door { margin: 4vh auto; background: white; border: 1px solid var(--line); }
+.k-plan { padding: 0; border: 0; width: min(450px, 100vw - 32px); border-radius: 26px; background: var(--ground); color: var(--ink); box-shadow: var(--float); }
+.k-plan::backdrop { background: #251b145c; }
+.k-plan > div { padding: clamp(24px, 4vw, 38px); }
+.k-plan-close { position: absolute; top: 10px; right: 10px; background: var(--neutral); padding: 8px; border-radius: 50%; }
+.k-plan section { display: grid; gap: 18px; }
+.k-plan section h2 { font-size: 30px; line-height: 1.16; letter-spacing: -.045em; }
+.k-plan section p { color: var(--ink-2); font-size: 15px; }
+.k-plan li { display: flex; gap: 10px; align-items: center; padding-block: 5px; font-size: 15px; font-weight: 650; }
+.k-plan .k-link { justify-content: center; min-height: 32px; }
+.k-saved { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 14px; }
+
+/* Landing */
+.butter-landing .k-main { text-align: center; padding: clamp(8px, 10dvh - var(--bar-height), 72px) 0 0; }
+.butter-landing .k-bar .k-link { background: var(--neutral); border-radius: 32px; min-height: 40px; padding: 7px 18px; text-decoration: none; font-size: 15px; font-weight: 700; }
+.butter-landing .k-bar .k-link:hover { background: var(--neutral-hover); }
+.butter-landing .k-link svg { display: none; }
+.butter-landing h1, .butter-home h1 { font-weight: 800; font-size: clamp(40px, min(5.7vw, 8.5dvh), 86px); letter-spacing: -.056em; line-height: 1.12; padding: 0 14px; text-wrap: balance; }
+.butter-landing mark { color: inherit; background: linear-gradient(transparent 71%, var(--accent) 71%); border-radius: .2em; }
+.butter-landing main > p { font-size: clamp(17px, min(1.95vw, 2.85dvh), 28px); padding: 12px 20px 2.7dvh; letter-spacing: -.025em; }
+.butter-url, .butter-input { background: white; border: 1.5px solid #e3d9cf; }
+.butter-url { display: flex; align-items: center; gap: 14px; width: min(92%, 932px, max(700px, 65vw)); padding: 8px 8px 8px 24px; border-radius: 60px; margin: auto; }
+.butter-url input { flex: 1; min-width: 0; font-size: clamp(17px, 1.55vw, 22px); }
+.butter-url .k-btn { font-size: clamp(16px, 1.4vw, 20px); min-height: clamp(48px, 6.3dvh, 60px); padding-inline: 26px; }
+.butter-url input, .butter-input textarea { background: none; border: none; outline: none; }
+.butter-url:focus-within, .butter-input:focus-within { border-color: #ab8124; box-shadow: 0 0 0 3px #ffe67b42; }
+.butter-landing small { display: block; margin-top: 9px; font-size: clamp(14px, 1.12vw, 17px); }
+.examples { margin: 1dvh auto 0; width: min(100%, 1540px, max(750px, 145dvh)); height: auto; mask-image: linear-gradient(transparent, black 8%, black 97%, transparent), linear-gradient(90deg, transparent, black 4%, black 96%, transparent); mask-composite: intersect; }
+@media (min-width: 801px) and (max-height: 780px) {
+  .butter-landing .examples { width: min(100%, max(720px, 100dvh * 2.6 - 800px)); }
+}
+
+/* New post and history */
+.butter-home { width: min(100% - 44px, 920px, max(760px, 68vw)); margin: clamp(20px, 6dvh - 16px, 60px) auto 0; padding: 0 0 30px; }
+.butter-home h1 { font-size: clamp(33px, min(3.55vw, 5.5dvh), 52px); padding: 0; overflow-wrap: anywhere; margin-bottom: 22px; }
+.butter-input { padding: 16px 18px; border-radius: 23px; box-shadow: 0 5px 16px #58321408; }
+.butter-input textarea { display: block; width: 100%; min-height: clamp(68px, 10dvh, 106px); max-height: 30dvh; resize: none; field-sizing: content; font-size: 18px; }
+.butter-input > .k-tools > button:first-child { background: var(--neutral); width: 42px; height: 42px; border-radius: 50%; }
+.butter-input > .k-tools > button:first-child:hover { background: var(--neutral-hover); }
+.butter-input .k-file { min-width: 0; max-width: calc(100% - 122px); }
+.k-btn.butter-send { padding: 0 10px; min-height: 42px; font-size: 14px; }
+.butter-send svg { transform: rotate(90deg); }
+.butter-ideas { display: grid; grid-auto-columns: minmax(0,1fr); grid-auto-flow: column; gap: 12px; margin-top: 16px; }
+.butter-ideas button { background: var(--accent); display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 15px 17px; border-radius: 16px; font-size: 15px; font-weight: 750; line-height: 1.35; overflow-wrap: anywhere; transition: background .15s; }
+.butter-ideas button:hover { background: var(--accent-hover); }
+.butter-ideas svg { transform: rotate(135deg); width: 18px; }
+.butter-home .k-sec { padding-top: clamp(26px, 4.5dvh, 48px); gap: 15px; }
+.butter-home .k-post-cover { aspect-ratio: 4 / 5; border-radius: 18px; margin-bottom: 5px; }
+.k-post-cover > i { position: absolute; right: 10px; top: 10px; background: white; padding: 6px; border-radius: 50%; box-shadow: 0 2px 6px #0001; }
+.butter-home .k-posts { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 26px 18px; }
+.butter-home h2 { font-size: 26px; letter-spacing: -.04em; }
+.butter-home .k-post b { font-size: 15px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.butter-home .k-post-state { font-size: 13px; gap: 5px; }
+.butter-home .k-post-state .k-i { margin-left: 0; width: 15px; }
+@media (min-width: 801px) and (max-height: 780px) {
+  .butter-home { margin-top: 18px; width: min(100% - 44px, 800px); padding-bottom: 14px; }
+  .butter-home h1 { margin-bottom: 16px; }
+  .butter-input { padding: 12px 15px; }
+  .butter-input textarea { min-height: 64px; }
+  .butter-ideas button { padding: 12px 15px; }
+  .butter-home .k-sec { padding-top: 26px; gap: 12px; }
+}
+@media (max-width: 800px) {
+  :root { --bar-height: 60px; }
+  .k-bar { gap: 8px; }
+  .k-nav::before { display: none; }
+  .k-logo { font-size: 27px; }
+  .k-pop-trigger { font-size: 15px; padding-inline: 6px; }
+  .butter-home { width: calc(100% - 36px); }
+  .butter-ideas { grid-auto-flow: row; gap: 8px; }
+  .butter-home .k-posts { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 22px 14px; }
+  .butter-landing .k-main { padding-top: 6vh; }
+  .butter-landing h1 { font-size: clamp(36px, 8.7vw, 52px); }
+  .butter-landing main > p { font-size: 17px; padding: 16px 22px 26px; text-wrap: balance; }
+  .butter-url { flex-wrap: wrap; border-radius: 22px; padding: 12px; gap: 10px; }
+  .butter-url input { font-size: 16px; min-height: 38px; }
+  .butter-url .k-btn { width: 100%; }
+  .butter-input { padding: 12px; }
+  .butter-input textarea { font-size: 16px; }
+  .butter-input .k-tools { gap: 6px; }
+  .butter-landing .examples { margin-top: 4vh; }
 }

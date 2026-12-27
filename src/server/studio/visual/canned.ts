@@ -63,8 +63,9 @@ export function cannedDesign({ brand, post, caption, images }: DesignBrief): Des
 
 export const cannedRevision = (): RevisionOutput => ({ problems: [], extra_css: "", replaced: [] });
 
-/** Stands in for a change in the owner's words: the request is written on the first slide, so the change can be seen. */
-export function cannedWordEdit(slides: string[], request: string): RevisionOutput {
+/** Stands in for a change in the owner's words: the request is written on the requested slide, so the change can be seen. */
+export function cannedWordEdit(slides: string[], request: string, index = 0, photo?: string): RevisionOutput {
   const note = `<p class="canned" style="position:absolute;left:80px;top:190px;max-width:900px">${CANNED} asked: ${escape(shorten(request, 90))}</p>`;
-  return { problems: [], extra_css: "", replaced: [{ slide: 1, html: `${slides[0]}${note}` }] };
+  const picture = photo ? `<img src="assets/${photo}" alt="" style="position:absolute;left:80px;bottom:80px;width:920px;height:760px;object-fit:cover">` : "";
+  return { problems: [], extra_css: "", replaced: [{ slide: index + 1, html: `${slides[index]}${picture}${note}` }] };
 }

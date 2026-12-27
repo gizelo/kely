@@ -60,7 +60,7 @@ try {
     log("landing:", await page.title());
     await shot("landing");
     await page.getByRole("textbox", { name: "Your website" }).fill(site);
-    await button("Read my site").click();
+    await button("Create my first post").click();
     await page.waitForURL(/\/studio\/brand\/[0-9a-f-]+/, { timeout: 120_000 });
     log("brand page:", page.url());
     await shot("reading");
@@ -69,7 +69,7 @@ try {
     log("brand check:", (await page.locator("h1").textContent())?.trim());
     await shot("brand");
     await button("Looks right").click();
-    await page.waitForURL(/\/studio\/?$/);
+    await page.waitForURL(/\/studio\/?(?:\?.*)?$/);
 
     const idea = page.getByRole("textbox", { name: "What the post says" });
     await idea.waitFor();
@@ -100,6 +100,7 @@ try {
 
     await button("Use this post").waitFor({ timeout: 300_000 });
     await shot("version");
+    await page.getByText("More options", { exact: true }).click();
     await button("Write it").click();
     await page.getByText("I'm writing another version").waitFor({ timeout: 10_000 }).catch(() => log("writing state not observed (fast)"));
     await page.getByRole("article", { name: "Version 2" }).waitFor({ timeout: 300_000 });
@@ -152,6 +153,7 @@ try {
     await page.goto(base + "/studio");
     await page.getByRole("navigation", { name: "Your posts" }).waitFor();
     await shot("home-posts");
+    await page.getByRole("navigation", { name: "Main" }).locator("summary").click();
     await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /^Brand/ }).click();
     await page.getByText(/facts? I can quote/).waitFor();
     await page.waitForLoadState("networkidle");

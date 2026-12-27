@@ -4,8 +4,9 @@ import { useRef, useState, type ReactNode } from "react";
 import { ADDRESS_WORDS, brandStyle, IDENTITY_ROLES, LANGUAGES, type BrandFact, type BrandKit, type BrandStyle, type Language } from "../../../shared/studio";
 import { api, LOGO_TYPES, messageOf, PHOTO_TYPES } from "../client";
 import { Icon } from "../icons";
+import { Select } from "../select";
 import { Button, IconButton, Problem, Segmented, SiteFrame } from "../ui";
-import { firstSentences, linesToFacts, MAX_FACTS, type AssetVM, type BrandVM } from "../view";
+import { firstSentences, linesToFacts, MAX_FACTS, toBrandVM, type AssetVM, type BrandVM } from "../view";
 import { plain } from "./plain";
 
 export const hostOf = (url: string) => { try { return new URL(url).hostname.replace(/^www\./u, ""); } catch { return url; } };
@@ -27,7 +28,7 @@ export function FactList({ facts, limit, onRemove, disabled }: { facts: BrandFac
           <span>{fact.claim}</span>
           <span className="k-facts-side">
             {fact.source === "user" ? <span><Icon name="user" size={16} />{factSourceLabel(fact)}</span> : <a href={fact.url} target="_blank" rel="noreferrer noopener" title={`“${fact.quote}”`}><Icon name="globe" size={16} />{factSourceLabel(fact)}</a>}
-            {onRemove && <IconButton icon="x" label={`Take out: ${fact.claim}`} disabled={disabled} onClick={() => onRemove(fact.id)} />}
+            {onRemove && <IconButton icon="x" label={`Take out: ${fact.claim}`} disabled={disabled || facts.length === 1} onClick={() => onRemove(fact.id)} />}
           </span>
         </li>
       ))}
@@ -35,7 +36,7 @@ export function FactList({ facts, limit, onRemove, disabled }: { facts: BrandFac
   );
 }
 
-export function AddFact({ brand, onAdded, disabled }: { brand: BrandVM; onAdded: (facts: BrandFact[]) => Promise<void>; disabled?: boolean }) {
+export function AddFact({ brand, onAdded, disabled }: { brand: BrandVM; onAdded: (facts: BrandFact[]) => Promise<boolean>; disabled?: boolean }) {
   const [text, setText] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -45,7 +46,7 @@ export function AddFact({ brand, onAdded, disabled }: { brand: BrandVM; onAdded:
     if (rejected > 0) return setError(`A brand holds up to ${MAX_FACTS} facts and ${brand.facts.length} are taken. Remove some you no longer need, or add fewer lines.`);
     setBusy(true);
     try {
-      await onAdded([...brand.facts, ...facts]);
+      if (!await onAdded([...brand.facts, ...facts])) return;
       setText("");
       setError("");
     } catch (failure) {
@@ -210,7 +211,7 @@ export function UploadButton({ label, kind, brandId, multiple, tile, onUploaded,
       setBusy(list.length > 1 ? `Adding ${index + 1} of ${list.length}…` : "Adding…");
       try {
         const result = await api.uploadBrandImage(brandId, kind, file);
-        onUploaded({ asset: { id: result.asset.id, kind: result.asset.kind, url: result.asset.url, meta: result.asset.meta }, brand: null });
+        onUploaded({ asset: { id: result.asset.id, kind: result.asset.kind, url: result.asset.url, meta: result.asset.meta }, brand: toBrandVM(result.brand) });
       } catch (failure) {
         onError(messageOf(failure));
       }
@@ -226,7 +227,10 @@ export function UploadButton({ label, kind, brandId, multiple, tile, onUploaded,
   );
 }
 
-const LANGUAGE_NAMES: Record<Language, string> = { en: "English", de: "Deutsch", uk: "Українська" };
+export function LanguageSelect({ language, onChange, disabled }: { language: Language; onChange: (language: Language) => void; disabled?: boolean }) {
+  return <Select value={language} options={Object.entries(LANGUAGES).map(([value, label]) => ({ value, label }))}
+    label="Post language" disabled={disabled} onChange={value => onChange(value as Language)} />;
+}
 
 /** The brand's closed voice choices and the language posts are written in. */
 export function VoiceControls({ brand, style, language, onStyle, onLanguage, disabled }: { brand: BrandVM; style: BrandStyle; language: Language; onStyle: (style: BrandStyle) => void; onLanguage: (language: Language) => void; disabled?: boolean }) {
@@ -239,11 +243,9 @@ export function VoiceControls({ brand, style, language, onStyle, onLanguage, dis
       <Segmented label="Emoji" value={style.emoji} disabled={disabled} onChange={set("emoji")} options={[{ value: "none", label: "None" }, { value: "some", label: "A few" }]} />
       <Segmented label="Hashtags" value={style.hashtags} disabled={disabled} onChange={set("hashtags")} options={[{ value: "none", label: "None" }, { value: "few", label: "A few at the end" }]} />
       <div className="k-field">
-        <label className="k-label" htmlFor="language">Posts are written in</label>
-        <select className="k-select" id="language" value={language} disabled={disabled} onChange={event => onLanguage(event.target.value as Language)}>
-          {(Object.keys(LANGUAGES) as Language[]).map(code => <option key={code} value={code}>{LANGUAGE_NAMES[code]}</option>)}
-        </select>
-        <span className="k-small">Kely reads and writes {brand.name}&apos;s posts in this language.</span>
+        <span className="k-label">Post language</span>
+        <LanguageSelect language={language} disabled={disabled} onChange={onLanguage} />
+        <span className="k-small">New posts for {brand.name} use this language.</span>
       </div>
       {address && (
         <Segmented label="Readers are addressed as" value={style.address ?? "formal"} disabled={disabled} onChange={set("address")}

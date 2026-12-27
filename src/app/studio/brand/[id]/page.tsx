@@ -19,5 +19,5 @@ export default async function StudioBrandPage({ params }: { params: Promise<{ id
   const assets = (await listAssets(user.id, { brandId: brand.id }))
     .filter(asset => asset.kind === "logo" || asset.kind === "photo" || asset.kind === "image" || asset.meta.role === "page")
     .map(asset => ({ id: asset.id, kind: asset.kind, url: asset.url, meta: asset.meta }));
-  return <BrandScreen user={user} initial={toBrandVM(brand)} initialAssets={assets} />;
+  return <BrandScreen key={brand.id} user={user} initial={toBrandVM(brand)} initialAssets={assets} />;
 }

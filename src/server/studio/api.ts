@@ -2,7 +2,7 @@ import { z } from "zod";
 import {
   analyzeBrandRequestSchema, answersRequestSchema, chooseRequestSchema, createBrandRequestSchema, createPostRequestSchema, exportQuerySchema,
   generateRequestSchema, illustrationRequestSchema, listPostsQuerySchema, postImageUpdateSchema, questionIdSchema, questionsRequestSchema, renderRequestSchema, reviseSlidesRequestSchema,
-  anotherVersionRequestSchema, swapQuestionRequestSchema, textRequestSchema, updateAssetRequestSchema, updateBrandRequestSchema, updatePostRequestSchema,
+  anotherVersionRequestSchema, emptyRequestSchema, reviseCaptionRequestSchema, swapQuestionRequestSchema, textRequestSchema, updateAssetRequestSchema, updateBrandRequestSchema, updatePostRequestSchema,
 } from "../../shared/studio";
 import { auth } from "../auth";
 import { enforceRateLimit } from "../rate-limit";
@@ -13,6 +13,8 @@ import { logFailure, type StudioUser } from "./background";
 import { analyzeBrand, updateBrandAsset, updateBrandDetails, uploadBrandAsset } from "./brand/handlers";
 import { listReferences, rerunPostStyle, uploadReference } from "./brand/post-style";
 import { addVersion, chooseVariant, generateVariants, prepareQuestions, saveAnswers, startPost, swapRequiredQuestion, updateFinalText, updatePostDetails } from "./post/handlers";
+import { requestMembership } from "./membership";
+import { reviseCaption, undoChange } from "./post/changes";
 import { ownerSpend } from "./spend";
 import { parseRequest, readJson } from "./request";
 import { brandView, createBrand, failStepsInterruptedBefore, listBrands, listPosts, postView, readAssetBytes } from "./store";
@@ -105,7 +107,11 @@ export async function handleStudioApi(request: Request, path: string[]): Promise
         else if (action === "text" && method === "PATCH") result = await updateFinalText(user, id, await bodyOf(textRequestSchema));
         else if (action === "render" && method === "POST") result = await renderSlides(user, id, await bodyOf(renderRequestSchema));
         else if (action === "revise-slides" && method === "POST") result = await reviseSlidesInWords(user, id, await bodyOf(reviseSlidesRequestSchema));
-        else if (action === "assets" && method === "POST") result = await uploadPostImage(user, id, request);
+        else if (action === "revise-caption" && method === "POST") result = await reviseCaption(user, id, await bodyOf(reviseCaptionRequestSchema));
+        else if (action === "undo" && method === "POST") {
+          await bodyOf(emptyRequestSchema);
+          result = await undoChange(user, id);
+        } else if (action === "assets" && method === "POST") result = await uploadPostImage(user, id, request);
         else if (action === "assets" && method === "PATCH") result = await updatePostImage(user, id, await bodyOf(postImageUpdateSchema));
         else if (action === "illustration" && method === "GET") result = await illustrationQuote(user, id);
         else if (action === "illustration" && method === "POST") result = await generateIllustration(user, id, await bodyOf(illustrationRequestSchema));
@@ -120,6 +126,10 @@ export async function handleStudioApi(request: Request, path: string[]): Promise
     } else if (resource === "assets" && id && !action && method === "PATCH") {
       result = await updateBrandAsset(user, parseRequest(uuid, id), await bodyOf(updateAssetRequestSchema));
     } else if (resource === "spend" && !id && method === "GET") result = { spend: await ownerSpend(user.id) };
+    else if (resource === "membership" && !id && method === "POST") {
+      await bodyOf(emptyRequestSchema);
+      result = await requestMembership(user);
+    }
 
     requireCondition(result !== undefined, "not_found", "That endpoint is not available.", 404);
     return Response.json(result, { headers: { "Cache-Control": "private, no-store" } });

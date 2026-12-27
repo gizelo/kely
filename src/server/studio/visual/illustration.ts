@@ -63,14 +63,15 @@ async function context(user: StudioUser, postId: string) {
   const look = plan?.look ?? brand.kit?.look ?? "editorial";
   const motif = plan?.slides.find(slide => slide.art?.motif)?.art?.motif ?? "grid";
   const planned = plan?.slides.find(slide => slide.art?.illustration)?.art?.illustration ?? plan?.illustration;
-  return { post, brand, look, subject: planned ?? MOTIF_SUBJECT[motif] };
+  return { post, brand, look, subject: planned ?? (cleanSubject(post.idea) || MOTIF_SUBJECT[motif]) };
 }
 
 /** GET posts/:id/illustration: the price shown before the button, from the same reservation the call will make. */
 export async function illustrationQuote(user: StudioUser, postId: string): Promise<{ quote: IllustrationQuote }> {
   const { brand, look, subject } = await context(user, postId);
-  const quote = imageQuote(illustrationPrompt(brand.kit, look, "x".repeat(120)));
-  return { quote: { ...quote, subject } };
+  const quote = imageQuote(illustrationPrompt(brand.kit, look, subject));
+  const padded = imageQuote(illustrationPrompt(brand.kit, look, "x".repeat(120)));
+  return { quote: { ...quote, worstCaseUsd: Math.max(quote.worstCaseUsd, padded.worstCaseUsd), subject } };
 }
 
 /**

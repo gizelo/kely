@@ -5,6 +5,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
+import { PDFDocument } from "pdf-lib";
+import { unzipSync } from "fflate";
 import { Pool } from "pg";
 import type { PostView, SlideDesignView } from "../../src/shared/studio";
 import { dropStudioTestDatabase } from "./studio-teardown";
@@ -97,8 +99,22 @@ test("slides are designed, changed by hand and by request, and exported, and the
   assert.ok(reworded.slides.texts[0].some(text => text.includes("make the headline shorter")));
   assert.deepEqual(reworded.slideChanges, { redesigns: 3, wordEdits: 9 });
 
+  await design.reviseSlidesInWords(viewer, postId, { request: "Second only", slide: 1 });
+  const scoped = await settled(viewer, postId);
+  assert.deepEqual(scoped.slides.texts[0], reworded.slides.texts[0]);
+  assert.ok(scoped.slides.texts[1].some(text => text.includes("Second only")));
+
   const zip = await slides.exportPost(viewer, postId, { format: "zip" });
   assert.equal(zip.contentType, "application/zip");
+  const entries = unzipSync(zip.bytes);
+  assert.equal(Buffer.from(entries["caption.txt"]).toString(), `${scoped.finalText}\n`);
+  for (const [slide] of scoped.slides.assetIds.entries()) {
+    const png = await slides.exportPost(viewer, postId, { format: "png", slide });
+    assert.ok(png.bytes.equals(entries[`slide-${slide + 1}.png`]));
+  }
+  const pdf = await slides.exportPost(viewer, postId, { format: "pdf" });
+  assert.equal(pdf.contentType, "application/pdf");
+  assert.equal((await PDFDocument.load(pdf.bytes)).getPageCount(), scoped.slides.assetIds.length);
 });
 
 test("three redesigns and ten changes by request, then text edits still save and keep the slides", async () => {

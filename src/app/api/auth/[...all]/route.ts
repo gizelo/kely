@@ -84,18 +84,26 @@ export async function POST(request: Request) {
   if (pathname === GUEST_PATH) return startGuest(request);
   if (pathname === CODE_PATH) return signInWithCode(request);
   const isSignUp = pathname === "/api/auth/sign-up/email";
-  if (isSignUp && !studioSignupEnabled()) return Response.json({ message: "Account creation is currently closed." }, { status: 403 });
-  if (!config.cloud) return handlers.POST(request);
-  if (!["/api/auth/sign-in/email", "/api/auth/sign-up/email", "/api/auth/sign-out"].includes(pathname)) return localHostDenied();
+  const isUpgrade = pathname === "/api/auth/upgrade-guest";
+  if (((isSignUp || isUpgrade) && (!studioSignupEnabled() || studioCodesEnabled())) || (isUpgrade && !studioGuestEnabled())) {
+    return Response.json({ message: "Account creation is currently closed." }, { status: 403 });
+  }
+  const isEmail = pathname === "/api/auth/sign-in/email" || isSignUp;
+  if (!config.cloud && !isUpgrade && !isEmail) return handlers.POST(request);
+  if (!isEmail && !isUpgrade && pathname !== "/api/auth/sign-out") return localHostDenied();
   try {
     const body = await readSmallBody(request);
     if (body === null) return tooLarge();
-    if (pathname === "/api/auth/sign-in/email" || isSignUp) {
-      const input = JSON.parse(body);
-      if (typeof input.email !== "string" || input.email.length > 254) return Response.json({ message: "Check your sign-in details." }, { status: 400 });
+    if (isEmail || isUpgrade) {
+      let input;
+      try { input = JSON.parse(body); } catch { return Response.json({ message: "Check your sign-in details." }, { status: 400 }); }
+      if (typeof input?.email !== "string" || input.email.length > 254) return Response.json({ message: "Check your sign-in details." }, { status: 400 });
       await enforceRateLimit(accessRateKey("sign-in", input.email), 10);
       await enforceRateLimit(clientRateKey("sign-in", request), 30);
       await enforceRateLimit("sign-in-global", 300);
+      if (isEmail && (await auth.api.getSession({ headers: request.headers }))?.user.isAnonymous) {
+        return Response.json({ code: "SAVE_GUEST_FIRST", message: "Save this guest workspace before switching accounts." }, { status: 409 });
+      }
     }
     return handlers.POST(replay(request, body));
   } catch (error) {

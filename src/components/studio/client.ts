@@ -1,6 +1,6 @@
 import type {
   AnalyzeBrandRequest, AnotherVersionRequest, Answer, Asset, AssetResponse, Brand, BrandResponse, BrandListResponse, CreateBrandRequest, CreatePostRequest, ExportFormat,
-  PostJob, PostListResponse, PostStyle, PostResponse, RenderRequest, UpdateAssetRequest, UpdateBrandRequest,
+  IllustrationQuote, IllustrationRequest, PostJob, PostListResponse, PostStyle, PostResponse, RenderRequest, UpdateAssetRequest, UpdateBrandRequest,
 } from "../../shared/studio";
 
 /** GET/POST brands/:id/references and POST brands/:id/post-style. */
@@ -49,6 +49,8 @@ const studio = (path: string) => `/api/studio/${path}`;
 
 /** The one client for the studio API and the account endpoints it needs. */
 export const api = {
+  requestAccess: () => send<unknown>("POST", studio("membership"), {}),
+  upgradeGuest: (input: {email: string; password: string}) => send<unknown>("POST", "/api/auth/upgrade-guest", input),
   signUp: (input: { name: string; email: string; password: string }) => send<unknown>("POST", "/api/auth/sign-up/email", input),
   signIn: (input: { email: string; password: string }) => send<unknown>("POST", "/api/auth/sign-in/email", input),
   signInWithCode: (code: string) => send<unknown>("POST", "/api/auth/sign-in/code", { code }),
@@ -67,7 +69,7 @@ export const api = {
   readPostStyle: (brandId: string) => send<ReferencesView>("POST", studio(`brands/${brandId}/post-style`), {}),
   updateAsset: (assetId: string, input: UpdateAssetRequest) => send<AssetResponse>("PATCH", studio(`assets/${assetId}`), input),
 
-  listPosts: () => send<PostListResponse>("GET", studio("posts")),
+  listPosts: (brandId: string) => send<PostListResponse>("GET", studio(`posts?${new URLSearchParams({ brandId })}`)),
   createPost: (input: CreatePostRequest) => send<PostResponse>("POST", studio("posts"), input),
   getPost: (postId: string) => send<PostResponse>("GET", studio(`posts/${postId}`)),
   updatePost: (postId: string, job: PostJob) => send<PostResponse>("PATCH", studio(`posts/${postId}`), { job }),
@@ -79,9 +81,13 @@ export const api = {
   choose: (postId: string, variantId: string, withPictures: boolean) => send<PostResponse>("POST", studio(`posts/${postId}/choose`), { variantId, withPictures }),
   updateText: (postId: string, text: string, redraw = false) => send<PostResponse>("PATCH", studio(`posts/${postId}/text`), redraw ? { text, redraw: true } : { text }),
   render: (postId: string, input: RenderRequest = {}) => send<PostResponse>("POST", studio(`posts/${postId}/render`), input),
+  illustrationQuote: (postId: string) => send<{ quote: IllustrationQuote }>("GET", studio(`posts/${postId}/illustration`)),
+  generateIllustration: (postId: string, input: IllustrationRequest) => send<PostResponse>("POST", studio(`posts/${postId}/illustration`), input),
   /** Changes the drawn slides as asked in the owner's words; one paid call, a limited number per post. */
-  reviseSlides: (postId: string, request: string) => send<PostResponse>("POST", studio(`posts/${postId}/revise-slides`), { request }),
-  uploadPostImage: (postId: string, file: File) => send<PostResponse>("POST", studio(`posts/${postId}/assets`), fileForm(file, {})),
+  undoChange: (postId: string) => send<PostResponse>("POST", studio(`posts/${postId}/undo`), {}),
+  reviseCaption: (postId: string, request: string) => send<PostResponse>("POST", studio(`posts/${postId}/revise-caption`), { request }),
+  reviseSlides: (postId: string, request: string, slide: number | null, assetId?: string) => send<PostResponse>("POST", studio(`posts/${postId}/revise-slides`), { request, slide: slide ?? undefined, assetId }),
+  uploadPostImage: (postId: string, file: File) => send<PostResponse & {asset: Asset}>("POST", studio(`posts/${postId}/assets`), fileForm(file, {})),
   hidePostImage: (postId: string, assetId: string) => send<PostResponse>("PATCH", studio(`posts/${postId}/assets`), { assetId, hidden: true }),
   exportUrl: (postId: string, format: ExportFormat, slide?: number) => studio(`posts/${postId}/export?format=${format}${slide === undefined ? "" : `&slide=${slide}`}`),
 };

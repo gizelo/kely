@@ -1,108 +1,93 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { PostResponse } from "../../../shared/studio";
 import { api, messageOf } from "../client";
 import { StudioShell, type ShellUser } from "../shell";
 import { useTabSignal } from "../tab-signal";
-import { CannedStrip, Problem } from "../ui";
 import { usePolling } from "../use-polling";
-import { toPostVM, type BrandForPost, type PostVM } from "../view";
-import { PostHead, type PostStage } from "./post-head";
-import { Questions, QuestionsStart } from "./questions";
-import { Result, type Unsaved } from "./edit";
-import { Variants, WriteNow, WritingWait } from "./variants";
+import { isSettled, titleOf, toPostVM, type BrandForPost, type PostVM } from "../view";
+import { Questions } from "./questions";
+import { Result } from "./edit";
+import { Creation } from "./variants";
 
-/**
- * `run` makes one request that returns the post, applies it, and reports failure on the screen; true when it worked.
- * `answered` takes over only the stored answers, so a late reply to a saved answer cannot undo a newer status.
- */
-export type PostUpdate = { busy: boolean; run: (work: () => Promise<PostResponse>) => Promise<boolean>; answered: (value: PostResponse) => void };
-export type Frame = (children: ReactNode) => ReactNode;
+export type PostUpdate = {
+  busy: boolean;
+  error: string;
+  run: (work: () => Promise<PostResponse>, continuePost?: boolean) => Promise<boolean>;
+};
 
-type View = "questions" | "variants" | null;
-
-const RUNNING = new Set(["generating", "rendering"]);
+export type PostStageProps = { post: PostVM; brand: BrandForPost; update: PostUpdate };
 
 export function PostScreen({ user, initial, brand }: { user: ShellUser; initial: PostVM; brand: BrandForPost }) {
   const [post, setPost] = useState(initial);
-  const [view, setView] = useState<View>(null);
+  const [proceed, setProceed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [pictures, setPictures] = useState(initial.withPictures);
-  const [answersRead, setAnswersRead] = useState(0);
+  const active = useRef(false);
   const runs = useRef(0);
-  const unsaved = useRef<Unsaved>({ slides: {} });
 
-  // Browser Back restores this page as it was first served, so the stored post is read once on every opening.
+  // A history visit must not spend allowance. Only a new request can start the next step automatically.
   useEffect(() => {
     let left = false;
+    const url = new URL(window.location.href);
+    const start = url.searchParams.get("start") === "1";
     api.getPost(initial.id).then(({ post: stored }) => {
       if (left || runs.current) return;
       setPost(toPostVM(stored));
-      setPictures(stored.withPictures);
-      if (JSON.stringify(stored.answers) !== JSON.stringify(initial.answers)) setAnswersRead(count => count + 1);
-    }).catch(() => { /* The served post stays on the screen. */ });
+      if (start && stored.status === "questions_ready" && !stored.questions.length) setProceed(true);
+    }).catch(() => { /* Keep the served post and offer a manual start. */ }).finally(() => {
+      if (left || !start) return;
+      url.searchParams.delete("start");
+      window.history.replaceState(window.history.state, "", url);
+    });
     return () => { left = true; };
-  }, [initial]);
+  }, [initial.id]);
 
-  usePolling(RUNNING.has(post.status), () => api.getPost(post.id), value => setPost(toPostVM(value.post)));
-  useTabSignal(post.status === "generating", "Writing your post…", "Post ready", "Your post is ready to read.");
-  useTabSignal(post.status === "rendering", "Drawing the slides…", "Slides ready", "Your slides are drawn.");
+  const working = post.status === "generating" || post.status === "rendering";
+  usePolling(working, () => api.getPost(post.id), value => {
+    setPost(toPostVM(value.post));
+    if (value.post.status === "failed") setProceed(false);
+  });
+  const creating = working || (proceed && post.status === "variants_ready");
+  useTabSignal(creating, "Working on your post…", post.status === "ready" ? "Post ready" : "Check your post",
+    post.status === "ready" ? "Your post is ready." : "Open your post to continue.");
 
-  const run = useCallback(async (work: () => Promise<PostResponse>) => {
+  const run = useCallback(async (work: () => Promise<PostResponse>, continuePost = false) => {
+    if (active.current) return false;
+    active.current = true;
     runs.current += 1;
     setBusy(true);
     setError("");
     try {
-      setPost(toPostVM((await work()).post));
+      const result = await work();
+      setPost(toPostVM(result.post));
+      setProceed(continuePost && result.post.status !== "failed");
       return true;
     } catch (failure) {
+      // A compound action may have saved an answer or caption before failing. Read once, never repeat a write.
+      setProceed(false);
       setError(messageOf(failure));
+      const stored = await api.getPost(initial.id).catch(() => null);
+      if (stored) setPost(toPostVM(stored.post));
       return false;
     } finally {
+      active.current = false;
       setBusy(false);
     }
-  }, []);
-  const answered = useCallback((value: PostResponse) => setPost(current => ({ ...current, answers: value.post.answers })), []);
-  const update: PostUpdate = { busy, run, answered };
-  const show = (next: View) => { setView(next); setError(""); };
+  }, [initial.id]);
 
-  const { status } = post;
-  const failedStep = status === "failed" ? post.error?.step : undefined;
-  // Another version is written beside the finished ones, so they stay open meanwhile.
-  const keepsVersions = post.variants.length > 0 && (post.progress?.counts.version ?? 1) > 1;
-  const step = view === "questions" && post.questions.length ? "revise"
-    : view === "variants" && post.variants.length && status !== "generating" ? "versions-again"
-    : status === "draft" || failedStep === "questions" ? "start"
-    : status === "questions_ready" || failedStep === "generate" ? (post.questions.length ? "questions" : "write")
-    : status === "generating" && !keepsVersions ? "writing"
-    : status === "generating" || status === "variants_ready" ? "versions" : "result";
-  useEffect(() => { window.scrollTo(0, 0); }, [step]);
-
-  const free = !busy && !RUNNING.has(status);
-  const at: PostStage = step === "result" ? "Slides" : step === "writing" || step === "versions" || step === "versions-again" || step === "write" ? "Text" : "Details";
-  const open = {
-    ...(free && post.variants.length && post.questions.length ? { Details: () => show("questions") } : {}),
-    ...(free && post.variants.length ? { Text: () => show("variants") } : {}),
-    ...(free && post.chosenVariantId && view ? { Slides: () => show(null) } : {}),
-  };
-  const frame: Frame = children => (
-    <StudioShell user={user} brand={brand} head={<PostHead post={post} at={at} done={step === "result" && status === "ready"} open={open} />}>
-      {error && <div className="k-alert"><Problem>{error}</Problem></div>}
-      <main id="main" className="k-main is-post" tabIndex={-1}>{children}</main>
-      <CannedStrip canned={post.canned} />
+  const props = { post, brand, update: { busy, run, error } };
+  const question = post.status === "questions_ready" ? post.questions.find(item => !isSettled(post, item)) : null;
+  const drawn = Boolean(post.slides?.assetIds.length) && (post.status === "ready" || post.status === "rendering");
+  return (
+    <StudioShell user={user} brand={brand} pictures={brand.pictures?.map(picture => picture.url)}>
+      <main id="main" className="post-workspace" tabIndex={-1}>
+        <h1 className="k-visually-hidden">{titleOf(post)}</h1>
+        {question ? <Questions {...props} key={question.id} question={question} />
+          : drawn ? <Result {...props} user={user} />
+          : <Creation {...props} proceed={proceed} />}
+      </main>
     </StudioShell>
   );
-  const revise = post.questions.length ? () => show("questions") : undefined;
-  switch (step) {
-    case "revise": return <Questions key="revise" post={post} update={update} frame={frame} revising onDone={() => show(null)} />;
-    case "start": return <QuestionsStart post={post} update={update} frame={frame} />;
-    case "questions": return <Questions key={`ask-${post.job}-${answersRead}`} post={post} update={update} frame={frame} />;
-    case "write": return <WriteNow post={post} brand={brand} update={update} frame={frame} />;
-    case "writing": return <WritingWait post={post} brand={brand} frame={frame} />;
-    case "versions": return <Variants key="versions" pictures={pictures} onPictures={setPictures} post={post} brand={brand} update={update} frame={frame} onRevise={revise} />;
-    case "versions-again": return <Variants key="again" pictures={pictures} onPictures={setPictures} post={post} brand={brand} update={update} frame={frame} onRevise={revise} onBack={() => show(null)} />;
-    case "result": return <Result unsaved={unsaved} post={post} brand={brand} update={update} frame={frame} onVersions={() => show("variants")} />;
-  }
 }

@@ -1,166 +1,135 @@
 "use client";
 
-import { Fragment, useEffect, useRef, useState } from "react";
-import { MAX_VERSIONS, PLATFORMS, type PostResponse, type VersionWish } from "../../../shared/studio";
-import { api } from "../client";
-import { startedAtOf, stagesFor } from "../progress";
-import { Icon, PLATFORM_ICON } from "../icons";
-import { BrandMark, Button, Problem, Segmented, Steps, Switch, Wait } from "../ui";
-import { errorDetail, firstSentences, gapsIn, paragraphs, sourcesOf, type BrandForPost, type BrandRef, type PostVM, type VariantVM } from "../view";
-import type { Frame, PostUpdate } from "./post-screen";
+import { useEffect, useRef, useState } from "react";
+import { type IllustrationQuote, type PostResponse } from "../../../shared/studio";
+import { api, messageOf } from "../client";
+import { Icon } from "../icons";
+import { BrandMark, Button, Problem, Steps, type Stage } from "../ui";
+import { errorDetail, fillGap, gapsIn, titleOf, type BrandForPost, type PostVM } from "../view";
+import { Composer } from "./composer";
+import { Workspace } from "./post-head";
+import type { PostStageProps } from "./post-screen";
 
-/** Post text with each [NEEDS: …] shown as a gap the owner fills later. */
-function PostText({ text }: { text: string }) {
-  return (
-    <div className="k-text has-first">
-      {paragraphs(text).map((paragraph, index) => (
-        <p key={index}>{paragraph.split(/(\[NEEDS:[^\]]*\])/u).map((part, at) => (at % 2 === 1 ? <span key={at} className="k-gap">{part.replace(/^\[NEEDS:\s*/u, "").replace(/\]$/u, "")}?</span> : <Fragment key={at}>{part}</Fragment>))}</p>
-      ))}
-    </div>
-  );
+function progress(post: PostVM): Stage[] {
+  const write = post.status === "generating" || post.status === "questions_ready";
+  const checking = post.progress?.stage === "check";
+  const drawing = post.progress?.stage === "render";
+  return [
+    { label: write && !checking ? "Writing your caption" : "Caption written", state: write && !checking ? "now" : "done" },
+    { label: write ? "Checking the details" : "Details checked", state: !write ? "done" : checking ? "now" : "todo" },
+    { label: drawing ? "Checking the slides" : "Designing your post", state: write ? "todo" : "now" },
+  ];
 }
 
-export function Byline({ brand, platform }: { brand: BrandRef; platform: PostVM["platform"] }) {
-  return <div className="k-byline"><BrandMark brand={brand} size={44} /><b>{brand.name}</b><span><Icon name={PLATFORM_ICON[platform]} /><span className="k-visually-hidden">{PLATFORMS[platform]}</span></span></div>;
-}
-
-function About({ variant, post, brand }: { variant: VariantVM; post: PostVM; brand: BrandForPost }) {
-  const sources = sourcesOf(variant, post, brand.facts);
-  const fixed = variant.spans.filter(span => span.applied);
+/** Pictures here are available to the designer, not a promise that an image will appear in the final post. */
+export function Materials({ post, brand, working = false, caption }: { post: PostVM; brand: BrandForPost; working?: boolean; caption?: string }) {
+  const pictures = post.withPictures ? [...post.assets.filter(item => (item.kind === "photo" || item.kind === "illustration") && !item.meta.hidden), ...brand.pictures ?? []].slice(0, 3) : [];
   return (
-    <div className="k-about">
-      {variant.angle.reader && <div><h3><Icon name="people" size={20} />Who it&apos;s for</h3><p>{variant.angle.reader}</p></div>}
-      <div><h3><Icon name="bulb" size={20} />What it says</h3><p>{variant.angle.idea}</p></div>
-      {variant.draft.length_note && <p>{variant.draft.length_note}</p>}
-      {sources.length > 0 && (
-        <div>
-          <h3><Icon name="text" size={20} />Where the facts come from</h3>
-          <ul className="k-sources">
-            {sources.map(source => (
-              <li key={source.ref}>
-                <Icon name={source.href ? "globe" : "answer"} size={18} />
-                <p><b>{source.href ? <a href={source.href} target="_blank" rel="noreferrer noopener">{source.title}</a> : source.title}</b>{firstSentences(source.quote, 220)}</p>
-              </li>
-            ))}
-          </ul>
+    <div className="post-materials">
+      <h2>{working ? "Creating your post" : caption ? "Your caption" : pictures.length ? "Photos for your post" : "Your post"}</h2>
+      {caption ? <p className="post-draft">{caption}</p> : pictures.length ? (
+        <div className="post-stack">{pictures.map(item => <img key={item.id} src={item.url} alt={item.meta.label || "Available image"} />)}</div>
+      ) : (
+        <div className="post-paper">
+          <div className="post-byline"><BrandMark brand={brand} /><b>{brand.name}</b></div>
+          <strong>{titleOf(post)}</strong>
+          <div className="k-bones" aria-hidden="true"><i /><i /><i style={{width: "68%"}} /></div>
         </div>
       )}
-      {fixed.length > 0 && (
-        <details className="k-more">
-          <summary>{fixed.length === 1 ? "One phrase was fixed" : `${fixed.length} phrases were fixed`}<Icon name="down" size={18} /></summary>
-          <ul className="k-more-body k-small">{fixed.map(span => <li key={span.id}><s>{span.text}</s> {span.replacement || "(removed)"}</li>)}</ul>
-        </details>
-      )}
+      {working && <Steps stages={progress(post)} />}
     </div>
   );
 }
 
-const TextArt = ({ brand, platform }: { brand: BrandRef; platform: PostVM["platform"] }) => (
-  <div className="k-card"><Byline brand={brand} platform={platform} /><div className="k-bones"><i className="is-title" style={{ width: "80%" }} /><i /><i style={{ width: "92%" }} /><i style={{ width: "64%" }} /><i /><i style={{ width: "38%" }} /></div></div>
-);
-
-export function WritingWait({ post, brand, frame }: { post: PostVM; brand: BrandForPost; frame: Frame }) {
-  return frame(<Wait title="Writing your post" stages={stagesFor("generate", post.progress, brand.name)} since={startedAtOf(post.progress)} usually="usually under a minute" art={<TextArt brand={brand} platform={post.platform} />} />);
-}
-
-/** Generating replaces the versions, the chosen text and its slides, so it starts only while nothing has been written; otherwise the stored post is shown. */
-async function writeOnce(postId: string) {
-  const waiting = ({ post }: PostResponse) => post.status === "questions_ready" || (post.status === "failed" && post.error?.step === "generate");
-  const stored = await api.getPost(postId);
-  if (!waiting(stored)) return stored;
-  try {
-    return await api.generate(postId);
-  } catch (failure) {
-    const now = await api.getPost(postId);
-    if (waiting(now)) throw failure;
-    return now;
+function Illustration({ post, update }: Pick<PostStageProps, "post" | "update">) {
+  const [quote, setQuote] = useState<IllustrationQuote>();
+  const [error, setError] = useState("");
+  const [reading, setReading] = useState(false);
+  async function price() {
+    setError("");
+    setReading(true);
+    try { setQuote((await api.illustrationQuote(post.id)).quote); }
+    catch (failure) { setError(messageOf(failure)); }
+    finally { setReading(false); }
   }
-}
-
-/** Kely had nothing to ask, so the writing starts by itself, once; after a failure the owner starts it. */
-export function WriteNow({ post, brand, update, frame }: { post: PostVM; brand: BrandForPost; update: PostUpdate; frame: Frame }) {
-  const started = useRef(false);
-  const [stopped, setStopped] = useState(post.status === "failed");
-  const { run } = update;
-  useEffect(() => {
-    if (started.current || post.status !== "questions_ready") return;
-    started.current = true;
-    void run(() => writeOnce(post.id)).then(ok => { if (!ok) setStopped(true); });
-  }, [post.id, post.status, run]);
-  if (!stopped && post.status !== "failed") return <WritingWait post={post} brand={brand} frame={frame} />;
-  return frame(
-    <section className="k-box" aria-label="Your idea">
-      <p className="k-h is-m">{post.idea}</p>
-      <Problem>Writing stopped. {errorDetail(post.error)} Your idea is saved.</Problem>
-      <div className="k-go"><Button icon="pen" busy={update.busy} busyLabel="Starting…" onClick={() => void run(() => writeOnce(post.id))}>Write the post</Button></div>
-    </section>,
+  return (
+    <details className="post-extra">
+      <summary>More options <Icon name="down" size={16} /></summary>
+      {quote
+        ? <Button variant="plain" small disabled={update.busy} onClick={() => void update.run(() => api.generateIllustration(post.id, { acceptUsd: quote.worstCaseUsd }))}>
+          {quote.live ? `Generate illustration · up to $${(Math.ceil(quote.worstCaseUsd * 100) / 100).toFixed(2)}` : "Add a sample illustration"}
+        </Button>
+        : <Button variant="link" busy={reading} disabled={update.busy} onClick={() => void price()}>Check illustration price</Button>}
+      {error && <Problem small>{error}</Problem>}
+    </details>
   );
 }
 
-const WISHES: { value: VersionWish | "other"; label: string }[] = [
-  { value: "shorter", label: "Shorter" }, { value: "longer", label: "Longer" }, { value: "more_personal", label: "More personal" }, { value: "more_direct", label: "More direct" }, { value: "other", label: "Told another way" },
-];
+/** Avoid replacing a newer draft when the same post has been completed in a different tab. */
+async function advance(post: PostVM, choice: string | undefined): Promise<PostResponse> {
+  const stored = await api.getPost(post.id);
+  if (stored.post.status !== post.status || stored.post.updatedAt !== post.updatedAt) {
+    throw new Error("This post changed in another window. Check the latest version before continuing.");
+  }
+  if (post.status === "draft" || post.error?.step === "questions") return api.prepareQuestions(post.id);
+  if (post.status === "questions_ready" || post.status === "failed" && post.error?.step === "generate") return api.generate(post.id);
+  if (post.status === "variants_ready" && choice) return api.choose(post.id, choice, post.withPictures);
+  return api.render(post.id, {});
+}
 
-/** Every version open in full side by side; taking one starts its slides. */
-export function Variants({ pictures, onPictures, post, brand, update, frame, onRevise, onBack }: { pictures: boolean; onPictures: (on: boolean) => void; post: PostVM; brand: BrandForPost; update: PostUpdate; frame: Frame; onRevise?: () => void; onBack?: () => void }) {
-  const variants = [...post.variants].sort((a, b) => a.position - b.position);
-  const [wish, setWish] = useState<VersionWish | "other">("shorter");
-  const [taking, setTaking] = useState("");
-  const writing = post.status === "generating";
-  const chosen = post.chosenVariantId;
-  const only = variants.length === 1;
-  const gaps = variants.some(variant => gapsIn(variant.text).length);
+export function Creation({ post, brand, update, proceed }: PostStageProps & { proceed: boolean }) {
+  const [draft, setDraft] = useState("");
+  const [choice, setChoice] = useState("");
+  const started = useRef("");
+  const caption = post.finalText ?? "";
+  const variants = post.variants;
+  const variant = variants.find(item => item.id === choice) ?? variants[0];
+  const gap = gapsIn(caption)[0];
+  const failed = post.status === "failed";
+  const reading = post.status === "draft" || post.error?.step === "questions";
+  const choosing = post.status === "variants_ready";
+  const illustration = process.env.NEXT_PUBLIC_KELY_FRIEND_BETA === "true" && post.status === "text_final" && post.withPictures && !post.assets.some(item => item.kind === "illustration");
+  const running = post.status === "generating" || post.status === "rendering";
+  const automatic = proceed && !failed && !reading && !gap && !running && !illustration && !update.error
+    && (!choosing || variants.length === 1) && (choosing || post.status === "text_final" || post.status === "questions_ready");
+  const { run } = update;
+  useEffect(() => {
+    if (!automatic || update.busy || started.current === post.status) return;
+    started.current = post.status;
+    void run(() => advance(post, variant?.id), true);
+  }, [automatic, post, run, update.busy, variant?.id]);
 
-  function take(variant: VariantVM) {
-    if (chosen === variant.id && post.slides) return onBack?.();
-    if (chosen && chosen !== variant.id && !window.confirm("Take this version instead? Your edits to the current text and its slides are replaced by this version.")) return;
-    setTaking(variant.id);
-    void update.run(async () => {
-      const next = await api.choose(post.id, variant.id, pictures);
-      // Slides are drawn once, from text the owner has completed.
-      return gapsIn(variant.text).length ? next : api.render(post.id, {});
-    }).then(ok => { setTaking(""); if (ok) onBack?.(); });
+  function fill(answer: string) {
+    const complete = fillGap(caption, gap.token, answer).trim();
+    return run(() => api.updateText(post.id, complete), true);
   }
 
-  function more() {
-    if (!chosen) return void update.run(() => api.anotherVersion(post.id, wish === "other" ? {} : { wish }));
-    if (!window.confirm("Write the post again? The version you chose and your edits to its text are replaced. What you have now stays stored.")) return;
-    void update.run(() => api.generate(post.id)).then(ok => { if (ok) onBack?.(); });
+  if (gap && post.status === "text_final") {
+    const preview = <Materials brand={brand} post={post} caption={caption.replace(/\[NEEDS:[^\]]*\]/gu, "…")} />;
+    const reply = <Composer postId={post.id} busy={update.busy} label="Add a detail" action="Put it in" draft={draft} setDraft={setDraft}
+      limit={300} onSend={fill} allowPhoto={false} />;
+    return (
+      <Workspace post={post} update={update} preview={preview} composer={reply}>
+        <p>One detail is missing from the caption. Can you add it?</p>
+        <p className="post-detail">{gap.ask}</p>
+        {fillGap(caption, gap.token, "").trim() && <Button variant="link" disabled={update.busy} onClick={() => { setDraft(""); void fill(""); }}>Leave it out</Button>}
+      </Workspace>
+    );
   }
 
-  return frame(
-    <>
-      <div className={`k-two${only ? " is-one" : ""}`}>
-        {variants.map(variant => (
-          <article key={variant.id} className="k-card" aria-label={`Version ${variant.position + 1}`}>
-            <Byline brand={brand} platform={post.platform} />
-            <PostText text={variant.text} />
-            {!only && <details className="k-more"><summary>Where it comes from<Icon name="down" size={18} /></summary><div className="k-more-body"><About variant={variant} post={post} brand={brand} /></div></details>}
-            <div className="k-card-end">
-              <Button icon="check" disabled={writing || update.busy} busy={taking === variant.id} busyLabel="Starting the slides…" onClick={() => take(variant)}>{chosen === variant.id ? "Keep this one" : only ? "Use this post" : "Take this one"}</Button>
-              {only && !writing && <p className="k-small">{gaps ? "You fill in the marked words next, then Kely draws the slides." : "Next, Kely draws the slides."}</p>}
-            </div>
-          </article>
-        ))}
-        {only && <aside aria-label="About this version"><About variant={variants[0]} post={post} brand={brand} /></aside>}
-      </div>
-      <section className="k-box is-low" aria-label="Another version">
-        {post.error?.step === "generate" && post.status === "variants_ready" && <Problem small>Writing that version didn&apos;t work. {errorDetail(post.error)} The versions you have are as they were.</Problem>}
-        {writing ? (
-          <><h2>I&apos;m writing another version. The ones above stay as they are.</h2><Steps stages={stagesFor("generate", post.progress, brand.name)} /></>
-        ) : (
-          <>
-            <h2>{chosen ? "Write the post again" : variants.length >= MAX_VERSIONS ? `That's all ${MAX_VERSIONS} versions` : "Write another version"}</h2>
-            <div className="k-tools">
-              {!chosen && variants.length < MAX_VERSIONS && <Segmented quiet label="How the next version differs" value={wish} options={WISHES} disabled={update.busy} onChange={setWish} />}
-              {(chosen || variants.length < MAX_VERSIONS) && <Button variant="plain" small icon="pen" disabled={update.busy} onClick={more}>{chosen ? "Write it again from the same answers" : "Write it"}</Button>}
-              {onRevise && <Button variant="link" icon="answer" disabled={update.busy} onClick={onRevise}>Change an answer</Button>}
-              {(!post.slides || variants.some(variant => variant.id !== chosen)) && <Switch icon="picture" on={pictures} disabled={update.busy} onChange={onPictures}>Pictures on slides</Switch>}
-              {onBack && chosen && <Button variant="link" icon="back" disabled={update.busy} onClick={onBack}>Back to the post</Button>}
-            </div>
-          </>
-        )}
-      </section>
-    </>,
+  const working = running || automatic || (update.busy && !reading && !illustration);
+  const action = failed ? "Try again" : reading ? "Continue" : choosing ? "Use this post" : post.finalText ? "Design my post" : "Create my post";
+  return (
+    <Workspace post={post} update={update} preview={<Materials post={post} brand={brand} working={working} caption={working ? undefined : choosing ? variant?.text : caption} />}>
+      {working ? <p role="status">{post.status === "generating" || post.status === "questions_ready" ? "I’m writing your post." : "I’m putting the slides together."}</p> : <>
+        {failed && <Problem small>{errorDetail(post.error) || "I couldn’t finish that step. Your work is saved."}</Problem>}
+        {choosing && variants.length > 1 && <div className="post-options">
+          {variants.map((item, index) => <button key={item.id} className="k-chip" aria-pressed={variant === item} disabled={update.busy} onClick={() => setChoice(item.id)}>Version {index + 1}</button>)}
+        </div>}
+        {!failed && <p>{reading ? "I’ve saved your idea." : caption || choosing ? "Your caption is ready." : "I have enough to start your post."}</p>}
+        <Button busy={update.busy} onClick={() => void run(() => advance(post, variant?.id), true)}>{action}</Button>
+        {illustration && <Illustration post={post} update={update} />}
+      </>}
+    </Workspace>
   );
 }
