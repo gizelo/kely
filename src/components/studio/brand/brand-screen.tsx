@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import type { BrandFact, BrandKit, Language, UpdateBrandRequest } from "../../../shared/studio";
@@ -114,6 +115,7 @@ export function BrandScreen({ user, initial, initialAssets }: Screen) {
             <div>
               <strong>{brand.name}</strong>
               <button type="button" disabled={saving} onClick={() => showProfile(true)}>See what I found</button>
+              <Link href="/studio/brand/new">Not your business?</Link>
             </div>
           </div>}
           <NewPost brand={brandRef(brand)} topics={ideas} withPictures={brand.kit?.postStyle?.decisions.picturesDefault ?? true}
@@ -124,6 +126,7 @@ export function BrandScreen({ user, initial, initialAssets }: Screen) {
                 {images ? `I found ${images} ${images === 1 ? "image" : "images"} you can use. ` : ""}
                 {ideas.length ? "Pick an idea or tell me your own." : "Share a little news or add a photo to get started."}
               </p>
+              {brand.error?.step === "analyze" && <Problem small>I couldn’t read {host || "the site"} again. {errorDetail(brand.error)} What I found before is still here.</Problem>}
               <ReadingNotes notes={brand.readingNotes} host={host} concise />
             </>} />
           {reading ? <p className="ob-hint">You can also wait for ideas. This usually takes a minute or two.</p> :

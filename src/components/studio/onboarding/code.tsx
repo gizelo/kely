@@ -47,7 +47,7 @@ export function CodeScreen({ site: siteParam }: { site: string | null }) {
       <main id="main" className="access-main" tabIndex={-1}>
         <section className="access-content">
           <h1>Open your workspace</h1>
-          <p id="code-help">{site ? `Enter your invitation code to start with ${siteHost(site)}.` : "Use the code from your invitation on any device."}</p>
+          <p id="code-help">{site ? `Enter your invitation code to start with ${siteHost(site)}.` : "Use the code from your invitation on any device."} No code yet? Ask whoever told you about Kely.</p>
           <form className="access-fields" onSubmit={submit} method="post" noValidate>
             <div>
               <label htmlFor="access-code">Your code</label>

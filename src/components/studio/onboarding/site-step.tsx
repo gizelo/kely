@@ -4,7 +4,7 @@ import { useState, type FormEvent } from "react";
 import { api, messageOf } from "../client";
 import { Icon } from "../icons";
 import { Button, Problem } from "../ui";
-import { linesToFacts, MAX_FACTS, normaliseSite, toBrandVM, type BrandVM } from "../view";
+import { linesToFacts, MAX_FACTS, MIN_FACTS, normaliseSite, sentenceLines, toBrandVM, type BrandVM } from "../view";
 
 type SiteStepProps = {
   brand?: BrandVM;
@@ -33,8 +33,9 @@ export function SiteStep({ brand, initialSite = "", failed = "", detail = "", on
     if (!words && !url) return setError("Enter a public link, like yourcompany.com.");
     if (words && !name.trim()) return setError("Enter your business name.");
     const saved = brand?.facts.filter(fact => fact.source === "user") ?? [];
-    const { facts, rejected } = linesToFacts(text, saved);
-    if (words && saved.length + facts.length < 3) return setError("Add at least three details, one per line. Try what you offer, who it’s for and what makes it special.");
+    const { facts, rejected } = linesToFacts(sentenceLines(text), saved);
+    const short = MIN_FACTS - saved.length - facts.length;
+    if (words && short > 0) return setError(`Add ${short === 1 ? "one more sentence" : `${short} more sentences`}. Try what you offer, who it’s for and what makes it special.`);
     if (words && rejected) return setError(`I can keep up to ${MAX_FACTS} details. Remove ${rejected} lines and try again.`);
 
     setError("");
@@ -56,7 +57,7 @@ export function SiteStep({ brand, initialSite = "", failed = "", detail = "", on
   return (
     <form className="ob-site" onSubmit={event => void submit(event)} noValidate>
       <h1>{words ? "Tell me about your business" : failed || "Add a business"}</h1>
-      <p>{words ? "Give me three details, one per line. I’ll use them to suggest your first post."
+      <p>{words ? "A few sentences are enough. I’ll use them to suggest your first post."
         : detail || "Share a website or a public social profile. I’ll look for your products, photos and writing style."}</p>
       {words ? <>
         <label className="k-field">

@@ -9,11 +9,13 @@ import { Bar } from "../shell";
 import { Button, Problem } from "../ui";
 import { normaliseSite, siteHost } from "../view";
 
-/** Only start a reading for an empty workspace. Existing work is left alone. */
+/** Reads the site at once in an empty workspace. Otherwise a known site opens its business, and a new one is offered as another business. */
 export async function startFromSite(site: string | null) {
   if (!site) return window.location.assign("/studio");
   const { brands } = await api.listBrands();
-  if (brands.length > 0) return window.location.assign("/studio");
+  const known = brands.find(brand => siteHost(brand.website) === siteHost(site));
+  if (known) return window.location.assign(postsPath(known.id));
+  if (brands.length > 0) return window.location.assign(withSite("/studio/brand/new", site));
   const { brand } = await api.createBrand({ website: site });
   await api.analyzeBrand(brand.id).catch(() => undefined);
   window.location.assign(`/studio/brand/${brand.id}`);

@@ -71,8 +71,9 @@
 /* First post after the analysis. */
 .ob-result { display: flex; gap: 22px; align-items: center; margin-bottom: clamp(18px, 3.3dvh, 35px); }
 .ob-result strong { display: block; font-size: clamp(19px, 1.8vw, 26px); font-weight: 800; letter-spacing: -.035em; }
-.ob-result button { color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; padding-block: 4px; font-weight: 600; }
-.ob-result button:hover { color: var(--ink); }
+.ob-result button, .ob-result a { color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; padding-block: 4px; font-weight: 600; }
+.ob-result button { margin-right: 16px; }
+.ob-result :is(button, a):hover { color: var(--ink); }
 .ob-language { display: flex; gap: 9px; align-items: center; margin-top: 16px; color: var(--ink-2); font-size: 15px; }
 .ob-language .k-choice { color: var(--ink); }
 .ob-language .k-pop-trigger { min-height: 36px; }

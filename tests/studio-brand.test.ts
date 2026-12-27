@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Brand, BrandBrief, BrandKit, PostTraits } from "../src/shared/studio";
+import { linesToFacts, sentenceLines, type Brand, type BrandBrief, type BrandKit, type PostTraits } from "../src/shared/studio";
 import sharp from "sharp";
 import { cleanLabel, prepareImage } from "../src/server/studio/media/images";
 import { shareImage } from "../src/server/studio/brand/site";
@@ -19,6 +19,14 @@ test("quote verification keeps quotes found on the page and drops a fabricated o
   ], pages);
   assert.deepEqual(kept.map(fact => fact.url), ["https://girex.io/", "https://girex.io/card"]);
   assert.deepEqual(dropped.map(fact => fact.claim), ["Girex is regulated."]);
+});
+
+test("a company described in prose becomes one fact per sentence", () => {
+  const claims = (text: string) => linesToFacts(sentenceLines(text), []).facts.map(fact => fact.claim);
+  assert.deepEqual(claims("We repair watches in Lisbon. Every repair has a 2.5-year guarantee! Dr. Costa runs it, e.g. The shop."), ["We repair watches in Lisbon.", "Every repair has a 2.5-year guarantee!", "Dr. Costa runs it, e.g. The shop."]);
+  assert.equal(claims("We build chatbots with AI. Small shops rely on us. We ship across the EU. Setup is free.").length, 4);
+  assert.deepEqual(claims("Prof. Weber founded it. We treat approx. 500 patients a year."), ["Prof. Weber founded it.", "We treat approx. 500 patients a year."]);
+  assert.deepEqual(claims("Ми ремонтуємо годинники. Гарантія два роки.\nПрацюємо з 2015."), ["Ми ремонтуємо годинники.", "Гарантія два роки.", "Працюємо з 2015."]);
 });
 
 test("the site guard refuses private addresses, directly or through DNS", async () => {

@@ -2,7 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import { PostsHome } from "@/components/studio/post/posts-home";
 import { plain } from "@/components/studio/brand/plain";
 import { brandRef, toPostRowVM } from "@/components/studio/view";
-import { listBrands, listPosts } from "@/server/studio/store";
+import { currentBrand, listBrands, listPosts } from "@/server/studio/store";
 import { requireStudioUser } from "./session";
 
 export const dynamic = "force-dynamic";
@@ -11,7 +11,7 @@ export default async function StudioHome({ searchParams }: { searchParams: Promi
   const user = await requireStudioUser();
   const { brand: selected, new: empty, saved } = await searchParams;
   const brands = await listBrands(user.id);
-  const brand = selected === undefined ? brands[0] : brands.find(item => item.id === selected);
+  const brand = selected === undefined ? currentBrand(brands) : brands.find(item => item.id === selected);
   if (!brand && selected !== undefined) notFound();
   if (!brand) redirect("/studio/brand/new");
   if (brand.status !== "ready") redirect(`/studio/brand/${brand.id}`);

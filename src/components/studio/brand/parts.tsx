@@ -197,11 +197,12 @@ export function BrandPictures({ assets, onToggle, busyId, add }: { assets: Asset
 }
 
 /** Upload buttons share one hidden input each; errors say which file and why. */
-export function UploadButton({ label, kind, brandId, multiple, tile, onUploaded, onError }: { label: string; tile?: boolean; kind: "logo" | "photo"; brandId: string; multiple?: boolean; onUploaded: (result: { asset: AssetVM; brand: BrandVM | null }) => void; onError: (message: string) => void }) {
+export function UploadButton({ label, kind, brandId, multiple, tile, onUploaded, onError, onBusy }: { label: string; tile?: boolean; kind: "logo" | "photo"; brandId: string; multiple?: boolean; onUploaded: (result: { asset: AssetVM; brand: BrandVM }) => void; onError: (message: string) => void; onBusy?: (busy: boolean) => void }) {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState("");
   async function upload(files: FileList | null) {
     if (!files?.length) return;
+    onBusy?.(true);
     const list = Array.from(files).slice(0, kind === "logo" ? 1 : 12);
     for (const [index, file] of list.entries()) {
       if (!(kind === "logo" ? LOGO_TYPES : PHOTO_TYPES).split(",").includes(file.type)) {
@@ -217,6 +218,7 @@ export function UploadButton({ label, kind, brandId, multiple, tile, onUploaded,
       }
     }
     setBusy("");
+    onBusy?.(false);
     if (input.current) input.current.value = "";
   }
   return (
