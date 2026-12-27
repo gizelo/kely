@@ -12,8 +12,9 @@ function History({ post, pending }: { post: PostVM; pending?: PendingRequest | n
   const { changes } = post;
   const written = post.variants[0]?.createdAt;
   const loose = post.assets.filter(asset => asset.kind === "photo" && !asset.meta.hidden && !changes.some(change => change.assetId === asset.id));
-  const photos = loose.filter(asset => !written || asset.createdAt < written);
-  const sent = pending?.photo ? loose.findLast(asset => !photos.includes(asset)) : null;
+  const early = loose.filter(asset => !written || asset.createdAt < written);
+  const photos = early.filter(asset => !asset.meta.replyTo);
+  const sent = pending?.photo ? loose.findLast(asset => !early.includes(asset)) : null;
   const photoOnly = photos.length && post.idea === "Create a post about the attached photo. Ask me about any details you need.";
   return (
     <>
@@ -23,10 +24,15 @@ function History({ post, pending }: { post: PostVM; pending?: PendingRequest | n
       </div>
       {post.questions.map(question => {
         const answer = post.answers.find(item => item.questionId === question.id);
-        return answer && !answer.skipped && answer.answer ? (
+        const said = answer && !answer.skipped ? answer.answer : "";
+        const replies = early.filter(asset => asset.meta.replyTo === question.id);
+        return said || replies.length ? (
           <Fragment key={question.id}>
             <p>{question.question}</p>
-            <p className="post-bubble">{finishedSentence(question, answer.answer)}</p>
+            <div className="post-bubble">
+              {replies.map(photo => <img src={photo.url} key={photo.id} alt={photo.meta.label || "Your photo"} />)}
+              {said && finishedSentence(question, said)}
+            </div>
           </Fragment>
         ) : null;
       })}
@@ -55,13 +61,20 @@ export function Workspace({ post, update, children, composer, preview, signup, p
   const toEnd = () => { if (log.current) log.current.scrollTop = log.current.scrollHeight; };
   useLayoutEffect(toEnd, [post.status, post.answers.length, post.changes.length, post.canUndo, update.error, signup, pending]);
   // In one column the offer opens below the preview, out of sight.
-  useEffect(() => { if (signup) offer.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [Boolean(signup)]);
+  const offered = useRef(false);
+  useEffect(() => {
+    if (signup) {
+      offer.current?.focus({ preventScroll: true });
+      offer.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    } else if (offered.current) log.current?.focus({ preventScroll: true });
+    offered.current = Boolean(signup);
+  }, [Boolean(signup)]);
   return (
     <>
       <section className="post-conversation" aria-label="Conversation">
         {post.canned && <span className="post-canned" role="note" title="This server uses placeholder text and slides. No AI model was called.">Sample output · AI off</span>}
-        {signup ? <div className="post-signup" ref={offer}>{signup}</div> : <>
-          <div className="post-log" ref={log} role="log" aria-label="Post history" onLoadCapture={toEnd}>
+        {signup ? <div className="post-signup" ref={offer} tabIndex={-1}>{signup}</div> : <>
+          <div className="post-log" ref={log} tabIndex={-1} role="log" aria-label="Post history" onLoadCapture={toEnd}>
             <History post={post} pending={pending} />
             {children}
             {update.error && <Problem small>{update.error}</Problem>}

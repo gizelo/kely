@@ -7,6 +7,7 @@ import { GuestSignup } from "../onboarding/guest-signup";
 import { usePlan } from "../plan";
 import type { ShellUser } from "../shell";
 import { Button, Problem, Toast } from "../ui";
+import { useStored } from "../use-stored";
 import { Composer } from "./composer";
 import { Workspace, type PendingRequest } from "./post-head";
 import type { PostStageProps } from "./post-screen";
@@ -16,7 +17,8 @@ import { Preview } from "./slides";
 export function Result({ post, brand, user, update }: PostStageProps & { user: ShellUser }) {
   const [signup, setSignup] = useState(false);
   const [position, setPosition] = useState(0);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useStored(`kely:change:${post.id}`);
+  const [offered, setOffered] = useStored("kely:offered");
   const [error, setError] = useState("");
   const [clarify, setClarify] = useState<number | null>(null);
   const [asked, setAsked] = useState<PendingRequest & { target: "caption" | "slides" } | null>(null);
@@ -76,7 +78,7 @@ export function Result({ post, brand, user, update }: PostStageProps & { user: S
   }
 
   const hint = error ? <Problem small>{error}</Problem> : clarify !== null && <div className="post-clarify">
-    <p>What should I change?</p>
+    <p role="status">What should I change?</p>
     <div className="post-options">
       <Button variant="plain" small disabled={!ready} onClick={() => void send(draft.trim(), undefined, "caption")}>Caption</Button>
       <Button variant="plain" small disabled={!ready} onClick={() => void send(draft.trim(), undefined, "slides")}>Slide {clarify + 1}</Button>
@@ -85,9 +87,9 @@ export function Result({ post, brand, user, update }: PostStageProps & { user: S
   const composer = <Composer key={round} postId={post.id} busy={!ready} sent={asked !== null} label="Ask for a change" action="Change it" limit={460}
     draft={draft} setDraft={value => { setError(""); setDraft(value); setClarify(null); }}
     allowPhoto={isDesign(plan) && !pending} onSend={send} hint={hint} />;
-  const offer = signup && <GuestSignup brandId={brand.id} brandName={brand.name} onBack={() => setSignup(false)} />;
+  const offer = signup && <GuestSignup brandId={brand.id} brandName={brand.name} onBack={() => { setSignup(false); setOffered("1"); }} />;
   const preview = <Preview post={post} brand={brand} update={update} current={current} setPosition={setPosition} notify={setToast}
-    onDownload={() => { if (user.canRegister) setSignup(true); else setToast("Download started"); }} />;
+    onDownload={() => { if (user.canRegister && !offered) setSignup(true); else setToast("Download started"); }} />;
 
   return (
     <>
@@ -97,6 +99,7 @@ export function Result({ post, brand, user, update }: PostStageProps & { user: S
           {plan.problem && <Problem small>I kept your previous slides. {plan.problem.message}</Problem>}
           {pending && <Button disabled={!ready} onClick={() => void update.run(() => api.render(post.id, {}))}>Finish drawing the slides</Button>}
           {issues.length > 0 && <Problem small>Check the slides before posting. {issues.slice(0, 3).join(" ")}</Problem>}
+          {post.trial && post.trial.editsLeft > 0 && <p className="post-hint">{post.trial.editsLeft === 1 ? "1 free change" : `${post.trial.editsLeft} free changes`} left.</p>}
           {post.canUndo && <Button variant="link" icon="undo" className="post-undo" disabled={!ready} onClick={() => void update.run(() => api.undoChange(post.id))}>Undo</Button>}
         </>}
       </Workspace>

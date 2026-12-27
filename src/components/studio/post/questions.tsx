@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from "react";
 import type { Answer, Question } from "../../../shared/studio";
 import { api } from "../client";
 import { Button } from "../ui";
+import { useStored } from "../use-stored";
 import { isSettled } from "../view";
 import { Composer, type SendMessage } from "./composer";
 import { Workspace } from "./post-head";
@@ -12,7 +12,7 @@ import { Materials } from "./variants";
 
 /** A single question in the same conversation as the final post. A photo alone adds material and skips an optional detail. */
 export function Questions({ post, brand, update, question }: PostStageProps & { question: Question }) {
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useStored(`kely:reply:${post.id}:${question.id}`);
   const current = post.questions.indexOf(question);
   const open = post.questions.filter(item => !isSettled(post, item));
   const last = open.length === 1;

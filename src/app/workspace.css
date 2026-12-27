@@ -37,6 +37,8 @@
 .post-signup { flex: 1; min-height: 0; overflow-y: auto; display: flex; padding: 12px clamp(8px, 2.4vw, 44px); }
 .post-signup > * { margin: auto 0; }
 
+:is(.post-log, .post-signup):focus { outline: none; }
+
 .post-compose { display: grid; gap: 10px; }
 .post-clarify { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding-left: 10px; font-size: 15px; font-weight: 650; }
 .post-field { padding: 8px; border: 1px solid #ddd2c7; border-radius: 32px; background: white; box-shadow: 0 5px 16px #58321408; }
@@ -54,6 +56,7 @@
 .post-send .k-i { transform: rotate(90deg); }
 .post-attachment { display: flex; align-items: center; gap: 11px; margin-bottom: 6px; padding: 6px; border-radius: 22px; background: var(--neutral); font-size: 14px; }
 .post-attachment img { width: 48px; height: 48px; object-fit: cover; border-radius: 16px; }
+.post-clarify .k-btn { min-height: 42px; padding-inline: 17px; font-size: 15px; background: white; box-shadow: inset 0 0 0 1px #d8ccc0; }
 .post-attachment span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------- Before the slides exist ---------- */
@@ -142,7 +145,7 @@
   .post-visual { order: -1; padding: 16px 18px 22px; background: var(--oat); }
   .post-visual:has(> .post-materials) { padding-block: 24px 28px; }
   .post-visual:has(> .post-preview) { min-height: 0; }
-  .post-preview { --slide: clamp(236px, min(100cqw - 14px, (100dvh - 330px) * .8), 460px); }
+  .post-preview { --slide: clamp(236px, min(100cqw - 14px, (100dvh - 424px) * .8), 460px); }
   .post-materials { gap: 20px; max-height: none; }
   /* A missing detail is asked about in the conversation, so the draft goes under it. */
   .post-visual:has(.post-draft) { order: 0; }
@@ -156,8 +159,12 @@
   .post-canned { margin: 12px 0 0; }
   .post-log { overflow: visible; padding: 20px 0; gap: 18px; }
   .post-signup { overflow: visible; padding: 26px 0; }
-  .post-compose-slot:not([hidden]) { position: sticky; bottom: 0; margin: auto -16px 0; padding: 8px 12px max(12px, env(safe-area-inset-bottom)); background: linear-gradient(transparent, var(--ground) 16px); }
+  .post-compose-slot:not([hidden]) { position: sticky; bottom: 0; margin: auto -16px 0; padding: 20px 12px max(12px, env(safe-area-inset-bottom)); background: linear-gradient(transparent, var(--ground) 16px); }
   .post-dialog > div { padding: 16px 16px 18px; }
+  .post-dialog.is-image { width: min(100vw, (100dvh - 128px) * .8); }
+  .post-dialog.is-image > div { padding: 12px 0 0; }
+  .post-dialog.is-image header { padding-inline: 16px; }
+  .post-log .k-link { min-width: 44px; min-height: 44px; }
 }
 
 /* ---------- Membership ---------- */
@@ -197,5 +204,5 @@
   .biz { width: calc(100% - 36px); }
   .biz li { flex-wrap: wrap; gap: 4px 12px; }
   .biz li > div { flex-basis: calc(100% - 60px); }
-  .biz li > .k-link { margin-left: 50px; }
+  .biz li > .k-link { margin-left: 46px; }
 }

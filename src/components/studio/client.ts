@@ -79,7 +79,7 @@ export const api = {
   saveAnswers: (postId: string, answers: Answer[]) => send<PostResponse>("POST", studio(`posts/${postId}/answers`), { answers }),
   generate: (postId: string) => send<PostResponse>("POST", studio(`posts/${postId}/generate`), {}),
   choose: (postId: string, variantId: string, withPictures: boolean) => send<PostResponse>("POST", studio(`posts/${postId}/choose`), { variantId, withPictures }),
-  updateText: (postId: string, text: string, redraw = false) => send<PostResponse>("PATCH", studio(`posts/${postId}/text`), redraw ? { text, redraw: true } : { text }),
+  updateText: (postId: string, text: string, was?: string) => send<PostResponse>("PATCH", studio(`posts/${postId}/text`), { text, was }),
   render: (postId: string, input: RenderRequest = {}) => send<PostResponse>("POST", studio(`posts/${postId}/render`), input),
   illustrationQuote: (postId: string) => send<{ quote: IllustrationQuote }>("GET", studio(`posts/${postId}/illustration`)),
   generateIllustration: (postId: string, input: IllustrationRequest) => send<PostResponse>("POST", studio(`posts/${postId}/illustration`), input),
@@ -91,5 +91,8 @@ export const api = {
   hidePostImage: (postId: string, assetId: string) => send<PostResponse>("PATCH", studio(`posts/${postId}/assets`), { assetId, hidden: true }),
   exportUrl: (postId: string, format: ExportFormat, slide?: number) => studio(`posts/${postId}/export?format=${format}${slide === undefined ? "" : `&slide=${slide}`}`),
 };
+
+/** False for a damaged file, before anything is created or sent. */
+export const isReadablePhoto = (file: File) => createImageBitmap(file).then(bitmap => { bitmap.close(); return true; }, () => false);
 
 export const messageOf = (failure: unknown) => (failure instanceof Error ? failure.message : UNREACHABLE);

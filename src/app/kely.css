@@ -303,7 +303,7 @@ button.k-slide:hover { box-shadow: 0 0 0 3px var(--ink); }
 .k-label { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; }
 .k-input, .k-select, .k-textarea { width: 100%; min-height: 50px; border: 2px solid var(--ink); border-radius: 14px; background: var(--ground); padding: 10px 16px; }
 textarea.k-input { display: block; resize: none; field-sizing: content; line-height: 1.45; overflow-wrap: anywhere; }
-.k-textarea { display: block; min-height: 100px; resize: vertical; field-sizing: content; }
+.k-textarea { display: block; min-height: 100px; resize: none; field-sizing: content; }
 .k-words .k-input, .k-pair .k-textarea { border-color: var(--line); }
 .k-words .k-input:hover, .k-pair .k-textarea:hover, .k-words .k-input:focus, .k-pair .k-textarea:focus { border-color: var(--ink); }
 .k-input:disabled, .k-select:disabled, .k-textarea:disabled { border-color: var(--line); color: var(--ink-2); }
@@ -526,6 +526,8 @@ textarea.k-input { display: block; resize: none; field-sizing: content; line-hei
 .butter-url .k-btn { font-size: clamp(16px, 1.4vw, 20px); min-height: clamp(48px, 6.3dvh, 60px); padding-inline: 26px; }
 .butter-url input, .butter-input textarea { background: none; border: none; outline: none; }
 .butter-url:focus-within, .butter-input:focus-within { border-color: #ab8124; box-shadow: 0 0 0 3px #ffe67b42; }
+.butter-landing .k-bad { width: fit-content; max-width: calc(100% - 36px); margin: 10px auto 0; font-size: 15px; text-align: left; }
+.butter-landing .k-bad > svg { width: 20px; height: 20px; }
 .butter-landing small { display: block; margin-top: 9px; font-size: clamp(14px, 1.12vw, 17px); }
 .examples { margin: 1dvh auto 0; width: min(100%, 1540px, max(750px, 145dvh)); height: auto; mask-image: linear-gradient(transparent, black 8%, black 97%, transparent), linear-gradient(90deg, transparent, black 4%, black 96%, transparent); mask-composite: intersect; }
 @media (min-width: 801px) and (max-height: 780px) {
@@ -581,4 +583,12 @@ textarea.k-input { display: block; resize: none; field-sizing: content; line-hei
   .butter-input textarea { font-size: 16px; }
   .butter-input .k-tools { gap: 6px; }
   .butter-landing .examples { margin-top: 4vh; }
+  .k-toast-region { top: calc(var(--bar-height) + 8px); }
+  .k-plan-close { width: 44px; height: 44px; }
+}
+
+/* Four cards across a phone are too small to read, so the middle two fill it and the outer two run off its edges. */
+@media (max-width: 600px) {
+  .butter-landing .k-main { overflow-x: clip; }
+  .butter-landing .examples { width: 200%; max-width: none; margin-left: -50%; }
 }

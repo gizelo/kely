@@ -70,7 +70,7 @@ export type Resolver = (hostname: string) => Promise<ResolvedAddress[]>;
 
 const BLOCKED_HOST = /(?:^|\.)(?:localhost|local|internal|intranet|lan|home|corp|localdomain|svc|arpa|invalid|test|example)$/iu;
 
-const unsafe = () => new AppError("site_blocked", "That address is not a public website, so Kely did not open it.", 422);
+const unsafe = () => new AppError("site_blocked", "That address is not a public website, so Kely did not open it. Check the spelling.", 422);
 
 /** Normalises what the owner typed into an https URL Kely may open; http is upgraded, anything else is refused. */
 export function siteUrl(value: string): URL {

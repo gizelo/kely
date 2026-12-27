@@ -2,6 +2,7 @@ import path from "node:path";
 import type { Browser, BrowserContext, Page, Route } from "@playwright/test";
 import { z } from "zod";
 import { AppError } from "../../errors";
+import { decode } from "../visual/sanitize";
 import { firstContent, openTags, replaceSpans, spans, stripTags } from "../scan";
 import { chromiumEnv, studioSiteRender } from "../env";
 import type { StyleProbe } from "./kit";
@@ -550,7 +551,8 @@ async function collect(start: URL, brandName: string, fetcher: SafeFetcher, brow
   }
 }
 
-const decodeEntities = (text: string) => text.replace(/&amp;/gu, "&").replace(/&quot;/gu, '"').replace(/&#0*39;|&apos;/gu, "'").replace(/&lt;/gu, "<").replace(/&gt;/gu, ">").replace(/&nbsp;/gu, " ");
+/** Page builders often escape twice ("&amp;#8211;"), so what the first pass leaves is decoded once more. */
+const decodeEntities = (text: string) => decode(decode(text));
 
 /** `<html lang>`, `og:site_name` and `<title>` from static HTML, for when the home page could not be rendered. */
 export function staticIdentity(html: string): Omit<SiteIdentity, "logoAlt"> {

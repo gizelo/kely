@@ -120,7 +120,7 @@ export function Creation({ post, brand, update, proceed }: PostStageProps & { pr
   const working = running || automatic || (update.busy && !reading && !illustration);
   const action = failed ? "Try again" : reading ? "Continue" : choosing ? "Use this post" : post.finalText ? "Design my post" : "Create my post";
   return (
-    <Workspace post={post} update={update} preview={<Materials post={post} brand={brand} working={working} caption={working ? undefined : choosing ? variant?.text : caption} />}>
+    <Workspace post={post} update={update} preview={<Materials post={post} brand={brand} working={working} caption={working ? undefined : (choosing ? variant?.text ?? "" : caption).replace(/\[NEEDS:[^\]]*\]/gu, "…")} />}>
       {working ? <p role="status">{post.status === "generating" || post.status === "questions_ready" ? "I’m writing your post." : "I’m putting the slides together."}</p> : <>
         {failed && <Problem small>{errorDetail(post.error) || "I couldn’t finish that step. Your work is saved."}</Problem>}
         {choosing && variants.length > 1 && <div className="post-options">

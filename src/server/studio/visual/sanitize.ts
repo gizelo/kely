@@ -257,7 +257,7 @@ const ENTITIES: Record<string, string> = {
   larr: "←", uarr: "↑", rarr: "→", darr: "↓", harr: "↔", check: "✓", cross: "✗", star: "☆", starf: "★", oelig: "œ", OElig: "Œ", scaron: "š", Scaron: "Š",
 };
 
-function decode(text: string): string {
+export function decode(text: string): string {
   return text.replace(/&(?:#x([0-9a-f]{1,6})|#([0-9]{1,7})|([a-z][a-z0-9]*));?/giu, (whole, hex?: string, decimal?: string, name?: string) => {
     if (name) return Object.hasOwn(ENTITIES, name) ? ENTITIES[name] : whole;
     const code = hex ? Number.parseInt(hex, 16) : Number(decimal);

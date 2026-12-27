@@ -70,7 +70,8 @@ export async function uploadPostImage(user: StudioUser, postId: string, request:
   const description = given || await describeUpload(user.id, postId, brand, prepared.bytes);
   const label = description || `${brand.name} photo`;
   const treatment: ImageTreatment = chosen?.success ? chosen.data : SCREEN_WORDS.test(description) || await looksLikeScreenshot(prepared.bytes) ? "screenshot" : "photo";
-  const asset = await createAsset(user.id, { postId, kind: "photo", contentType: prepared.contentType, bytes: prepared.bytes, meta: { width: prepared.width, height: prepared.height, label, labelBy: given ? "owner" : description ? "model" : undefined, source: "upload", treatment } });
+  const replyTo = post.status === "questions_ready" ? post.questions.find(question => !post.answers.some(answer => answer.questionId === question.id && (answer.skipped || answer.answer.trim())))?.id : undefined;
+  const asset = await createAsset(user.id, { postId, kind: "photo", contentType: prepared.contentType, bytes: prepared.bytes, meta: { width: prepared.width, height: prepared.height, label, labelBy: given ? "owner" : description ? "model" : undefined, source: "upload", treatment, ...(replyTo ? { replyTo } : {}) } });
   await appendEvent(user.id, { postId, type: "post_image_uploaded", payload: { assetId: asset.id, treatment, described: !given && Boolean(description), width: prepared.width, height: prepared.height } });
   return { asset, post: await postView(user.id, postId) };
 }

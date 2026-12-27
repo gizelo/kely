@@ -156,6 +156,9 @@ async function fillIllustrations(ownerId: string, postId: string, brand: Brand, 
   return { slides, made, dropped, costUsd };
 }
 
+/** "Café Alba: new hours" → "cafe-alba-new-hours"; empty when nothing survives in ASCII. */
+const fileSlug = (text: string) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/gu, "-").slice(0, 60).replace(/^-+|-+$/gu, "");
+
 export type ExportFile = { bytes: Buffer; contentType: string; filename: string };
 
 /** GET /api/studio/posts/:id/export?format=png|zip|pdf|caption[&slide=n]. Only a ready post exports; nothing here calls a model. */
@@ -163,7 +166,7 @@ export async function exportPost(user: StudioUser, postId: string, query: Export
   const post = await requirePost(user.id, postId);
   if (post.status !== "ready" || !post.slides || !post.finalText || !post.slides.assetIds.length) throw new AppError("invalid_state", "Render the slides before exporting.", 409);
   const plan = post.slides;
-  const base = `kely-${post.id.slice(0, 8)}`;
+  const base = fileSlug(`${(await requireBrand(user.id, post.brandId)).name} ${post.title ?? ""}`) || `kely-${post.id.slice(0, 8)}`;
   const caption = Buffer.from(`${post.finalText}\n`, "utf8");
   const slideBytes = async () => Promise.all(plan.assetIds.map(async id => (await readAssetBytes(user.id, id)).bytes));
   let file: ExportFile;

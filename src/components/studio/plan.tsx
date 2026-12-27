@@ -17,7 +17,11 @@ export function PlanProvider({ user, brand, pictures = [], children }: { user: S
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { if (open) ref.current?.showModal(); }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    ref.current?.showModal();
+    ref.current?.querySelector<HTMLElement>("input, section .k-btn")?.focus();
+  }, [open]);
   function close() { ref.current?.close(); setOpen(false); }
   async function join() {
     setBusy(true);
@@ -36,7 +40,7 @@ export function PlanProvider({ user, brand, pictures = [], children }: { user: S
           <section className="is-offer">
             {pictures.length > 0 && <div className="k-plan-photos" aria-hidden="true">{pictures.slice(0, 3).map(url => <img key={url} src={url} alt="" />)}</div>}
             <h2>{requested ? "You’re on the list" : `Keep creating for ${brand?.name ?? "your business"}`}</h2>
-            {requested ? <p>I’ll email you when membership opens. Your posts stay here, ready to copy and download.</p> : <>
+            {requested ? <p role="status">I’ll email you when membership opens. Your posts stay here, ready to copy and download.</p> : <>
               <p>You’ve used your free post and changes. Your work is saved and you can always download it.</p>
               <ul>{["New posts whenever you have news", "Your photos, style and feedback in every post", "Changes to captions and slides in chat"].map(line =>
                 <li key={line}><Icon name="check" size={18} />{line}</li>)}</ul>

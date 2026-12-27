@@ -540,6 +540,8 @@ export const assetMetaSchema = z.object({
   cutout: z.literal(true).optional(),
   /** Where a site image was found. */
   url: publicUrl.optional(),
+  /** The question this photo was sent in reply to, so the conversation can show it there. */
+  replyTo: line(20).optional(),
   /** Kept off slides; the data is kept and the owner can switch it back. */
   hidden: z.boolean().optional(),
   /** Who hid it: the owner, or the analysis because the picture is decorative (`hiddenReason` says why). */
@@ -750,7 +752,7 @@ export const chooseRequestSchema = z.object({ variantId: id, withPictures: z.boo
 export type ChooseRequest = z.infer<typeof chooseRequestSchema>;
 
 /** With `redraw` the slides stay on screen and are designed again from the new text in the background, while redesigns are left. */
-export const textRequestSchema = z.object({ text: required(10000), redraw: z.literal(true).optional() }).strict();
+export const textRequestSchema = z.object({ text: required(10000), redraw: z.literal(true).optional(), /** The caption the edit was made from; a different stored one refuses the save. */ was: z.string().max(10000).optional() }).strict();
 export type TextRequest = z.infer<typeof textRequestSchema>;
 
 export const renderRequestSchema = z.object({

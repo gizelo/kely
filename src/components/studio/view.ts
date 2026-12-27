@@ -166,7 +166,7 @@ export function normaliseSite(input: string): string | null {
   const withScheme = /^https?:\/\//iu.test(raw) ? raw : `https://${raw}`;
   try {
     const url = new URL(withScheme);
-    if (!/^https?:$/u.test(url.protocol) || !url.hostname.includes(".") || /\s/u.test(raw)) return null;
+    if (!/^https?:$/u.test(url.protocol) || !url.hostname.includes(".") || url.username || /\s/u.test(raw)) return null;
     return url.href.replace(/\/$/u, "");
   } catch {
     return null;

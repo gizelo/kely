@@ -26,7 +26,7 @@ const withSite = (path: string, site: string | null) => site ? `${path}?site=${e
 type Entry = "sign-up" | "sign-in" | "upgrade";
 type Errors = { email?: string; password?: string; form?: string; signIn?: boolean };
 
-export function EmailForm({ mode, site = null, brandId, onBusyChange }: { mode: Entry; site?: string | null; brandId?: string; onBusyChange?: (busy: boolean) => void }) {
+export function EmailForm({ mode, site = null, brandId, stay, onBusyChange }: { mode: Entry; stay?: boolean; site?: string | null; brandId?: string; onBusyChange?: (busy: boolean) => void }) {
   const signup = mode !== "sign-in";
   const upgrade = mode === "upgrade";
   const id = useId();
@@ -55,6 +55,7 @@ export function EmailForm({ mode, site = null, brandId, onBusyChange }: { mode: 
     try {
       if (upgrade) {
         await api.upgradeGuest({ email, password });
+        if (stay) return window.location.reload();
         window.location.assign(brandId ? `${postsPath(brandId)}&saved=1` : "/studio?saved=1");
         return;
       }
@@ -70,7 +71,7 @@ export function EmailForm({ mode, site = null, brandId, onBusyChange }: { mode: 
       const code = failure instanceof StudioRequestError ? failure.code : "";
       const status = failure instanceof StudioRequestError ? failure.status : 0;
       if (signup && /ALREADY_EXISTS/iu.test(code)) {
-        setErrors(upgrade ? { email: "That email is in use. Use another email to save this work separately, or open your existing account in another browser." }
+        setErrors(upgrade ? { email: "That email already has an account. Use another email to save this work, or sign in without it.", signIn: true }
           : { email: "There’s already an account for this email.", signIn: true });
         emailField.current?.focus();
       } else if (upgrade && (status === 401 || code === "GUEST_CHANGED")) {
@@ -126,7 +127,7 @@ export function EmailForm({ mode, site = null, brandId, onBusyChange }: { mode: 
   );
 }
 
-export function AccountScreen({ mode, site: siteParam, signupEnabled, guest = false }: { mode: "sign-up" | "sign-in"; site: string | null; signupEnabled: boolean; guest?: boolean }) {
+export function AccountScreen({ mode, site: siteParam, signupEnabled, guest = false, leavingWork = false }: { mode: "sign-up" | "sign-in"; site: string | null; signupEnabled: boolean; guest?: boolean; leavingWork?: boolean }) {
   const site = siteParam ? normaliseSite(siteParam) : null;
   const signup = mode === "sign-up";
   const closed = signup && !signupEnabled;
@@ -144,6 +145,7 @@ export function AccountScreen({ mode, site: siteParam, signupEnabled, guest = fa
           <h1>{closed ? "Sign up is closed" : signup ? "Create your account" : "Welcome back"}</h1>
           {closed ? <p>Already have an account? <Link href="/studio/sign-in">Sign in</Link> to open your workspace.</p> : <>
             <p>{signup ? (site ? `I’ll start by reading ${siteHost(site)}.` : "Save your posts, photos and business details in one place.") : "Sign in to pick up where you left off."}</p>
+            {leavingWork && <p>What you made as a guest won’t move to that account. To keep it, <Link href="/studio/sign-up">create a new account</Link> instead.</p>}
             <EmailForm mode={mode} site={site} />
           </>}
         </section>

@@ -34,6 +34,7 @@ function Account({ user, brand }: { user: ShellUser; brand?: BrandRef | null }) 
       {user.guest ? <>
         <p>Your work stays in this browser for 7 days after your last visit.</p>
         {user.canRegister && <Link href={brand ? `/studio/sign-up?brand=${brand.id}` : "/studio/sign-up"}><Icon name="user" size={18}/>Create an account</Link>}
+        {user.canRegister && <Link href="/studio/sign-in"><Icon name="leave" size={18}/>Sign in to another account</Link>}
       </> : <>
         <p>{user.email.endsWith(".invalid") ? user.name : user.email}</p>
         <Button variant="link" icon="leave" onClick={() => void signOut()}>Sign out</Button>

@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { isDesign, platformSchema } from "../../../shared/studio";
 import { api } from "../client";
 import { Icon, PLATFORM_ICON } from "../icons";
 import { PLATFORM_OPTIONS } from "../platform";
 import { Popover, Select } from "../select";
 import { BrandMark, Button, IconButton, Problem } from "../ui";
+import { useStored } from "../use-stored";
 import { gapsIn, type PostVM } from "../view";
 import { copyText, downloadFile, downloadsFor } from "./export";
 import type { PostStageProps } from "./post-screen";
@@ -17,9 +18,11 @@ function Modal({ label, close, children, busy, onStep }: {
   label: string; close: () => void; children: ReactNode; busy?: boolean; onStep?: (amount: number) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  // Closed before it leaves the page, the dialog gives the focus back to the button that opened it.
+  useLayoutEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
+    dialog.querySelector("textarea")?.focus();
     return () => dialog.close();
   }, []);
   return (
@@ -38,23 +41,24 @@ function Modal({ label, close, children, busy, onStep }: {
   );
 }
 
-function CaptionEditor({ post, update, close, saved }: Pick<PostStageProps, "post" | "update"> & { close: () => void; saved: () => void }) {
-  const [text, setText] = useState(post.finalText ?? "");
+function CaptionEditor({ post, update, text, setText, close, cancel, saved }: Pick<PostStageProps, "post" | "update"> & {
+  text: string; setText: (text: string) => void; close: () => void; cancel: () => void; saved: () => void;
+}) {
   const invalid = gapsIn(text).length > 0;
   const canSave = !update.busy && !invalid && text.trim() && text.trim() !== post.finalText;
   const save = async () => {
-    if (canSave && await update.run(() => api.updateText(post.id, text.trim()))) saved();
+    if (canSave && await update.run(() => api.updateText(post.id, text.trim(), post.finalText ?? undefined))) saved();
   };
   return (
     <Modal label="Edit caption" close={close} busy={update.busy}>
-      <textarea id="post-text" aria-label="Caption" readOnly={update.busy} maxLength={10000} value={text} autoFocus
+      <textarea id="post-text" aria-label="Caption" readOnly={update.busy} maxLength={10000} value={text}
         onChange={event => setText(event.target.value)} onKeyDown={event => {
           if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void save(); }
         }} />
       {invalid && <Problem small>Remove the missing detail before saving.</Problem>}
       {update.error && <Problem small>{update.error}</Problem>}
       <div className="post-dialog-actions">
-        <Button variant="link" disabled={update.busy} onClick={close}>Cancel</Button>
+        <Button variant="link" disabled={update.busy} onClick={cancel}>Cancel</Button>
         <Button busy={update.busy} disabled={!canSave} aria-label="Save caption only" onClick={() => void save()}>Save caption</Button>
       </div>
     </Modal>
@@ -98,10 +102,13 @@ type PreviewProps = PostStageProps & {
 };
 
 export function Preview({ post, brand, update, current, setPosition, onDownload, notify }: PreviewProps) {
-  const [channel, setChannel] = useState(post.platform);
+  const [picked, setPicked] = useStored(`kely:channel:${post.id}`);
+  const channel = platformSchema.safeParse(picked).data ?? post.platform;
   const [open, setOpen] = useState<"art" | "caption" | null>(null);
   const [exporting, setExporting] = useState(false);
   const caption = post.finalText ?? "";
+  // Closing the editor by accident keeps the words; a newer caption drops them.
+  const [edited, setEdited] = useState({ of: caption, text: caption });
   const count = post.slides!.assetIds.length;
   const { main, more, how } = downloadsFor({ ...post, platform: channel }, count);
   const ready = post.status === "ready" && caption && !gapsIn(caption).length && !update.busy;
@@ -123,7 +130,7 @@ export function Preview({ post, brand, update, current, setPosition, onDownload,
   return (
     <div className="post-preview" aria-busy={post.status === "rendering"}>
       <Select className="post-channel" label="Preview and download for" value={channel} options={channels}
-        onChange={value => setChannel(platformSchema.parse(value))} />
+        onChange={setPicked} />
       <article className="post-social">
         <div className="post-byline">
           <BrandMark brand={brand} size={32} />
@@ -153,7 +160,8 @@ export function Preview({ post, brand, update, current, setPosition, onDownload,
           : <Button busy={exporting} busyLabel="Preparing…" disabled>{main.label}</Button>}
       </div>
       {open === "art" && <Modal label="Full size" close={() => setOpen(null)} onStep={move}><Carousel {...carousel} /></Modal>}
-      {open === "caption" && <CaptionEditor post={post} update={update} close={() => setOpen(null)} saved={() => { setOpen(null); notify("Caption saved"); }} />}
+      {open === "caption" && <CaptionEditor post={post} update={update} text={edited.of === caption ? edited.text : caption} setText={text => setEdited({ of: caption, text })}
+        close={() => setOpen(null)} cancel={() => { setEdited({ of: caption, text: caption }); setOpen(null); }} saved={() => { setOpen(null); notify("Caption saved"); }} />}
     </div>
   );
 }

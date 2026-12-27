@@ -6,6 +6,7 @@ import { api, messageOf } from "../client";
 import { StudioShell, type ShellUser } from "../shell";
 import { useTabSignal } from "../tab-signal";
 import { usePolling } from "../use-polling";
+import { useStored } from "../use-stored";
 import { isSettled, titleOf, toPostVM, type BrandForPost, type PostVM } from "../view";
 import { Questions } from "./questions";
 import { Result } from "./edit";
@@ -21,13 +22,15 @@ export type PostStageProps = { post: PostVM; brand: BrandForPost; update: PostUp
 
 export function PostScreen({ user, initial, brand }: { user: ShellUser; initial: PostVM; brand: BrandForPost }) {
   const [post, setPost] = useState(initial);
-  const [proceed, setProceed] = useState(false);
+  const [going, setGoing] = useStored(`kely:going:${initial.id}`);
+  const proceed = going === "1";
+  const setProceed = useCallback((on: boolean) => setGoing(on ? "1" : ""), [setGoing]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const active = useRef(false);
   const runs = useRef(0);
 
-  // A history visit must not spend allowance. Only a new request can start the next step automatically.
+  // A history visit must not spend allowance. Only a request made in this tab goes on by itself, also after a reload.
   useEffect(() => {
     let left = false;
     const url = new URL(window.location.href);
@@ -42,7 +45,7 @@ export function PostScreen({ user, initial, brand }: { user: ShellUser; initial:
       window.history.replaceState(window.history.state, "", url);
     });
     return () => { left = true; };
-  }, [initial.id]);
+  }, [initial.id, setProceed]);
 
   const working = post.status === "generating" || post.status === "rendering";
   usePolling(working, () => api.getPost(post.id), value => {
@@ -75,7 +78,8 @@ export function PostScreen({ user, initial, brand }: { user: ShellUser; initial:
       active.current = false;
       setBusy(false);
     }
-  }, [initial.id]);
+  }, [initial.id, setProceed]);
+  useEffect(() => { if (proceed && post.status === "ready") setProceed(false); }, [proceed, post.status, setProceed]);
 
   const props = { post, brand, update: { busy, run, error } };
   const question = post.status === "questions_ready" ? post.questions.find(item => !isSettled(post, item)) : null;

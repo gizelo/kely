@@ -111,12 +111,12 @@
 .ob-section:last-of-type { border-bottom: 1px solid #e8dfd7; }
 .ob-section > summary {
   display: flex; align-items: center; gap: 12px; min-height: 58px; font-weight: 730; letter-spacing: -.018em;
-  font-size: 17px; cursor: pointer; padding: 10px 4px; list-style: none;
+  font-size: 17px; cursor: pointer; padding: 10px 0; list-style: none;
 }
 .ob-section > summary::-webkit-details-marker { display: none; }
 .ob-section > summary > svg:last-child { margin-left: auto; }
 .ob-section[open] > summary > svg:last-child { transform: rotate(180deg); }
-.ob-section > div { display: grid; min-width: 0; grid-template-columns: minmax(0,1fr); gap: 20px; padding: 6px 4px 24px; }
+.ob-section > div { display: grid; min-width: 0; grid-template-columns: minmax(0,1fr); gap: 20px; padding: 6px 0 24px; }
 .ob-section .k-sec, .ob-section .k-board { padding-top: 0; gap: 16px; grid-template-columns: minmax(0,1fr); }
 .ob-section .k-board { grid-template-columns: repeat(12,minmax(0,1fr)); }
 .ob-section .k-quote { font-size: 17px; border-left: 3px solid var(--accent); }
@@ -128,6 +128,10 @@
 .ob-section .k-facts-side a { min-width: 0; }
 .ob-section .k-images .k-add { min-height: 110px; height: 100%; border-radius: 16px; white-space: normal; }
 .ob-section .k-logo-stage, .ob-section .k-swatch { height: 122px; }
+.ob-section .k-logo-stage, .ob-section .k-site { border-radius: 16px; }
+.ob-section .k-site { border-width: 1px; }
+.ob-section .k-palette > :first-child .k-swatch { border-radius: 16px 6px 6px 16px; }
+.ob-section .k-palette > :last-child .k-swatch { border-radius: 6px 16px 16px 6px; }
 .ob-section .k-seg { flex-wrap: wrap; }
 .ob-section .k-chip { font-size: 15px; min-height: 40px; }
 .ob-save {
@@ -148,7 +152,12 @@
   .ob-language { flex-wrap: wrap; }
   .ob-main .k-grid-2, .ob-main .k-pair { grid-template-columns: minmax(0,1fr); }
   .ob-section .k-images, .ob-section .k-palette { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .ob-section .k-palette > :nth-child(n) .k-swatch { border-radius: 14px; }
   .ob-section .k-chip { white-space: normal; }
+  .ob-section .k-seg { flex-wrap: nowrap; }
+  .ob-section .k-seg .k-chip { padding-inline: 11px; font-size: 14px; }
+  .ob-section .k-facts-side { width: 100%; justify-content: space-between; }
+  .ob-result button { min-height: 44px; }
   .ob-site { margin-top: 22px; }
   .ob-save > p { width: 100%; }
 }

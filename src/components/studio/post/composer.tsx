@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api, PHOTO_TYPES, UPLOAD_LIMIT_BYTES } from "../client";
+import { api, isReadablePhoto, PHOTO_TYPES, UPLOAD_LIMIT_BYTES } from "../client";
 import { Icon } from "../icons";
 import { GrowingText, IconButton, Problem } from "../ui";
 
@@ -28,10 +28,16 @@ export function Composer({ postId, busy, onSend, label, action, limit, draft, se
     return () => URL.revokeObjectURL(url);
   }, [file]);
 
-  function pick(next: File | undefined) {
+  // Each question brings its own field; a keyboard user goes on typing in it. On a phone this would open the keyboard.
+  const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (document.activeElement === document.body && matchMedia("(pointer: fine)").matches) field.current?.focus({ preventScroll: true });
+  }, []);
+
+  async function pick(next: File | undefined) {
     if (!next || busy || !allowPhoto) return;
-    if (!PHOTO_TYPES.split(",").includes(next.type) || next.size > UPLOAD_LIMIT_BYTES || !next.size) {
-      return setError("Choose a PNG, JPEG or WebP image up to 10 MB.");
+    if (!PHOTO_TYPES.split(",").includes(next.type) || next.size > UPLOAD_LIMIT_BYTES || !await isReadablePhoto(next)) {
+      return setError("I can’t open that file. Choose a PNG, JPEG or WebP image up to 10 MB.");
     }
     setError("");
     uploaded.current = null;
@@ -65,7 +71,7 @@ export function Composer({ postId, busy, onSend, label, action, limit, draft, se
       {hint}
       {error && <Problem small>{error}</Problem>}
       <form className="post-field" onSubmit={event => { event.preventDefault(); void send(); }}
-        onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); pick(event.dataTransfer.files[0]); }}>
+        onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); void pick(event.dataTransfer.files[0]); }}>
         {lead && <p className="post-lead" id="post-lead">{lead}…</p>}
         {file && !sent && <div className="post-attachment">
           {preview && <img src={preview} alt="Attached photo" />}
@@ -74,11 +80,11 @@ export function Composer({ postId, busy, onSend, label, action, limit, draft, se
         </div>}
         <div>
           {allowPhoto && <>
-            <input ref={input} hidden type="file" accept={PHOTO_TYPES} onChange={event => { pick(event.target.files?.[0]); event.target.value = ""; }} />
+            <input ref={input} hidden type="file" accept={PHOTO_TYPES} onChange={event => { void pick(event.target.files?.[0]); event.target.value = ""; }} />
             <IconButton icon="plus" label="Add a photo" disabled={busy} onClick={() => input.current?.click()} />
           </>}
-          <GrowingText placeholder={lead ? "Finish the sentence…" : `${label}…`} aria-label={label} aria-describedby={lead ? "post-lead" : undefined} value={sent ? "" : draft} maxLength={limit} readOnly={busy}
-            onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); pick(event.clipboardData.files[0]); } }}
+          <GrowingText fieldRef={field} placeholder={lead ? "Finish the sentence…" : `${label}…`} aria-label={label} aria-describedby={lead ? "post-lead" : undefined} value={sent ? "" : draft} maxLength={limit} readOnly={busy}
+            onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); void pick(event.clipboardData.files[0]); } }}
             onChange={event => { setDraft(event.target.value); setError(""); }}
             onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
           <button type="submit" className="post-send" disabled={busy || empty} title={action} aria-label={action}>

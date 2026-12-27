@@ -23,7 +23,7 @@ function postStyleLine(style: PostStyle, currentLook: LookId): string {
   const use = decisions.lookApplied
     ? `New slides use the ${LOOK_NAMES[decisions.look]} look and ${PICTURES[decisions.illustration]}.`
     : `You chose the ${LOOK_NAMES[currentLook]} look, so Kely kept it; pictures follow your posts: ${PICTURES[decisions.illustration]}.`;
-  return `Your posts: ${seen}. ${use}${decisions.colorsApplied ? " Colours taken from your posts, because your site gave none." : ""}`;
+  return `Your posts: ${seen}. ${use}${decisions.colorsApplied ? " Colors taken from your posts, because your site gave none." : ""}`;
 }
 
 type Phase = { kind: "idle" } | { kind: "uploading"; at: number; of: number } | { kind: "reading" } | { kind: "failed" };

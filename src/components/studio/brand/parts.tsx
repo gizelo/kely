@@ -128,9 +128,9 @@ export function BrandBoard({ brand, assets, onColor, disabled, logoAction, color
         {logoAction}
       </div>
       <div className="k-tile is-colours">
-        <h2>Colours</h2>
+        <h2>Colors</h2>
         <Palette kit={kit} onChange={onColor} disabled={disabled} />
-        {origin?.colors === "default" && <p className="k-small">{host ? `I couldn't find colours on ${host}, so slides start in neutral ones.` : "Slides start in neutral colours."}</p>}
+        {origin?.colors === "default" && <p className="k-small">{host ? `I couldn't find colors on ${host}, so slides start in neutral ones.` : "Slides start in neutral colours."}</p>}
         {colorAction}
       </div>
       {page && (

@@ -37,8 +37,8 @@ export function GuestSignup({ brandId, brandName, onBack, form = false, dialog, 
       {!dialog && (onBack ? <Button variant="link" icon="back" onClick={onBack} disabled={busy}>Back to post</Button> :
         <Link className="k-link" href={brandId ? postsPath(brandId) : "/studio"} aria-disabled={busy} onClick={event => { if (busy) event.preventDefault(); }}><Icon name="back" size={18} />Back to workspace</Link>)}
       {onBack ? <h2>{dialog ? "Save your work" : "Save your first post"}</h2> : <h1>Save your workspace</h1>}
-      <p>{dialog ? "You’ve used your free allowance. Create an account to keep your work and explore membership." : memory}</p>
-      <EmailForm mode="upgrade" brandId={brandId} onBusyChange={value => { setBusy(value); onBusyChange?.(value); }} />
+      <p>{dialog ? "You’ve used your free post and changes. Create an account to keep this work. New posts and changes come with membership, which isn’t open yet." : memory}</p>
+      <EmailForm mode="upgrade" stay={dialog} brandId={brandId} onBusyChange={value => { setBusy(value); onBusyChange?.(value); }} />
       {dialog && <Button variant="link" onClick={onBack} disabled={busy}>Back to my work</Button>}
     </section>
   );

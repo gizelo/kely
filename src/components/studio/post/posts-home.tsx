@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PLATFORMS, type Platform } from "../../../shared/studio";
-import { api, messageOf, StudioRequestError, PHOTO_TYPES, UPLOAD_LIMIT_BYTES } from "../client";
+import { api, isReadablePhoto, messageOf, StudioRequestError, PHOTO_TYPES, UPLOAD_LIMIT_BYTES } from "../client";
 import { Icon, PLATFORM_ICON, type IconName } from "../icons";
 import { channelFor } from "../platform";
 import { usePlan } from "../plan";
@@ -53,13 +53,13 @@ export function NewPost({ brand, topics, withPictures, lastPlatform, posts, empt
     try { if (text) sessionStorage.setItem(key, text); else sessionStorage.removeItem(key); } catch { /* In-memory only. */ }
   }
 
-  function pick(next: File | undefined) {
+  async function pick(next: File | undefined) {
     setFileError("");
     if (!next) return;
     if (!PHOTO_TYPES.split(",").includes(next.type)) return setFileError(`${next.name} isn't a picture Kely can use. Add a PNG, JPEG or WebP file up to 10 MB.`);
     if (next.size > UPLOAD_LIMIT_BYTES) return setFileError(`${next.name} is larger than 10 MB.`);
+    if (!await isReadablePhoto(next)) return setFileError(`${next.name} is damaged or isn’t really a picture. Try another file.`);
     setFile(next);
-
   }
 
   async function askQuestions(postId: string) {
@@ -113,18 +113,20 @@ export function NewPost({ brand, topics, withPictures, lastPlatform, posts, empt
 
   const say = (text: string) => { setIdea(text); saveDraft(text); setError(""); };
   const locked = queued || Boolean(busy) || Boolean(stranded);
+  // Once the post exists its words are saved, but a photo that failed can still be replaced.
+  const fixed = queued || Boolean(busy);
   const ideas = [...new Set(open)].slice(0, 3);
   return (
     <>
       <section aria-label="New post">
         {heading === undefined ? <h1>What’s new at {brand.name}?</h1> : heading}
-        <div className="butter-input" onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); if (!locked) pick(event.dataTransfer.files[0]); }}>
+        <div className="butter-input" onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); if (!fixed) void pick(event.dataTransfer.files[0]); }}>
           <textarea id="idea" aria-label="What the post says" value={idea} placeholder="Tell me what’s happening, or drop a photo here…"
             disabled={locked} maxLength={MAX_IDEA} onChange={event => say(event.target.value)}
             onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void start(); } }} />
           <div className="k-tools">
-            <IconButton icon="plus" label="Add a photo" disabled={locked} onClick={() => picker.current?.click()} />
-            <input ref={picker} type="file" hidden accept={PHOTO_TYPES} onChange={event => { pick(event.target.files?.[0]); event.target.value = ""; }} />
+            <IconButton icon="plus" label={stranded ? "Choose another photo" : "Add a photo"} disabled={fixed} onClick={() => picker.current?.click()} />
+            <input ref={picker} type="file" hidden accept={PHOTO_TYPES} onChange={event => { void pick(event.target.files?.[0]); event.target.value = ""; }} />
             {file && <span className="k-chip k-file">{preview && <img src={preview} alt="" />}<span>{file.name}</span>
               <IconButton icon="x" label="Remove photo" disabled={locked} onClick={() => setFile(null)} /></span>}
             <span className="k-space" />
