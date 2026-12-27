@@ -77,6 +77,8 @@ test("email collisions keep both accounts intact and simultaneous saves create o
   assert.notEqual((await viewer(first))!.user.id, ownerId);
   assert.equal((await viewer(guest))!.user.isAnonymous, true);
   assert.equal((await post("sign-in/email", guest, input)).status, 409);
+  const left = await post("sign-in/email", guest, { ...input, leaveGuest: true });
+  assert.equal((await viewer(cookieOf(left)))!.user.id, (await viewer(first))!.user.id);
   assert.equal((await post("sign-up/email", guest, { ...credentials(), name: "Buyer" })).status, 409);
   const saves = await Promise.all([post("upgrade-guest", guest, credentials()), post("upgrade-guest", guest, credentials())]);
   assert.equal(saves.filter(result => result.ok).length, 1);

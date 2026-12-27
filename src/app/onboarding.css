@@ -157,7 +157,7 @@
   .ob-section .k-seg { flex-wrap: nowrap; }
   .ob-section .k-seg .k-chip { padding-inline: 11px; font-size: 14px; }
   .ob-section .k-facts-side { width: 100%; justify-content: space-between; }
-  .ob-result button { min-height: 44px; }
+  .ob-result :is(button, a) { display: block; padding-block: 9px; }
   .ob-site { margin-top: 22px; }
   .ob-save > p { width: 100%; }
 }

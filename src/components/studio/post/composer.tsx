@@ -34,6 +34,10 @@ export function Composer({ postId, busy, onSend, label, action, limit, draft, se
     if (document.activeElement === document.body && matchMedia("(pointer: fine)").matches) field.current?.focus({ preventScroll: true });
   }, []);
 
+  // In one column a hint makes the reply taller than the space under the preview, which would push the field off the screen.
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => { if (hint) form.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [Boolean(hint)]);
+
   async function pick(next: File | undefined) {
     if (!next || busy || !allowPhoto) return;
     if (!PHOTO_TYPES.split(",").includes(next.type) || next.size > UPLOAD_LIMIT_BYTES || !await isReadablePhoto(next)) {
@@ -70,7 +74,7 @@ export function Composer({ postId, busy, onSend, label, action, limit, draft, se
     <div className="post-compose">
       {hint}
       {error && <Problem small>{error}</Problem>}
-      <form className="post-field" onSubmit={event => { event.preventDefault(); void send(); }}
+      <form ref={form} className="post-field" onSubmit={event => { event.preventDefault(); void send(); }}
         onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); void pick(event.dataTransfer.files[0]); }}>
         {lead && <p className="post-lead" id="post-lead">{lead}…</p>}
         {file && !sent && <div className="post-attachment">

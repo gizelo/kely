@@ -220,7 +220,7 @@ export async function chooseVariant(user: StudioUser, postId: string, input: Cho
 export async function updateFinalText(user: StudioUser, postId: string, input: TextRequest): Promise<PostResponse> {
   const post = await requirePost(user.id, postId);
   if (!post.chosenVariantId) throw new AppError("invalid_state", "Choose a variant before editing the text.", 409);
-  if (input.was !== undefined && input.was !== post.finalText) throw new AppError("post_changed", "The caption changed in another window. Copy your text, then reload the page.", 409);
+  if (input.was !== undefined && input.was !== post.finalText) throw new AppError("post_changed", "The caption changed in another window. Your text is still here; save again to use it instead.", 409);
   const from = startableFrom(post, ["text_final", "ready"], "render");
   const variant = await getVariant(user.id, postId, post.chosenVariantId);
   const redraw = input.redraw === true && gapsIn(input.text).length === 0 && (await slideChangesLeft(user.id, postId)).redesigns > 0;

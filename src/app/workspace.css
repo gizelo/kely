@@ -69,6 +69,8 @@
 .post-stack img:nth-child(2) { width: min(37%, 40dvh); transform: rotate(-3deg); margin-left: -5%; }
 .post-stack img:nth-child(3) { width: min(46%, 48dvh); transform: rotate(6deg); margin-left: -5%; }
 .post-materials:has(.post-stack img:only-child) { width: fit-content; }
+.post-stack:has(> :last-child:nth-child(2)) { justify-content: center; }
+.post-materials:has(.post-stack > :last-child:nth-child(2)) h2 { text-align: center; }
 .post-stack img:only-child { width: min(30vw, 48dvh); transform: rotate(-3deg); }
 .post-paper { width: min(100%, 400px); padding: 20px 22px 26px; border-radius: 22px; background: white; box-shadow: var(--float); transform: rotate(-1.5deg); }
 .post-paper strong { display: block; margin: 20px 0 6px; font-size: 1.35em; font-weight: 800; line-height: 1.25; letter-spacing: -.03em; overflow-wrap: anywhere; }
@@ -159,6 +161,7 @@
   .post-canned { margin: 12px 0 0; }
   .post-log { overflow: visible; padding: 20px 0; gap: 18px; }
   .post-signup { overflow: visible; padding: 26px 0; }
+  .post-field { scroll-margin-bottom: 14px; }
   .post-compose-slot:not([hidden]) { position: sticky; bottom: 0; margin: auto -16px 0; padding: 20px 12px max(12px, env(safe-area-inset-bottom)); background: linear-gradient(transparent, var(--ground) 16px); }
   .post-dialog > div { padding: 16px 16px 18px; }
   .post-dialog.is-image { width: min(100vw, (100dvh - 128px) * .8); }

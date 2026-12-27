@@ -26,7 +26,7 @@ const withSite = (path: string, site: string | null) => site ? `${path}?site=${e
 type Entry = "sign-up" | "sign-in" | "upgrade";
 type Errors = { email?: string; password?: string; form?: string; signIn?: boolean };
 
-export function EmailForm({ mode, site = null, brandId, stay, onBusyChange }: { mode: Entry; stay?: boolean; site?: string | null; brandId?: string; onBusyChange?: (busy: boolean) => void }) {
+export function EmailForm({ mode, site = null, brandId, stay, leaveGuest, onBusyChange }: { mode: Entry; stay?: boolean; leaveGuest?: boolean; site?: string | null; brandId?: string; onBusyChange?: (busy: boolean) => void }) {
   const signup = mode !== "sign-in";
   const upgrade = mode === "upgrade";
   const id = useId();
@@ -55,12 +55,13 @@ export function EmailForm({ mode, site = null, brandId, stay, onBusyChange }: { 
     try {
       if (upgrade) {
         await api.upgradeGuest({ email, password });
-        if (stay) return window.location.reload();
+        // A request typed for a post is waiting there.
+        if (stay && window.location.pathname.startsWith("/studio/post/")) return window.location.reload();
         window.location.assign(brandId ? `${postsPath(brandId)}&saved=1` : "/studio?saved=1");
         return;
       }
       if (!signup) {
-        await api.signIn({ email, password });
+        await api.signIn({ email, password, leaveGuest: leaveGuest || undefined });
         window.location.assign(site ? withSite("/studio/brand/new", site) : "/studio");
         return;
       }
@@ -146,7 +147,7 @@ export function AccountScreen({ mode, site: siteParam, signupEnabled, guest = fa
           {closed ? <p>Already have an account? <Link href="/studio/sign-in">Sign in</Link> to open your workspace.</p> : <>
             <p>{signup ? (site ? `I’ll start by reading ${siteHost(site)}.` : "Save your posts, photos and business details in one place.") : "Sign in to pick up where you left off."}</p>
             {leavingWork && <p>What you made as a guest won’t move to that account. To keep it, <Link href="/studio/sign-up">create a new account</Link> instead.</p>}
-            <EmailForm mode={mode} site={site} />
+            <EmailForm mode={mode} site={site} leaveGuest={leavingWork} />
           </>}
         </section>
       </main>

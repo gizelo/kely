@@ -1,6 +1,6 @@
 import type {
-  AnalyzeBrandRequest, AnotherVersionRequest, Answer, Asset, AssetResponse, Brand, BrandResponse, BrandListResponse, CreateBrandRequest, CreatePostRequest, ExportFormat,
-  IllustrationQuote, IllustrationRequest, PostJob, PostListResponse, PostStyle, PostResponse, RenderRequest, UpdateAssetRequest, UpdateBrandRequest,
+  AnalyzeBrandRequest, Answer, Asset, AssetResponse, Brand, BrandResponse, BrandListResponse, CreateBrandRequest, CreatePostRequest, ExportFormat,
+  IllustrationQuote, IllustrationRequest, PostListResponse, PostStyle, PostResponse, RenderRequest, UpdateAssetRequest, UpdateBrandRequest,
 } from "../../shared/studio";
 
 /** GET/POST brands/:id/references and POST brands/:id/post-style. */
@@ -52,7 +52,7 @@ export const api = {
   requestAccess: () => send<unknown>("POST", studio("membership"), {}),
   upgradeGuest: (input: {email: string; password: string}) => send<unknown>("POST", "/api/auth/upgrade-guest", input),
   signUp: (input: { name: string; email: string; password: string }) => send<unknown>("POST", "/api/auth/sign-up/email", input),
-  signIn: (input: { email: string; password: string }) => send<unknown>("POST", "/api/auth/sign-in/email", input),
+  signIn: (input: { email: string; password: string; leaveGuest?: true }) => send<unknown>("POST", "/api/auth/sign-in/email", input),
   signInWithCode: (code: string) => send<unknown>("POST", "/api/auth/sign-in/code", { code }),
   signOut: () => send<unknown>("POST", "/api/auth/sign-out", {}),
   /** Starts a guest account bound to this browser; a visitor who already has a session keeps it. */
@@ -72,10 +72,8 @@ export const api = {
   listPosts: (brandId: string) => send<PostListResponse>("GET", studio(`posts?${new URLSearchParams({ brandId })}`)),
   createPost: (input: CreatePostRequest) => send<PostResponse>("POST", studio("posts"), input),
   getPost: (postId: string) => send<PostResponse>("GET", studio(`posts/${postId}`)),
-  updatePost: (postId: string, job: PostJob) => send<PostResponse>("PATCH", studio(`posts/${postId}`), { job }),
   prepareQuestions: (postId: string) => send<PostResponse>("POST", studio(`posts/${postId}/questions`), {}),
   swapQuestion: (postId: string, questionId: string) => send<PostResponse>("POST", studio(`posts/${postId}/questions/${questionId}/swap`), {}),
-  anotherVersion: (postId: string, input: AnotherVersionRequest = {}) => send<PostResponse>("POST", studio(`posts/${postId}/variants`), input),
   saveAnswers: (postId: string, answers: Answer[]) => send<PostResponse>("POST", studio(`posts/${postId}/answers`), { answers }),
   generate: (postId: string) => send<PostResponse>("POST", studio(`posts/${postId}/generate`), {}),
   choose: (postId: string, variantId: string, withPictures: boolean) => send<PostResponse>("POST", studio(`posts/${postId}/choose`), { variantId, withPictures }),

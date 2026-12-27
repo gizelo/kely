@@ -107,8 +107,12 @@ export function Preview({ post, brand, update, current, setPosition, onDownload,
   const [open, setOpen] = useState<"art" | "caption" | null>(null);
   const [exporting, setExporting] = useState(false);
   const caption = post.finalText ?? "";
-  // Closing the editor by accident keeps the words; a newer caption drops them.
-  const [edited, setEdited] = useState({ of: caption, text: caption });
+  // Closing the editor by accident keeps the words. They are dropped on the next opening if the caption has changed since.
+  const [edited, setEdited] = useState<{ of: string; text: string } | null>(null);
+  const editCaption = () => {
+    if (edited?.of !== caption) setEdited(null);
+    setOpen("caption");
+  };
   const count = post.slides!.assetIds.length;
   const { main, more, how } = downloadsFor({ ...post, platform: channel }, count);
   const ready = post.status === "ready" && caption && !gapsIn(caption).length && !update.busy;
@@ -147,21 +151,21 @@ export function Preview({ post, brand, update, current, setPosition, onDownload,
         {count > 1 && <div className="post-dots" aria-hidden="true">
           {post.slides!.assetIds.map((id, index) => <i key={id} className={index === current ? "is-current" : ""} />)}
         </div>}
-        <button className="post-caption" type="button" disabled={!ready} aria-label="Edit caption" title="Read or edit the caption" onClick={() => setOpen("caption")}>
+        <button className="post-caption" type="button" disabled={!ready} aria-label="Edit caption" title="Read or edit the caption" onClick={editCaption}>
           <span>{caption.replace(/\s+/gu, " ")}</span><Icon name="pen" size={17} />
         </button>
       </article>
       <div className="post-deliver">
         <Button variant="plain" disabled={!ready} onClick={async () => {
           if (await copyText(caption)) notify("Caption copied");
-          else { setOpen("caption"); notify("Select the caption to copy it."); }
+          else { editCaption(); notify("Select the caption to copy it."); }
         }}>Copy caption</Button>
         {ready && !exporting ? <a className="k-btn" href={main.href} download title={how} onClick={download}>{main.label}</a>
           : <Button busy={exporting} busyLabel="Preparing…" disabled>{main.label}</Button>}
       </div>
       {open === "art" && <Modal label="Full size" close={() => setOpen(null)} onStep={move}><Carousel {...carousel} /></Modal>}
-      {open === "caption" && <CaptionEditor post={post} update={update} text={edited.of === caption ? edited.text : caption} setText={text => setEdited({ of: caption, text })}
-        close={() => setOpen(null)} cancel={() => { setEdited({ of: caption, text: caption }); setOpen(null); }} saved={() => { setOpen(null); notify("Caption saved"); }} />}
+      {open === "caption" && <CaptionEditor post={post} update={update} text={edited?.text ?? caption} setText={text => setEdited({ of: caption, text })}
+        close={() => setOpen(null)} cancel={() => { setEdited(null); setOpen(null); }} saved={() => { setEdited(null); setOpen(null); notify("Caption saved"); }} />}
     </div>
   );
 }

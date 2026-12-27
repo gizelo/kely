@@ -1,4 +1,4 @@
-import { brandStyle, gapsIn as sharedGaps, isAnswered, isDesign, type Angle, type Asset, type Brand, type BrandFact, type BrandView, type BrandStyle, type CritiqueSpan, type Draft, type ListedPost, type Post, type PostView, type Question, type Variant } from "../../shared/studio";
+import { brandStyle, gapsIn as sharedGaps, isAnswered, type Angle, type Asset, type Brand, type BrandFact, type BrandView, type BrandStyle, type CritiqueSpan, type Draft, type ListedPost, type Post, type PostView, type Question, type Variant } from "../../shared/studio";
 
 /**
  * What the screens use from a post. Pages map the server view into this shape before it reaches the browser, so the
@@ -52,12 +52,6 @@ export function toBrandVM(brand: BrandView): BrandVM {
   return { ...rest, exampleCount: examples.length, voiceSample: sample ? firstSentences(sample, 220) : null };
 }
 
-/** Whether any slide shows a photo or a graphic. For a designed set only the server knows, since the markup stays there. */
-export function showsPictures(slides: PostVM["slides"]): boolean {
-  if (!slides) return false;
-  return isDesign(slides) ? slides.pictures === true : slides.slides.some(slide => slide.image);
-}
-
 // ---------- Text ----------
 
 export function firstSentences(text: string, max: number): string {
@@ -75,7 +69,6 @@ export function postTitle(idea: string): string {
   const first = idea.replace(/\s+/gu, " ").trim().split(/(?<=[.!?])\s|:\s|\s[—–]\s/u)[0] ?? idea;
   return first.length <= 64 ? first.replace(/[.:]$/u, "") : `${first.slice(0, first.lastIndexOf(" ", 62) > 20 ? first.lastIndexOf(" ", 62) : 62)}…`;
 }
-
 
 export type Gap = { token: string; ask: string };
 export const gapsIn = (text: string): Gap[] => sharedGaps(text).map(gap => ({ token: gap.token, ask: gap.ask || "a detail only you know" }));
@@ -98,46 +91,13 @@ export function fillGap(text: string, token: string, value: string): string {
   return next.replace(/[ \t]{2,}/gu, " ").replace(/ +([,.;:!?])/gu, "$1").replace(/\(\s*\)/gu, "").replace(/[ \t]+\n/gu, "\n");
 }
 
-export const paragraphs = (text: string) => text.split(/\n{2,}|\n(?=\S)/u).map(part => part.trim()).filter(Boolean);
-
 // ---------- Questions ----------
 
 /** Answered or skipped: Kely has no reason to ask it again. */
 export const isSettled = (post: Pick<Post, "answers">, question: Pick<Question, "id">) => isAnswered(post, question) || post.answers.some(answer => answer.questionId === question.id && answer.skipped);
-export const answerText = (post: Pick<Post, "answers">, questionId: string) => post.answers.find(answer => answer.questionId === questionId)?.answer ?? "";
 /** The whole sentence the owner finished: the question's opening and the answer after it. */
 export const finishedSentence = (question: Pick<Question, "opening">, answer: string) => (question.opening ? `${question.opening} ${answer}` : answer);
 export const answeredCount = (post: Pick<Post, "questions" | "answers">) => post.questions.filter(question => isAnswered(post, question)).length;
-
-// ---------- Variants ----------
-
-export type SourceRef = { ref: string; title: string; quote: string; href?: string };
-
-const hostPath = (url: string) => {
-  try { const parsed = new URL(url); return `${parsed.hostname.replace(/^www\./u, "")}${parsed.pathname === "/" ? "" : parsed.pathname}`; } catch { return url; }
-};
-
-/** Where a reference in a draft comes from: the idea itself, one of the owner's answers or a fact quoted from the site. */
-export function sourceOf(ref: string, post: Pick<Post, "idea" | "questions" | "answers">, facts: BrandFact[]): SourceRef | null {
-  if (ref === "I0") return { ref, title: "Your idea", quote: post.idea };
-  if (ref.startsWith("I")) {
-    const questionId = `Q${ref.slice(1)}`;
-    const index = post.questions.findIndex(question => question.id === questionId);
-    const answer = answerText(post, questionId);
-    if (index < 0 || !answer) return null;
-    return { ref, title: `Your answer ${index + 1}`, quote: finishedSentence(post.questions[index], answer) };
-  }
-  const fact = facts.find(item => item.id === ref);
-  if (!fact) return null;
-  if (fact.source === "user") return { ref, title: "What you told Kely", quote: fact.claim };
-  return { ref, title: `From ${hostPath(fact.url)}`, quote: fact.quote, href: fact.url };
-}
-
-/** The angle's own reference first, then every other reference the draft used, each once. */
-export function sourcesOf(variant: VariantVM, post: Pick<Post, "idea" | "questions" | "answers">, facts: BrandFact[]): SourceRef[] {
-  const refs = [variant.angle.ref_id, ...variant.draft.used_refs.filter(ref => ref !== variant.angle.ref_id)];
-  return [...new Set(refs)].flatMap(ref => sourceOf(ref, post, facts) ?? []).slice(0, 5);
-}
 
 // ---------- Statuses ----------
 
@@ -176,13 +136,6 @@ export function normaliseSite(input: string): string | null {
 export const siteHost = (site: string) => {
   try { return new URL(site).hostname.replace(/^www\./u, ""); } catch { return site; }
 };
-
-/** A working name until the brand check: "fieldnote.app" → "Fieldnote", "my-shop.co.uk" → "My shop". */
-export function nameFromSite(site: string): string {
-  const label = siteHost(site).split(".")[0] ?? "";
-  const words = label.replace(/[-_]+/gu, " ").trim();
-  return words ? `${words[0].toUpperCase()}${words.slice(1)}`.slice(0, 100) : "My brand";
-}
 
 export { linesToFacts, MAX_FACTS, MIN_FACTS, sentenceLines } from "../../shared/studio";
 

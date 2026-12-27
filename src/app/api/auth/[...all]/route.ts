@@ -94,6 +94,7 @@ export async function POST(request: Request) {
   try {
     const body = await readSmallBody(request);
     if (body === null) return tooLarge();
+    let forwarded = body;
     if (isEmail || isUpgrade) {
       let input;
       try { input = JSON.parse(body); } catch { return Response.json({ message: "Check your sign-in details." }, { status: 400 }); }
@@ -101,11 +102,14 @@ export async function POST(request: Request) {
       await enforceRateLimit(accessRateKey("sign-in", input.email), 10);
       await enforceRateLimit(clientRateKey("sign-in", request), 30);
       await enforceRateLimit("sign-in-global", 300);
-      if (isEmail && (await auth.api.getSession({ headers: request.headers }))?.user.isAnonymous) {
+      // `leaveGuest` is the visitor’s own choice on the sign-in page, which says the guest work stays behind.
+      const { leaveGuest, ...fields } = input;
+      forwarded = JSON.stringify(fields);
+      if (isEmail && (isSignUp || leaveGuest !== true) && (await auth.api.getSession({ headers: request.headers }))?.user.isAnonymous) {
         return Response.json({ code: "SAVE_GUEST_FIRST", message: "Save this guest workspace before switching accounts." }, { status: 409 });
       }
     }
-    return handlers.POST(replay(request, body));
+    return handlers.POST(replay(request, forwarded));
   } catch (error) {
     return failure(error);
   }
