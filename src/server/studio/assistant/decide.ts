@@ -7,7 +7,7 @@ import { readAssetBytes } from "../store";
 import { cannedDecision } from "./canned";
 import { ASSISTANT_PROMPT, decisionSchema, type Action, type Decision } from "./prompts";
 import { slideWords } from "./slides";
-import { isFound, isOwn, ownerWords, talkOf, type State } from "./state";
+import { isFound, isOwn, isUnconfirmed, languageOf, ownerWords, talkOf, type State } from "./state";
 
 export type Step = { action: Action; result: string };
 
@@ -49,13 +49,13 @@ async function conversation(state: State): Promise<string> {
     const { card } = message;
     const shown = !card ? "" : card.kind === "options" ? ` [offered: ${card.options.map(option => option.label).join(" | ")}]` : "chosen" in card && card.chosen ? ` [card ${card.kind}: ${card.chosen}]` : ` [card ${card.kind}${card.kind === "change" && card.undone ? ", undone" : ""}]`;
     const where = typeof message.context.slide === "number" && state.post.slides ? ` (looking at picture ${message.context.slide + 1})` : "";
-    return `${isOwn(message) ? "Owner" : "You"}${where}: ${fence(message.text) || "(no words)"}${sent ? ` [sent ${sent}]` : ""}${shown}`;
+    return `${isOwn(message) ? "Owner" : "You"}${message.context.press ? " pressed the button" : ""}${where}: ${fence(message.text) || "(no words)"}${sent ? ` [sent ${sent}]` : ""}${shown}`;
   })].join("\n");
 }
 
-async function pictures({ user, photos }: State): Promise<ModelContentPart[]> {
+async function pictures({ user, photos, messages }: State): Promise<ModelContentPart[]> {
   if (!photos.length) return [{ type: "input_text", text: "Photos: none." }];
-  const lines = photos.map((photo, index) => `- photo ${index + 1}: ${isFound(photo) ? `found on the business's pages, shows ${fence(photo.meta.subject!)}` : `sent by the owner${photo.meta.label ? `, ${fence(photo.meta.label)}` : ""}`}${photo.meta.reads ? `, text in it: ${fence(photo.meta.reads)}` : ""}`);
+  const lines = photos.map((photo, index) => `- photo ${index + 1}: ${isFound(photo) ? `found on the business's pages, ${isUnconfirmed(photo, messages) ? "MAY show" : "shows"} ${fence(photo.meta.subject!)}` : `sent by the owner${photo.meta.label ? `, ${fence(photo.meta.label)}` : ""}`}${photo.meta.reads ? `, text in it: ${fence(photo.meta.reads)}` : ""}`);
   const seen = photos.map((photo, index) => ({ photo, number: index + 1 })).slice(-PHOTOS_SEEN);
   const parts = await Promise.all(seen.map(async ({ photo, number }): Promise<ModelContentPart[]> => [{ type: "input_text", text: `Photo ${number}:` }, await thumbnail((await readAssetBytes(user.id, photo.id)).bytes)]));
   return [{ type: "input_text", text: ["Photos:", ...lines].join("\n") }, ...parts.flat()];
@@ -71,6 +71,7 @@ export async function decide(state: State, steps: Step[], today: string): Promis
       await conversation(state),
       ...(wordless ? ["", state.photos.length ? "The owner has sent a photo and not a word about it yet. Say what you see and ask what it is for." : "The owner wanted to send a photo, but it did not arrive. Ask for it again, or for a sentence on what the post is about."] : []),
       ...(steps.length ? ["", "What you did in this turn:", ...steps.map((step, index) => `${index + 1}. ${JSON.stringify(step.action)}\nResult: ${step.result}`)] : []),
+      ...(state.messages.findLast(isOwn)?.context.press && state.messages.length > 1 ? ["", `The owner pressed a button. You go on writing in ${languageName(languageOf(state.messages))}, reply and card alike.`] : []),
       "", steps.length ? "Choose the next action." : "Choose the first action for what the owner wrote last.",
     ].join("\n") },
   ];

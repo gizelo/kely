@@ -46,6 +46,8 @@ export type State = {
 };
 
 export const isFound = (asset: Asset) => asset.kind === "image" && Boolean(asset.meta.subject);
+/** A found photo that is only likely to show its subject, until the owner has said yes to it. */
+export const isUnconfirmed = (asset: Asset, messages: StoredMessage[]) => Boolean(asset.meta.unconfirmed) && !messages.some(({ card }) => card?.kind === "consent" && card.chosen === "yes" && card.assetIds.includes(asset.id));
 
 export async function readState(user: StudioUser, postId: string): Promise<State> {
   const post = await requirePost(user.id, postId);

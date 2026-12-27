@@ -592,6 +592,8 @@ export const assetMetaSchema = z.object({
   cutout: z.literal(true).optional(),
   /** The mid-tones were lifted; nothing in the picture was drawn anew. */
   lightened: z.literal(true).optional(),
+  /** Found for a post, but nothing on the page says for certain that it shows the subject; the owner has to confirm it. */
+  unconfirmed: z.literal(true).optional(),
   /** The background was made by the image model; the subject is the photo's own. */
   newBackground: z.literal(true).optional(),
   /** The photo this one was cut out of or lightened from; it takes that photo's place on slides. */

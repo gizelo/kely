@@ -1,7 +1,7 @@
 import type { Language } from "../../../shared/studio";
 
 export type ReadLine = { text: string; /** In per cent of the picture: left, top, right, bottom. */ box: [number, number, number, number]; on: "poster" | "object"; hard_to_read: boolean; misdrawn: boolean };
-export type PosterReading = { lines: ReadLine[]; /** Words found on the real photo sent along. */ photo: string[] };
+export type PosterReading = { lines: ReadLine[]; /** Words found on the real photo sent along. */ photo: string[]; /** A face is on the poster. */ person?: boolean };
 
 /** Letters that look the same in print count as the same one: nobody can tell which alphabet a painted "o" is from. */
 const LOOKALIKES = { a: "аα", b: "вβ", e: "еε", z: "ζ", i: "іι", j: "ј", k: "кκ", m: "мμ", n: "ν", h: "нη", o: "оο", p: "рρ", c: "с", t: "тτ", y: "уυ", x: "хχ" };

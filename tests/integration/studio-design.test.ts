@@ -304,7 +304,7 @@ test("a painting is refused with its fault named, and after three wrong ones the
   const painted = (body: string) => { prompts.push(JSON.parse(body).prompt); return Response.json({ data: [{ b64_json: png.toString("base64") }], usage: { input_tokens: 100, output_tokens: 1000, input_tokens_details: { text_tokens: 100, image_tokens: 0 } } }); };
   const reads = (text: string) => () => Response.json({
     id: "resp_read", status: "completed", usage: { input_tokens: 100, output_tokens: 50, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } },
-    output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ lines: [{ text, on: "poster", box: [10, 20, 90, 30], hard_to_read: false, misdrawn: false }], photo: [] }) }] }],
+    output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ lines: [{ text, on: "poster", box: [10, 20, 90, 30], hard_to_read: false, misdrawn: false }], photo: [], person: false }) }] }],
   });
   const asked: string[] = [];
   process.env.KELY_STUDIO_IMAGES_LIVE = "true";
@@ -332,21 +332,21 @@ test("a slide with a person is painted around the photo's own pixels, and a line
   const face = await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800"><rect width="600" height="800" fill="#cdb"/><circle cx="300" cy="280" r="150" fill="#a65"/></svg>')).webp().toBuffer();
   const photo = await store.createAsset(viewer.id, { postId, kind: "photo", contentType: "image/webp", bytes: face, meta: { label: "Our stylist" } });
   const prompts: string[] = [];
-  // The model answers with the layout it was given, which has no words; the reader's answer supplies those.
+  const blank = (await sharp({ create: { width: 1088, height: 1360, channels: 3, background: "#eee8e0" } }).png().toBuffer()).toString("base64");
+  // A plain painting without words; the reader's answer supplies those.
   const painted = (body: string) => {
-    const { prompt, images } = JSON.parse(body) as { prompt: string; images: { image_url: string }[] };
-    prompts.push(prompt);
-    return Response.json({ data: [{ b64_json: images[0].image_url.split(",")[1] }], usage: { input_tokens: 100, output_tokens: 1000, input_tokens_details: { text_tokens: 100, image_tokens: 0 } } });
+    prompts.push((JSON.parse(body) as { prompt: string }).prompt);
+    return Response.json({ data: [{ b64_json: blank }], usage: { input_tokens: 100, output_tokens: 1000, input_tokens_details: { text_tokens: 100, image_tokens: 0 } } });
   };
   const reads = (hard_to_read: boolean) => () => Response.json({
     id: "resp_read", status: "completed", usage: { input_tokens: 100, output_tokens: 50, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } },
-    output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ lines: [{ text: "A weekly report", on: "poster", box: [10, 20, 90, 30], hard_to_read, misdrawn: false }], photo: [] }) }] }],
+    output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ lines: [{ text: "A weekly report", on: "poster", box: [10, 20, 90, 30], hard_to_read, misdrawn: false }], photo: [], person: false }) }] }],
   });
   process.env.KELY_STUDIO_IMAGES_LIVE = "true";
   try {
     await live([
       () => streamed({ look: "Calm", props: [], slides: [{ change: "new", scene: "Linen", photo: "R1", keep: "person", lines: [{ role: "headline", text: "A weekly report" }] }] }),
-      painted, reads(true), painted, reads(true), painted, reads(false),
+      painted, reads(true), painted, reads(false),
     ], () => slides.renderSlides(viewer, postId, {}));
   } finally {
     delete process.env.KELY_STUDIO_IMAGES_LIVE;

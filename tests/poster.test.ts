@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import sharp from "sharp";
 import type { PosterLine } from "../src/shared/studio";
-import { asSlide, layPhoto, pasteChange, photoInPlace, photoLayout, placeLogo, samplePainting, sampleReading } from "../src/server/studio/visual/poster-pixels";
+import { asSlide, layPhoto, pasteChange, photoArea, placeLogo, samplePainting, sampleReading, withoutPhoto } from "../src/server/studio/visual/poster-pixels";
+import { paintPrompt, readPlan } from "../src/server/studio/visual/poster";
 import { compareWords, lineIssue, type PosterReading, type ReadLine } from "../src/server/studio/visual/poster-words";
 import { FALLBACK_KIT } from "../src/server/studio/visual/tokens";
 
@@ -68,19 +69,16 @@ test("a reworded line changes nothing outside its own place", async () => {
   assert.ok(inside > 50);
 });
 
-test("a person's photo keeps its own pixels on a painted slide, and a copy painted elsewhere is noticed", async () => {
-  const face = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800"><rect width="600" height="800" fill="#cdb"/><circle cx="300" cy="280" r="150" fill="#a65"/><rect x="120" y="450" width="360" height="350" fill="#235"/></svg>');
-  const photo = await sharp(face).jpeg().toBuffer();
-  const { picture, area } = await photoLayout(photo);
-  const painted = await sharp(picture).modulate({ brightness: 1.06 }).blur(1.5).png().toBuffer();
-  assert.equal(await photoInPlace(painted, photo), true);
-  assert.equal(await photoInPlace(await sharp(picture).flop().png().toBuffer(), photo), false);
-  const wide = await photoLayout(await sharp({ create: { width: 1600, height: 800, channels: 3, background: "#987" } }).png().toBuffer());
-  assert.ok(Math.abs((100 - wide.area[1]) * 13.5 - 540) < 20, "a wide photo is shown whole");
-  const laid = await layPhoto(painted, photo);
-  const inside = { left: Math.ceil(area[0] * 10.8), top: Math.ceil(area[1] * 13.5), width: 400, height: 700 };
-  const cut = (from: Buffer) => sharp(from).extract(inside).removeAlpha().raw().toBuffer();
-  assert.ok((await cut(laid)).equals(await cut(picture)));
+test("a person's photo is printed whole with its own pixels, whatever was painted there", async () => {
+  const photo = await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800"><rect width="600" height="800" fill="#cdb"/><circle cx="300" cy="280" r="150" fill="#a65"/></svg>')).png().toBuffer();
+  const [left, top] = (await photoArea(photo)).map((side, index) => Math.round((side / 100) * (index % 2 ? 1350 : 1080)));
+  const slide = (fill: string) => sharp({ create: { width: 1080, height: 1350, channels: 3, background: fill } }).png().toBuffer();
+  const cut = async (from: Buffer) => sharp(from).extract({ left, top, width: 1080 - left, height: 1350 - top }).removeAlpha().raw().toBuffer();
+  const laid = await layPhoto(await slide("#224488"), photo);
+  assert.ok((await cut(laid)).equals(await cut(await layPhoto(await slide("#ffffff"), photo))));
+  assert.ok((await cut(await withoutPhoto(laid, photo))).every(value => value > 200), "nothing of the person is left to repaint");
+  const [, wide] = await photoArea(await sharp({ create: { width: 1600, height: 800, channels: 3, background: "#987" } }).png().toBuffer());
+  assert.ok(Math.abs((100 - wide) * 13.5 - 540) < 5, "a wide photo is shown whole");
 });
 
 test("a logo that would drown in the painting gets a plate, one that stands out does not", async () => {
@@ -94,4 +92,17 @@ test("a logo that would drown in the painting gets a plate, one that stands out 
   const { data, info } = await sharp(clear).trim({ background: "#141414", threshold: 20 }).toBuffer({ resolveWithObject: true });
   assert.ok(data.length && Math.abs(info.width / info.height - 200 / 60) < 0.2);
   assert.equal(await placeLogo(dark, mark("#ffffff"), FALLBACK_KIT.colors, [[0, 0, 100, 100]]), null);
+});
+
+test("a plan that counts on a photo nobody has is sent back, and the painter is told to invent no one", () => {
+  const photo = { ref: "R1", asset: { id: "a1", meta: {} }, bytes: Buffer.alloc(0) };
+  const input = { post: { finalText: "Visit our studio" }, brand: { language: "en", name: "Studio" }, photos: [photo], brandPictures: [] } as unknown as Parameters<typeof readPlan>[1];
+  const plan = (named: string) => readPlan({ look: "", props: [], slides: [{ change: "new", lines: [{ role: "headline", text: "Visit our studio" }], scene: "Her portrait on the right", photo: named, keep: "person" }] }, input);
+  assert.deepEqual(plan("R1 (portrait)").plan.slides[0].subject, { assetId: "a1", keep: "person" });
+  assert.deepEqual(plan("R1").lost, []);
+  for (const named of ["B2", ""]) {
+    const { lost, plan: { look, slides: [slide] } } = plan(named);
+    assert.equal(lost.length, 1);
+    assert.match(paintPrompt({ brand: input.brand, look, slide, index: 0, total: 1, hasLogo: false, references: [] }), /Show no person/u);
+  }
 });

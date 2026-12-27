@@ -20,7 +20,7 @@ export async function makeVersion(user: StudioUser, postId: string, platform: Pl
 
   const { briefing, ...state } = await readState(user, original.id);
   const photos = photosToUse({ ...state, briefing }, await listAssets(user.id, { postId: original.id }));
-  const copies = await Promise.all(photos.map(async ({ id, kind, contentType, meta: { from: _origin, ...meta } }) => ({ kind, contentType, meta, bytes: (await readAssetBytes(user.id, id)).bytes })));
+  const copies = await Promise.all(photos.map(async ({ id, kind, contentType, meta: { from: _origin, unconfirmed: _confirmed, ...meta } }) => ({ kind, contentType, meta, bytes: (await readAssetBytes(user.id, id)).bytes })));
   const to = { ownerId: user.id, language: languageOf(await listMessages(user.id, original.id)) };
   const text = await inLanguage({ ...to, postId }, `I'm making the ${PLATFORMS[platform]} version of your ${PLATFORMS[original.platform]} post, from the same facts${copies.length ? " and photos" : ""}.`);
   const { post, made } = await createVersion(user.id, original, platform, async (client, version) => {

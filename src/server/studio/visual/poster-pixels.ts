@@ -174,8 +174,6 @@ export async function pasteChange(original: Buffer, edited: Buffer, places: Box[
 // ---------- A photo that is printed as it is ----------
 
 const PHOTO_HEIGHT = 790;
-/** The model paints around the photo a few pixels off; the real one is laid a little larger, so no painted edge shows. */
-const PHOTO_OVERLAP = 14;
 
 /** Where the photo stands: whole, at the bottom right. It is never cropped, since a crop can lose the person; the words have the rest. */
 async function photoSpot(photo: Buffer): Promise<{ spot: Spot; pixels: Buffer }> {
@@ -188,34 +186,23 @@ async function photoSpot(photo: Buffer): Promise<{ spot: Spot; pixels: Buffer }>
 
 const rawPhoto = ({ width, height }: Spot) => ({ raw: { width, height, channels: 3 as const } });
 
-/** An empty slide with the photo in its place, for the model to paint around; `area` is that place in per cent. */
-export async function photoLayout(photo: Buffer): Promise<{ picture: Buffer; area: Box }> {
-  const { spot, pixels: photoPixels } = await photoSpot(photo);
-  const left = spot.left ? PHOTO_OVERLAP : 0;
-  const inner = await sharp(photoPixels, rawPhoto(spot)).extract({ left, top: PHOTO_OVERLAP, width: spot.width - left, height: spot.height - PHOTO_OVERLAP }).png().toBuffer();
-  const [x, y] = [spot.left + left, spot.top + PHOTO_OVERLAP];
-  const picture = await sharp({ create: { width: W, height: H, channels: 3, background: "#e6e6e6" } }).composite([{ input: inner, left: x, top: y }]).png().toBuffer();
-  return { picture, area: [(x / W) * 100, (y / H) * 100, 100, 100] };
+/** Where the photo will stand, in per cent of the slide. */
+export async function photoArea(photo: Buffer): Promise<Box> {
+  const { spot } = await photoSpot(photo);
+  return [(spot.left / W) * 100, (spot.top / H) * 100, 100, 100];
+}
+
+/** A painted slide with the photo's place made plain, so that a painter who starts from it finds nobody there to repaint. */
+export async function withoutPhoto(painting: Buffer, photo: Buffer): Promise<Buffer> {
+  const { spot } = await photoSpot(photo);
+  const plain = await sharp({ create: { width: spot.width, height: spot.height, channels: 3, background: "#dcdad6" } }).png().toBuffer();
+  return sharp(painting).composite([{ input: plain, left: spot.left, top: spot.top }]).png().toBuffer();
 }
 
 /** Lays the photo's own pixels over the painted ones. */
 export async function layPhoto(painting: Buffer, photo: Buffer): Promise<Buffer> {
   const { spot, pixels: photoPixels } = await photoSpot(photo);
   return sharp(await pixels(painting), { raw: { width: W, height: H, channels: 3 } }).composite([{ input: photoPixels, ...rawPhoto(spot), left: spot.left, top: spot.top }]).removeAlpha().png({ compressionLevel: 9 }).toBuffer();
-}
-
-/** Whether the painting still has the photo where it was given: otherwise parts of a painted copy would show beside the real one. */
-export async function photoInPlace(painting: Buffer, photo: Buffer): Promise<boolean> {
-  const { spot, pixels: photoPixels } = await photoSpot(photo);
-  const small = async (picture: Buffer) => [...await sharp(picture).resize(40, 40, { fit: "fill" }).greyscale().raw().toBuffer()];
-  const given = await small(await sharp(photoPixels, rawPhoto(spot)).png().toBuffer());
-  const painted = await small(await sharp(await pixels(painting), { raw: { width: W, height: H, channels: 3 } }).extract(spot).png().toBuffer());
-  const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
-  const [a, b] = [mean(given), mean(painted)];
-  let [both, first, second] = [0, 0, 0];
-  given.forEach((value, index) => { const [x, y] = [value - a, painted[index] - b]; both += x * y; first += x * x; second += y * y; });
-  // A photo of one even tone has no pattern to compare.
-  return first < 40 * 40 * 4 || (second > 0 && both / Math.sqrt(first * second) > 0.6);
 }
 
 // ---------- The logo ----------
@@ -262,6 +249,16 @@ function ownGround(logo: { data: Buffer; width: number; height: number }): boole
   return filled / (logo.width * logo.height) > 0.8 && (light + 0.05) / (dark + 0.05) >= 2;
 }
 
+/** An opaque file whose edge is plain white all round: printed over a light ground, the white disappears and only the mark stays. */
+function onWhite(logo: { data: Buffer; width: number; height: number }): boolean {
+  const { data, width, height } = logo;
+  for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += y === 0 || y === height - 1 ? 1 : Math.max(1, width - 1)) {
+    const at = (y * width + x) * 4;
+    if (data[at + 3] < 250 || Math.min(data[at], data[at + 1], data[at + 2]) < 246) return false;
+  }
+  return true;
+}
+
 /**
  * Puts the real logo on a painting, small, in the first corner without words. What is painted there decides its
  * version: a one-colour mark takes an ink that stands out, any other gets a quiet plate when it would not.
@@ -287,7 +284,10 @@ export async function placeLogo(painting: Buffer, logo: { bytes: Buffer; content
     const plate = `<svg xmlns="http://www.w3.org/2000/svg" width="${width + 2 * pad.x}" height="${height + 2 * pad.y}"><rect width="100%" height="100%" rx="14" fill="${best.ground}"/></svg>`;
     layers.push({ input: Buffer.from(plate), left: spot.left - pad.x, top: spot.top - pad.y });
   }
-  layers.push({ input: mark.data, raw: { width, height, channels: 4 }, left: spot.left, top: spot.top });
+  let darkest = 1;
+  for (let y = 0; y < height; y += 4) for (let x = 0; x < width; x += 4) darkest = Math.min(darkest, luminance(painted(x, y)));
+  const blends = !layers.length && darkest > 0.55 && onWhite(mark);
+  layers.push({ input: mark.data, raw: { width, height, channels: 4 }, left: spot.left, top: spot.top, ...(blends ? { blend: "multiply" as const } : {}) });
   return sharp(raw, { raw: { width: W, height: H, channels: 3 } }).composite(layers).removeAlpha().png({ compressionLevel: 9 }).toBuffer();
 }
 

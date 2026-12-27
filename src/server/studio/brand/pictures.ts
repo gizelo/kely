@@ -78,7 +78,7 @@ const decoded = (src: string) => { try { return decodeURIComponent(new URL(src).
 type Seen = { prepared: Pick<PreparedImage, "bytes" | "contentType" | "width" | "height">; url: string; label: string; brandAsset?: Asset; hash: bigint };
 
 export const picturesOutputSchema = z.object({
-  pictures: z.array(z.object({ id: z.string(), shows: z.string(), verdict: z.enum(["exact", "other", "banner", "decor"]), clean: z.boolean() }).strict()).max(MAX_LOOKED_AT),
+  pictures: z.array(z.object({ id: z.string(), shows: z.string(), verdict: z.enum(["exact", "possible", "other", "banner", "decor"]), clean: z.boolean() }).strict()).max(MAX_LOOKED_AT),
 }).strict();
 
 export const picturesPrompt = (brand: Pick<Brand, "name">, subject: string) => [
@@ -86,6 +86,7 @@ export const picturesPrompt = (brand: Pick<Brand, "name">, subject: string) => [
   "- shows: at most 14 words in English, literally what is visible, with the model, colour or name when it can be read or the page text next to it says so.",
   "- verdict:",
   "  exact: a real photo or a true product picture of this very thing, person, place, dish or work.",
+  "  possible: only for a person, a place or work in progress: a real photo that may well show the subject, such as the one person pictured on the site of a one-person business, while neither the words nor the text next to it say so, or that shows the right person or place in another situation than asked for. Never for a product.",
   "  other: anything else that is real: another product, another model, generation or size of the same line, another colour when the subject names one, another person or branch, a group where the subject cannot be told apart. A face alone never tells who it is: only the text next to the picture does. When you are not sure, it is other.",
   "  banner: advertising made of picture and words: a price, a discount, a date, a slogan or a season laid over it, also when the right thing is in it.",
   "  decor: a drawing, icon, texture, stock scene or empty picture.",
@@ -122,7 +123,7 @@ async function candidatesOf(fetcher: SafeFetcher, address: string): Promise<Pict
 
 const area = ({ prepared }: Seen) => prepared.width * prepared.height;
 
-/** Finds real photos of exactly `subject` on the given pages and in the brand's own pictures, and stores them with the post. [] when none shows it. */
+/** Finds real photos of exactly `subject` on the given pages and in the brand's own pictures, and stores them with the post. [] when none shows it. With no certain one, the likeliest photo of a person or place comes back `unconfirmed`. */
 export async function findPictures(scope: PageScope & { postId: string }, subject: string, urls: string[]): Promise<Asset[]> {
   const { ownerId, brand, postId } = scope;
   const words = subjectWords(subject, brand.name);
@@ -173,18 +174,20 @@ export async function findPictures(scope: PageScope & { postId: string }, subjec
       await updateAssetMeta(ownerId, brandAsset.id, { hidden: true, hiddenBy: "model", hiddenReason: "An advertising banner, not a picture of the product." });
     }
   }
-  const exact = seen.map((picture, index) => ({ ...picture, answer: answers.get(`M${index + 1}`) })).filter(({ answer }) => answer?.verdict === "exact")
-    .sort((a, b) => Number(b.answer!.clean) - Number(a.answer!.clean) || area(b) - area(a)).slice(0, MAX_KEPT);
+  const answered = seen.map((picture, index) => ({ ...picture, answer: answers.get(`M${index + 1}`) }));
+  const sure = answered.some(({ answer }) => answer?.verdict === "exact");
+  const chosen = answered.filter(({ answer }) => answer?.verdict === (sure ? "exact" : "possible"))
+    .sort((a, b) => Number(b.answer!.clean) - Number(a.answer!.clean) || area(b) - area(a)).slice(0, sure ? MAX_KEPT : 1);
   const stored = (await listAssets(ownerId, { postId })).filter(asset => asset.kind === "image" && asset.meta.source === "site" && !asset.meta.hidden);
   const hashes = new Map(await Promise.all(stored.map(async asset => [sha((await readAssetBytes(ownerId, asset.id)).bytes), asset] as const)));
   const kept: Asset[] = [];
-  for (const { prepared, url, label, answer, brandAsset } of exact) {
+  for (const { prepared, url, label, answer, brandAsset } of chosen) {
     const known = hashes.get(sha(prepared.bytes));
     const context = cleanLabel(label);
     const shows = cleanLabel(answer!.shows);
     kept.push(known ?? await createAsset(ownerId, { postId, kind: "image", contentType: prepared.contentType, bytes: prepared.bytes, meta: {
       width: prepared.width, height: prepared.height, source: "site", subject: subject.replace(/\s+/gu, " ").trim().slice(0, 200), ...(url ? { url } : {}),
-      ...(shows ? { label: shows, labelBy: "model" as const } : {}), ...(context ? { context } : {}),
+      ...(shows ? { label: shows, labelBy: "model" as const } : {}), ...(sure ? {} : { unconfirmed: true as const }), ...(context ? { context } : {}),
       ...(brandAsset?.meta.cutout ? { cutout: true as const } : {}), ...(canned ? { canned: true } : {}),
     } }));
   }

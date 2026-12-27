@@ -15,7 +15,7 @@ import { startMake, type HandOver } from "./make";
 import type { Decision } from "./prompts";
 import { knownAddress, MAX_ACTIONS, MAX_QUESTIONS_BEFORE_BRIEF, openChoice, questionsSinceBrief, saidByOwner, saysAll, unsupportedPoint } from "./rules";
 import { slideWords } from "./slides";
-import { acceptProposal, isOwn, languageOf, OFFERS, onlyStarts, openMessages, ownerWords, readState, storeBriefing, type Briefing, type State } from "./state";
+import { acceptProposal, isOwn, isUnconfirmed, languageOf, OFFERS, onlyStarts, openMessages, ownerWords, readState, storeBriefing, type Briefing, type State } from "./state";
 import { inLanguage, say, tell, type Listener } from "./tell";
 
 const PAGE_SHOWN = 8_000;
@@ -156,6 +156,7 @@ type Memory = { opened: OpenedPage[]; found: string[] };
 /** `result` goes back to the model, which then chooses again; without one the turn is over. */
 type Outcome = { result: string } | null;
 const refuse = (why: string): Outcome => ({ result: `Not done. ${why}` });
+const UNCERTAIN = "One of these photos may not show the right person or place. Ask with consent first, or leave it out.";
 
 /** Lets the model choose one action after another until one ends the turn. Returns the messages it has seen. */
 async function reason(user: StudioUser, postId: string): Promise<StoredMessage[]> {
@@ -204,6 +205,8 @@ function briefingFrom(state: State, wanted: { title: string; subject: string; po
     const problem = unsupportedPoint(point.text, evidence);
     if (problem) return problem;
   }
+  const assetIds = photoIds(state, wanted.photos).slice(0, 6);
+  if (state.photos.some(photo => assetIds.includes(photo.id) && isUnconfirmed(photo, state.messages))) return UNCERTAIN;
   // A link under a point has to lead to the page that says it.
   const linked = ({ text, url }: Briefing["points"][number]) => {
     const says = (page: PageSource) => saysAll(text, page, memory.opened.filter(({ source }) => source.url === page.url).map(page => page.text), today);
@@ -214,7 +217,7 @@ function briefingFrom(state: State, wanted: { title: string; subject: string; po
   };
   return {
     title, subject: clip(wanted.subject, 200), points: points.map(point => ({ ...point, url: linked(point) })),
-    assetIds: photoIds(state, wanted.photos).slice(0, 6), ...(state.briefing?.twin ? { twin: state.briefing.twin } : {}), ...(state.briefing?.accepted ? { accepted: state.briefing.accepted } : {}),
+    assetIds, ...(state.briefing?.twin ? { twin: state.briefing.twin } : {}), ...(state.briefing?.accepted ? { accepted: state.briefing.accepted } : {}),
   };
 }
 
@@ -229,7 +232,9 @@ async function agree(state: State, briefing: Briefing) {
 async function act(state: State, { action, reply: raw, language: written }: Decision, memory: Memory, today: string): Promise<Outcome> {
   const { user, post, brand, messages } = state;
   const reply = clip(raw, 1_500);
-  const to: Listener = { ownerId: user.id, postId: post.id, language: clip(written, 20) || "en" };
+  // A press carries the button's label, which is English whatever the owner speaks.
+  const pressed = Boolean(messages.findLast(isOwn)?.context.press);
+  const to: Listener = { ownerId: user.id, postId: post.id, language: (pressed ? languageOf(messages) : clip(written, 20)) || "en" };
   const card = async (value: MessageCard, asked = false): Promise<Outcome> => {
     if (!reply) return refuse("Write the reply that goes with this.");
     await say(to, reply, value, asked ? { asked: true } : {});
@@ -264,6 +269,7 @@ async function act(state: State, { action, reply: raw, language: written }: Deci
       const subject = clip(action.subject, 200);
       if (!subject) return refuse("Name what the photo has to show.");
       const found = await findPictures({ ownerId: user.id, brand, postId: post.id }, subject, state.sources.filter(source => source.opened).map(source => source.url));
+      if (found.length && found.every(photo => photo.meta.unconfirmed)) return { result: "Found no photo that certainly shows this, but one that may; see the photos. Ask with consent whether it is the right one and may be used, and say what you see in it." };
       return { result: found.length ? `Found ${found.length} real ${found.length === 1 ? "photo" : "photos"} of it; see the photos.` : "Found no real photo of exactly this." };
     }
 
@@ -299,6 +305,7 @@ async function act(state: State, { action, reply: raw, language: written }: Deci
       const assetIds = photoIds(state, action.photos).slice(0, 3);
       const examples = photoIds(state, action.examples).filter(id => !assetIds.includes(id)).slice(0, 2);
       if (!said(action.words) && !openMessages(state).some(message => message.assetIds.length)) return unsaid;
+      if (state.photos.some(photo => assetIds.includes(photo.id) && isUnconfirmed(photo, messages))) return refuse(UNCERTAIN);
       const count = slideWords(post.slides).length;
       if (finished && action.slide !== null && action.part !== "caption" && (action.slide < 1 || action.slide > count)) return refuse(`The post has ${count} ${count === 1 ? "picture" : "pictures"}.`);
       const request = clip(action.request, 2_000);

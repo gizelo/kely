@@ -5,7 +5,7 @@ import { sitePage } from "../brand/look";
 import { isBudgetStop } from "../spend";
 import { assertAssetRoom, createAssets, lastDrawnSlides, listAssets, readAssetBytes, StaleRun, type NewAsset } from "../store";
 import { chooseDesignImages, type BrandLook } from "./design";
-import { asSlide, layPhoto, pasteChange, photoInPlace, photoLayout, placeLogo } from "./poster-pixels";
+import { asSlide, layPhoto, pasteChange, photoArea, placeLogo, withoutPhoto } from "./poster-pixels";
 import { asReference, compareProduct, KEEP_TRUE, paintEdit, paintSlide, planPoster, readPoster, type LineEdit, type OfferedPicture, type PosterPlan, type ProductCheck, type Reference } from "./poster";
 import { compareWords, plainLine, type PosterReading, type ReadLine } from "./poster-words";
 import { SLIDE_HEIGHT, SLIDE_WIDTH } from "./renderer";
@@ -31,8 +31,8 @@ type Attempt = Checked & { words: string[]; product: string | null; poor: string
 type Job = { ids: { ownerId: string; postId: string }; brand: Brand; canned: boolean; hasLogo: boolean; photos: Map<string, Buffer> };
 
 const refused = (attempt: Pick<Attempt, "product">) => (attempt.product
-  ? new AppError("poster_product_wrong", "The picture did not come out true to the real photo.", 502)
-  : new AppError("poster_words_wrong", "The words on the picture did not come out right.", 502));
+  ? new AppError("poster_product_wrong", "The new picture did not come out true to the real photo, so I left everything as it was.", 502)
+  : new AppError("poster_words_wrong", "The words on the new picture did not come out right, so I left everything as it was.", 502));
 
 /** A check that could not be made is reported, not guessed. Running out of money or losing the run still ends the step. */
 async function orNull<T>(label: string, work: Promise<T>): Promise<T | null> {
@@ -84,7 +84,7 @@ async function inspect(job: Job, slide: PosterSlide, painting: Buffer, withProdu
   const differences = (result: ProductCheck) => result.differences.map(plainLine).filter(Boolean).join("; ") || "it is not the same";
   return {
     painting, reading, words, poor, hard,
-    product: compared?.severity === "wrong" ? `the ${slide.subject!.keep} is not the real one from the photo: ${differences(compared)}` : null,
+    product: !slide.subject && reading?.person ? "the poster shows an invented person: leave every person out" : compared?.severity === "wrong" ? `the ${slide.subject!.keep} is not the real one from the photo: ${differences(compared)}` : null,
     checks: [
       ...(reading ? poor.map(message => check("text", "warning", "words", message)) : [check("text", "warning", "words", "The words on this slide could not be checked.")]),
       ...(compared?.severity === "small" ? [check("product", "warning", "product", `Differs from the photo: ${differences(compared)}`)] : []),
@@ -104,29 +104,28 @@ const weight = (attempt: Attempt) => wrongs(attempt) * 10_000 + attempt.hard * 1
 async function paintChecked(job: Job, slide: PosterSlide, { look, index, total, references: others, from }: Setting): Promise<Checked> {
   const photo = photoOf(job, slide);
   const printed = printedPhoto(job, slide);
-  const layout = printed && await photoLayout(printed);
+  const area = printed ? await photoArea(printed) : undefined;
   const fixed: Reference[] = [
-    ...(from ? [{ bytes: from.picture, role: "the slide as it is now. Keep its composition, setting, light and lettering, and change only what is asked for" }] : []),
-    ...(photo ? [{ bytes: layout?.picture ?? await asReference(photo), role: KEEP_TRUE[slide.subject!.keep] }] : []),
+    ...(from ? [{ bytes: printed ? await withoutPhoto(from.picture, printed) : from.picture, role: "the slide as it is now. Keep its composition, setting, light and lettering, and change only what is asked for" }] : []),
+    ...(photo && slide.subject!.keep !== "person" ? [{ bytes: await asReference(photo), role: KEEP_TRUE[slide.subject!.keep] }] : []),
     ...others,
   ];
   let best: Attempt | null = null;
   let last: Attempt | null = null;
   for (let painted = 1; painted <= PAINTINGS_PER_SLIDE; painted += 1) {
     // With the right product only the type has to be mended; a wrong one is painted from the photo afresh.
-    const references: Reference[] = last && !last.product ? [...fixed, { bytes: last.painting, role: "the earlier attempt. Keep its composition, objects and light, and correct only the faults named below" }] : fixed;
+    const references: Reference[] = last && !last.product ? [...fixed, { bytes: printed ? await withoutPhoto(last.painting, printed) : last.painting, role: "the earlier attempt. Keep its composition, objects and light, and correct only the faults named below" }] : fixed;
     const faults: string[] = last ? [...(last.product ? [last.product] : []), ...last.words, ...last.poor] : [];
-    const { bytes, canned } = await paintSlide({ ids: job.ids, brand: job.brand, look, slide, index, total, hasLogo: job.hasLogo, references, area: layout?.area, change: from?.change, faults, photo });
+    const { bytes, canned } = await paintSlide({ ids: job.ids, brand: job.brand, look, slide, index, total, hasLogo: job.hasLogo, references, area, change: from?.change, faults, photo });
     job.canned ||= canned;
     const painting = await asSlide(bytes);
     last = await inspect(job, slide, printed ? await layPhoto(painting, printed) : painting, !printed);
-    if (printed && !await photoInPlace(painting, printed)) last.product = "the photo was moved or changed: leave it exactly where and as it is in the layout";
     if (!best || weight(last) < weight(best)) best = last;
-    // Untidy type alone is worth one more try, not two.
-    if (!wrongs(best) && !best.hard && (!best.poor.length || painted >= 2)) break;
+    // Right words that are only untidy or hard to read are worth one more try, not two.
+    if (!wrongs(best) && (!best.poor.length || painted >= 2)) break;
   }
   if (wrongs(best!)) throw refused(best!);
-  return { ...best!, area: layout?.area };
+  return { ...best!, area };
 }
 
 const letters = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
@@ -143,7 +142,7 @@ async function editChecked(job: Job, before: PosterSlide, after: PosterSlide, te
   const there = await readPoster(job.ids, painting, before.lines, null);
   const printed = printedPhoto(job, after);
   let faults: string[] = [];
-  const area = printed ? (await photoLayout(printed)).area : undefined;
+  const area = printed ? await photoArea(printed) : undefined;
   let right: Attempt | null = null;
   for (let tried = 0; tried < EDITS_PER_SLIDE; tried += 1) {
     const { bytes, canned } = await paintEdit({ ids: job.ids, brand: job.brand, slide: after, picture: painting, edits, faults, photo: photoOf(job, after) });
@@ -176,6 +175,9 @@ async function offered(ownerId: string, assets: Asset[], letter: "R" | "B"): Pro
   return loaded.flatMap(({ asset, bytes }) => (bytes ? [{ asset, bytes }] : [])).map((picture, index) => ({ ref: `${letter}${index + 1}`, ...picture }));
 }
 
+/** A photo found for the post is often one of the brand's own too; offered twice, the plan may name the copy that cannot be placed. */
+const sameFile = (a: Asset, b: Asset) => { const [first, second] = [a, b].map(({ meta }) => meta.url?.split("?")[0]); return Boolean(first) && first === second; };
+
 type Material = { photos: OfferedPicture[]; brandPictures: OfferedPicture[]; look: BrandLook; logo: { assetId: string; bytes: Buffer; contentType: string } | null };
 
 async function material({ ownerId, post, brand, photos }: PosterInput, current?: SlidePoster, shown: Asset[] = []): Promise<Material> {
@@ -184,7 +186,7 @@ async function material({ ownerId, post, brand, photos }: PosterInput, current?:
   const chosen = photos.slice(0, MAX_PHOTOS);
   const real = [...chosen, ...[...brandAssets, ...postAssets].filter(asset => used.has(asset.id) && !chosen.some(photo => photo.id === asset.id))];
   const byId = new Map(brandAssets.map(asset => [asset.id, asset]));
-  const forLook = chooseDesignImages(brand, brandAssets, [], post.finalText ?? "", true).flatMap(choice => byId.get(choice.assetId) ?? []).filter(asset => asset.kind !== "logo" && !real.some(photo => photo.id === asset.id));
+  const forLook = chooseDesignImages(brand, brandAssets, [], post.finalText ?? "", true).flatMap(choice => byId.get(choice.assetId) ?? []).filter(asset => asset.kind !== "logo" && !real.some(photo => photo.id === asset.id || sameFile(photo, asset)));
   const all = async (ids: string[]) => (await Promise.all(ids.map(id => bytesOf(ownerId, id)))).filter(item => item !== null);
   const page = sitePage(brandAssets);
   const mark = brandAssets.find(asset => asset.id === brand.kit?.logo.assetId);

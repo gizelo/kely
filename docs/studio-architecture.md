@@ -98,7 +98,7 @@ Both Chromium uses start with an environment that holds none of the server's sec
 3. `poster_read` copies every word on the painting, and code compares it with the plan (`compareWords`). `poster_product` compares a real product or place with its photo. A fault is named in the next attempt; at most three paintings per slide. Wrong words or another product are never stored: the set is then designed instead, with the real photo and real type (note `fell_back`). A check that could not be made is reported (`words_unchecked`, `product_unchecked`), not guessed.
 4. Code places the logo on the finished pixels, on a plate where it would not stand out. The painting without it is kept as a hidden asset (`paintingIds`) for later changes.
 
-A real person is never repainted: the slide is painted around the place of their photo, code lays the original pixels on top, whole and uncropped (`photoLayout`, `layPhoto`), and a painting that moved or changed the photo is refused (`photoInPlace`). `render { texts }` and a request for other words edit only those lines (`poster_edit`), and code takes only the place of the line from the edited picture (`pasteChange`), so the rest stays pixel for pixel. Any other change repaints the slides it names from their current picture. A failed change leaves the slides as they were.
+A real person is never repainted: the painter gets no photo of them and leaves its place plain, and code lays the original pixels there, whole and uncropped (`photoArea`, `layPhoto`). A slide without a real photo shows no person: the painter is told so, and a face found on it (`person` in the reading) is a fault like a wrong product. A plan that names a photo nobody has goes back once and is then refused, because the painter would invent what the scene describes. A line that is only hard to read is worth one more painting, not two. `render { texts }` and a request for other words edit only those lines (`poster_edit`), and code takes only the place of the line from the edited picture (`pasteChange`), so the rest stays pixel for pixel. Any other change repaints the slides it names from their current picture. A failed change leaves the slides as they were.
 
 ### Slide design
 
@@ -163,6 +163,8 @@ A post is made and changed in one conversation (`assistant/`). `POST posts` stor
 - A number or date in the agreed content comes from the owner, or from an opened page where it still holds; a remembered price is not enough. The link under a point leads to a page that says its numbers, or there is none.
 - A conflict names an opened page and a value that page really gives, and a value the owner really gave.
 - At most two questions before Kely shows what the post would be made from.
+
+**Photos that need a yes.** When no picture certainly shows the person or place asked for, `findPictures` may return the likeliest one with `meta.unconfirmed`. Code keeps it off every slide (`isUnconfirmed`) until the owner has answered yes on a `consent` card.
 
 **Cards.** Kely's message may carry one card (`messageCardSchema`): `options`, `brief`, `conflict`, `remember`, `consent`, `change`, `ready`, `failed`. A settled card has `chosen` and cannot be pressed again. While a conflict or consent is open, or a newer brief exists, an older brief cannot start the post (`choice_open`, 409).
 

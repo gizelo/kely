@@ -10,7 +10,7 @@ import { appendEvent, getVariant, listAssets, listVariants, replaceVariants, req
 import { drawSlides } from "../visual/draw";
 import type { DrawNote } from "../visual/poster-run";
 import { withCurrent } from "./rules";
-import { briefingOf, isFound, languageOf, OFFERS, ownerWords, proposeBriefing, readState, talkOf, type State } from "./state";
+import { briefingOf, isFound, isUnconfirmed, languageOf, OFFERS, ownerWords, proposeBriefing, readState, talkOf, type State } from "./state";
 import { inLanguage, say, type Listener } from "./tell";
 
 /** Runs `store`, the step's last write, so that a change kept for this moment is taken up right after it. */
@@ -41,8 +41,8 @@ export function readyText(post: Pick<Post, "platform">, { sources, missing, note
 }
 
 /** The photos agreed on, else the ones found; without an agreement all the owner sent. A lightened copy stands in for its original. */
-export function photosToUse(state: Pick<State, "photos" | "briefing">, assets: Asset[]): Asset[] {
-  const usable = state.photos.filter(photo => !photo.meta.use);
+export function photosToUse(state: Pick<State, "photos" | "briefing" | "messages">, assets: Asset[]): Asset[] {
+  const usable = state.photos.filter(photo => !photo.meta.use && !isUnconfirmed(photo, state.messages));
   const picked = usable.filter(photo => state.briefing?.assetIds.includes(photo.id));
   const own = state.briefing ? [] : usable.filter(photo => !isFound(photo));
   const chosen = picked.length ? picked : own.length ? own : usable.filter(isFound);
@@ -111,7 +111,7 @@ export async function startMake(user: StudioUser, postId: string, handOver: Hand
       if (post.withPictures && briefing?.subject && !photosToUse(state, []).length) {
         reportStage("pictures");
         const urls = [...briefing.points.flatMap(point => point.url ?? []), ...state.sources.filter(source => source.opened).map(source => source.url)];
-        if (!(await findPictures(scope, briefing.subject, [...new Set(urls)])).length) missing = briefing.subject;
+        if (!(await findPictures(scope, briefing.subject, [...new Set(urls)])).some(photo => !photo.meta.unconfirmed)) missing = briefing.subject;
       }
       reportStage("write");
       state = await readState(user, postId);

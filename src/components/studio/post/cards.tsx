@@ -66,10 +66,10 @@ export function Card({ post, messageId, card, open, busy, press, undo, setPlatfo
       </section>
     );
     case "consent": return (
-      <section className="post-card" aria-label="May this photo be published">
+      <section className="post-card" aria-label="May this photo be used">
         <Pictures post={post} assetIds={card.assetIds} />
-        {card.chosen ? <Chosen>{card.chosen === "yes" ? "They agreed" : "Left out"}</Chosen>
-          : open && <div className="post-options">{choice("yes", "Yes, they agreed")}{choice("no", "No, leave it out")}</div>}
+        {card.chosen ? <Chosen>{card.chosen === "yes" ? "You said yes" : "Left out"}</Chosen>
+          : open && <div className="post-options">{choice("yes", "Yes, use it")}{choice("no", "No, leave it out")}</div>}
       </section>
     );
     case "change": return card.undone ? <Chosen>Undone</Chosen> : open && <Button variant="plain" small icon="undo" disabled={busy} onClick={() => undo(card.changeId)}>Undo this change</Button>;
