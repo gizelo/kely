@@ -34,7 +34,7 @@ const VIEWPORT = 1440;
 
 // ---------- Page ----------
 
-type Element = { name: string; rawName: string; attributes: Map<string, string>; rawAttributes: string; classes: Set<string>; parent: Element | null; children: (Element | string)[]; text: number; depth: number };
+type Element = { name: string; rawName: string; attributes: Map<string, string>; rawAttributes: string; classes: Set<string>; parent: Element | null; children: (Element | string)[]; text: number; depth: number; /** Where it stands in the page without comments; `end` is -1 for one that never closes. */ start: number; end: number };
 
 const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
 const RAW = new Set(["script", "style", "noscript", "template", "textarea", "title", "iframe"]);
@@ -69,8 +69,10 @@ function indexOfClose(html: string, name: string, from: number) {
   return close.exec(html)?.index ?? -1;
 }
 
+const withoutComments = (source: string) => replaceSpans(source.slice(0, MAX_HTML), /<!--/, /-->/, "");
+
 export function parsePage(source: string): Element[] {
-  const html = replaceSpans(source.slice(0, MAX_HTML), /<!--/, /-->/, "");
+  const html = withoutComments(source);
   const elements: Element[] = [];
   const stack: Element[] = [];
   let at = 0;
@@ -93,7 +95,7 @@ export function parsePage(source: string): Element[] {
     const name = rawName.toLowerCase();
     if (closing) {
       const index = stack.findLastIndex(entry => entry.name === name);
-      if (index >= 0) stack.length = index;
+      if (index >= 0) { stack[index].end = end + 1; stack.length = index; }
       continue;
     }
     if (name === parent?.name && ["p", "li", "option", "tr", "td", "dt", "dd"].includes(name)) stack.pop();
@@ -101,7 +103,7 @@ export function parsePage(source: string): Element[] {
     const selfClosed = html[end - 1] === "/";
     const rawAttributes = html.slice(open + 1 + rawName.length, selfClosed ? end - 1 : end);
     const attributes = attributesOf(rawAttributes);
-    const element: Element = { name, rawName, attributes, rawAttributes, classes: new Set((attributes.get("class") ?? "").split(/\s+/u).filter(Boolean)), parent: above, children: [], text: 0, depth: above ? above.depth + 1 : 0 };
+    const element: Element = { name, rawName, attributes, rawAttributes, classes: new Set((attributes.get("class") ?? "").split(/\s+/u).filter(Boolean)), parent: above, children: [], text: 0, depth: above ? above.depth + 1 : 0, start: open, end: -1 };
     elements.push(element);
     above?.children.push(element);
     if (RAW.has(name) && !selfClosed) {
@@ -419,18 +421,50 @@ const vivid = (colour: string) => { const channels = (colour.match(/\d+/gu) ?? [
 const COOKIE = /cookie|consent|gdpr|usercentrics/iu;
 const marks = (element: Element) => `${element.attributes.get("id") ?? ""} ${element.attributes.get("class") ?? ""}`;
 
-/** What the browser probe reports, estimated: text length stands in for area. Null when the styles say nothing. */
-function probeOf(elements: Element[], computed: Map<Element, Style>, themeColour: string | null): StyleProbe | null {
-  const tally = () => new Map<string, number>();
-  const [backgrounds, foregrounds, actions, fonts] = [tally(), tally(), tally(), tally()];
-  const add = (map: Map<string, number>, key: string, value: number) => map.set(key, (map.get(key) ?? 0) + value);
-  const banners = new Set<Element>();
+/** The length of the text in each element, its children's included. */
+function lettersIn(elements: Element[]) {
   const letters = new Map<Element, number>();
   for (const element of elements.toReversed()) {
     const own = (letters.get(element) ?? 0) + element.text;
     letters.set(element, own);
     if (element.parent) letters.set(element.parent, (letters.get(element.parent) ?? 0) + own);
   }
+  return letters;
+}
+
+const NOTICE = /cookie|consent|gdpr|usercentrics|notice|banner|popup|modal|dialog/iu;
+const NOTICE_TOPIC = /cookie|small files|consent|кукі|куки/iu;
+const NOTICE_CHOICE = /accept|allow|reject|decline|agree|preferences|settings|privacy|essential|akzeptieren|ablehnen|zustimmen|datenschutz|einstellungen|прийняти|погоджу|приня|соглас|akceptuj|zgod/iu;
+
+/**
+ * The page without its cookie notice, which is the site's software speaking and not the company. A notice says so in its
+ * name and in its words, and is short beside the rest of the page, so a bakery keeps what it writes about its cookies.
+ */
+export function withoutNotices(source: string): string {
+  const html = withoutComments(source);
+  const elements = parsePage(source);
+  const letters = lettersIn(elements);
+  const all = elements.reduce((sum, element) => sum + element.text, 0);
+  const out: string[] = [];
+  let at = 0;
+  for (const element of elements) {
+    const length = letters.get(element)!;
+    if (element.end < 0 || element.start < at || length === 0 || length > 3_000 || length * 2 > all || !NOTICE.test(`${element.name} ${element.attributes.get("role") ?? ""} ${marks(element)}`)) continue;
+    const words = html.slice(element.start, element.end).replace(/<[^<>]*>/gu, " ");
+    if (!NOTICE_TOPIC.test(words) || !NOTICE_CHOICE.test(words)) continue;
+    out.push(html.slice(at, element.start));
+    at = element.end;
+  }
+  return at ? out.join("") + html.slice(at) + source.slice(MAX_HTML) : source;
+}
+
+/** What the browser probe reports, estimated: text length stands in for area. Null when the styles say nothing. */
+function probeOf(elements: Element[], computed: Map<Element, Style>, themeColour: string | null): StyleProbe | null {
+  const tally = () => new Map<string, number>();
+  const [backgrounds, foregrounds, actions, fonts] = [tally(), tally(), tally(), tally()];
+  const add = (map: Map<string, number>, key: string, value: number) => map.set(key, (map.get(key) ?? 0) + value);
+  const banners = new Set<Element>();
+  const letters = lettersIn(elements);
   const all = elements.reduce((sum, element) => sum + element.text, 0);
   /** A notice about cookies, not a page wrapper whose class mentions one. */
   const isBanner = (element: Element) => !["html", "body"].includes(element.name) && COOKIE.test(marks(element)) && letters.get(element)! * 2 < all;

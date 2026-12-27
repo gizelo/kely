@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { paletteFromProbe, primaryFamily } from "../src/server/studio/brand/kit";
 import { SafeFetcher } from "../src/server/studio/brand/net";
-import { lookOf, readStaticLook, solidColour } from "../src/server/studio/brand/static-look";
+import { pageText } from "../src/server/studio/brand/site";
+import { lookOf, readStaticLook, solidColour, withoutNotices } from "../src/server/studio/brand/static-look";
 
 const base = new URL("https://acme.example.com/");
 const page = (body: string, head = "") => `<!doctype html><html lang="en"><head>${head}</head><body>${body}</body></html>`;
@@ -60,6 +61,14 @@ test("the page's own pictures are offered, without icons, small ones and a wall 
   assert.deepEqual(images.slice(1).map(image => image.label), ["Roaster 1", "Roaster 2", "Roaster 3"]);
 });
 
+test("a cookie notice is left out of the page's text, and a bakery's cookies stay", () => {
+  const words = "Our cookies are baked every morning in the old mill by the river. ".repeat(4);
+  const text = pageText(withoutNotices(page(`<div id="notice" role="dialog"><h2>To make our website work, we save some essential small files.</h2><button>Accept</button></div><section class="cookie-banner"><p>Oat cookies with salted butter</p></section><p>${words}</p>`))).text;
+  assert.equal(text, `Oat cookies with salted butter ${words.trim()}`);
+  const wrapped = page(`<div class="has-cookie-banner"><p>${words} Accept no substitutes.</p></div>`);
+  assert.equal(withoutNotices(wrapped), wrapped);
+});
+
 test("a page without styles says nothing about colours", async () => {
   assert.equal((await lookOf(page("<p>Only words here, and no styles at all.</p>"), [], base, "Acme")).probe, null);
 });
@@ -80,6 +89,7 @@ test("hostile pages and styles are read in bounded time", async () => {
   for (const css of [many("{"), many("a{"), many("*{color:red}"), many(".a .a .a .a .b{color:red}"), many("/*"), many("@media("), many("a["), many("\\"), `*{${many("--a:var(--a);")}}`, `:root{--a:var(--b) var(--b);--b:var(--a) var(--a)}*{color:var(--a)}`]) await lookOf(body, [css], base, "Acme");
   await lookOf(page("<p>x</p>"), [`${many("*,", 2_000)}*{${many(`background:${many("a ", 960)};`)}}`], base, "Acme");
   await lookOf(page(many("<p>x", 100_000)), [`*{${Array.from({ length: 2_000 }, (_, index) => `--v${index}:x`).join(";")}}`, `${many("*,", 2_000)}*{${many("--a:bcdefghijklmnopq!important;", 60_000)}}`], base, "Acme");
+  for (const html of [many(`<div class="notice">x`), many(`<div class="notice">cookie accept</div>`), many("<dialog>cookie "), "<dialog>".repeat(100) + many("x ") + "</dialog>".repeat(100)]) withoutNotices(html);
   await readStaticLook(new SafeFetcher(async () => []), many("<style>") + "</style>", base, "Acme");
   assert.ok(Date.now() - started < 10_000, `${Date.now() - started} ms`);
 });
