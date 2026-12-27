@@ -3,16 +3,18 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { PoolClient } from "pg";
 import { pool, transaction } from "../db";
+import { config } from "../config";
 import { studioAssetRoot, studioAssetStore, studioOwnerBytesCap, studioTotalBytesCap, studioTrialEnabled } from "./env";
 import { AppError } from "../errors";
 import {
   angleSchema, answerSchema, assetMetaSchema, assetSchema, brandBriefSchema, brandExampleSchema, brandFactSchema, brandKitSchema, brandSchema,
   critiqueSpanSchema, draftSchema, eventSchema, languageSchema, postSchema, postSlidesSchema, questionSchema, stepErrorSchema, stepProgressSchema, variantSchema,
-  isDesign, MAX_CAPTION_WORD_EDITS, MAX_SLIDE_REDESIGNS, MAX_SLIDE_WORD_EDITS, TRIAL_EDITS, TRIAL_POSTS,
+  isDesign, isPoster, POST_IN_PROGRESS, MAX_CAPTION_WORD_EDITS, MAX_SLIDE_REDESIGNS, MAX_SLIDE_WORD_EDITS, TRIAL_EDITS, TRIAL_POSTS,
   type Angle, type Answer, type Asset, type AssetContentType, type AssetKind, type AssetMeta, type Brand, type BrandBrief,
   type BrandExample, type BrandFact, type BrandKit, type BrandStatus, type BrandStyle, type BrandView, type CritiqueSpan, type Draft, type Language, type ListedPost, type Platform,
-  type Post, type PostChange, type PostJob, type PostSlides, type PostSlidesView, type PostStatus, type PostView, type Question, type SlideDesign, type StepError, type StepProgress, type StudioEvent, type Trial, type Variant,
+  type Post, type PostChange, type PostJob, type PostSlides, type PostSlidesView, type PostStatus, type PostView, type Question, type StepError, type StepProgress, type StudioEvent, type Trial, type Variant,
 } from "../../shared/studio";
+import { isThinking, listMessages, listSources, listVersions, TURN_LOST_AFTER_SECONDS } from "./conversation-store";
 import { slideTexts } from "./visual/sanitize";
 
 type Row = Record<string, unknown>;
@@ -156,7 +158,7 @@ function postFromRow(row: Row): Post {
     id: row.id, brandId: row.brand_id, platform: row.platform, job: row.job, idea: row.idea, status: row.status,
     questions: row.questions, answers: row.answers, angles: row.angles, chosenVariantId: row.chosen_variant_id,
     finalText: row.final_text, slides: row.slides, error: row.error, canned: row.canned, withPictures: row.with_pictures ?? true,
-    title: row.title ?? null, jobInferred: row.job_inferred ?? false, progress: row.progress ?? null,
+    title: row.title ?? null, jobInferred: row.job_inferred ?? false, progress: row.progress ?? null, versionOf: row.version_of ?? null,
     createdAt: iso(row.created_at), updatedAt: iso(row.updated_at),
   });
 }
@@ -181,6 +183,31 @@ export async function createPost(ownerId: string, input: NewPost): Promise<Post>
   });
 }
 
+/**
+ * A new draft of a finished post for another network, or the one its family already has for it. The lock on the
+ * original keeps two parallel requests from making it twice. `fill` stores what it is made from, with it or not at all.
+ */
+export async function createVersion(ownerId: string, original: Post, platform: Platform, fill: (client: PoolClient, post: Post) => Promise<unknown>): Promise<{ post: Post; made: boolean }> {
+  const rootId = original.versionOf ?? original.id;
+  return transaction(async client => {
+    await lockPost(client, ownerId, rootId);
+    const { rows } = await client.query("SELECT * FROM studio_post WHERE owner_id=$1 AND (id=$2 OR version_of=$2)", [ownerId, rootId]);
+    const family = rows.map(postFromRow);
+    const existing = family.find(post => post.platform === platform);
+    if (existing) return { post: existing, made: false };
+    if (family.some(post => POST_IN_PROGRESS.includes(post.status))) throw new AppError("version_in_progress", "I'm still making another version of this post. When it's done, I'll make the next one.", 409);
+    if (studioTrialEnabled()) await assertTrial(client, ownerId, "postsLeft");
+    const { rows: [row] } = await client.query(
+      "INSERT INTO studio_post(id,owner_id,brand_id,platform,job,job_inferred,idea,title,with_pictures,version_of) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *",
+      [randomUUID(), ownerId, original.brandId, platform, original.job, original.jobInferred, original.idea, original.title, original.withPictures, rootId],
+    );
+    await client.query("INSERT INTO studio_source(id,owner_id,brand_id,post_id,url,title,opened,things,checked_at) SELECT gen_random_uuid(),owner_id,brand_id,$3,url,title,opened,things,checked_at FROM studio_source WHERE owner_id=$1 AND post_id=$2", [ownerId, original.id, row.id]);
+    const post = postFromRow(row);
+    await fill(client, post);
+    return { post, made: true };
+  });
+}
+
 /** The platform of the owner's most recent post for this brand, so a new post starts where the last one went. */
 export async function lastPlatform(ownerId: string, brandId: string): Promise<Platform | null> {
   const { rows: [row] } = await pool.query("SELECT platform FROM studio_post WHERE owner_id=$1 AND brand_id=$2 ORDER BY created_at DESC LIMIT 1", [ownerId, brandId]);
@@ -197,7 +224,7 @@ export async function listPosts(ownerId: string, brandId?: string): Promise<List
 
 /** The slides on show of the brand's most recent other post that Kely designed and a model really made; [] when there is none. */
 export async function lastDrawnSlides(ownerId: string, brandId: string, exceptPostId: string): Promise<string[]> {
-  const { rows: [row] } = await pool.query<{ ids: string[] }>("SELECT slides->'assetIds' AS ids FROM studio_post WHERE owner_id=$1 AND brand_id=$2 AND id<>$3 AND status='ready' AND NOT canned AND slides->>'kind'='design' AND jsonb_array_length(slides->'assetIds')>0 ORDER BY updated_at DESC LIMIT 1", [ownerId, brandId, exceptPostId]);
+  const { rows: [row] } = await pool.query<{ ids: string[] }>("SELECT slides->'assetIds' AS ids FROM studio_post WHERE owner_id=$1 AND brand_id=$2 AND id<>$3 AND status='ready' AND NOT canned AND slides->>'kind' IN ('design','poster') AND jsonb_array_length(slides->'assetIds')>0 ORDER BY updated_at DESC LIMIT 1", [ownerId, brandId, exceptPostId]);
   return row?.ids ?? [];
 }
 
@@ -215,7 +242,7 @@ export async function requirePost(ownerId: string, postId: string): Promise<Post
 export type PostPatch = Partial<{
   status: PostStatus; questions: Question[]; answers: Answer[]; angles: Angle[]; chosenVariantId: string | null;
   finalText: string | null; slides: PostSlides | null; error: StepError | null; canned: boolean; withPictures: boolean; runId: string;
-  job: PostJob; jobInferred: boolean; title: string | null; progress: StepProgress | null;
+  job: PostJob; jobInferred: boolean; title: string | null; progress: StepProgress | null; platform: Platform; idea: string;
 }>;
 
 const postColumns = {
@@ -233,6 +260,8 @@ const postColumns = {
   job: (value: unknown) => value,
   jobInferred: (value: unknown) => Boolean(value),
   title: (value: unknown) => value,
+  platform: (value: unknown) => value,
+  idea: (value: unknown) => value,
   progress: (value: unknown) => (value === null ? null : JSON.stringify(stepProgressSchema.parse(value))),
 } as const;
 const postColumnNames = { chosenVariantId: "chosen_variant_id", finalText: "final_text", withPictures: "with_pictures", jobInferred: "job_inferred", ...runColumn };
@@ -275,17 +304,32 @@ export async function setStepProgress(ownerId: string, target: { postId: string 
   else await pool.query("UPDATE studio_brand SET progress=$4, updated_at=now() WHERE id=$1 AND owner_id=$2 AND run_id=$3 AND status='analyzing'", [target.brandId, ownerId, runId, value]);
 }
 
-// Another version, or one written again, leaves the finished versions intact, so the post returns to them.
-const POST_INTERRUPTED = `status=CASE WHEN status='generating' AND coalesce((progress->'counts'->>'version')::int, 1) > 1 THEN 'variants_ready' ELSE 'failed' END, error=jsonb_build_object('step', CASE status WHEN 'rendering' THEN 'render' ELSE 'generate' END, 'code', 'interrupted', 'message', 'This step stopped before it finished. Start it again.'), progress=NULL, updated_at=now()`;
+const IN_CONVERSATION = "EXISTS(SELECT 1 FROM studio_message m WHERE m.owner_id=studio_post.owner_id AND m.post_id=studio_post.id)";
+// Another version, or one written again, leaves the finished versions intact, so the post returns to them; a change to drawn slides leaves those.
+const POST_INTERRUPTED = `status=CASE WHEN status='generating' AND coalesce((progress->'counts'->>'version')::int, 1) > 1 THEN 'variants_ready' WHEN status='rendering' AND slides->'stale' IS NULL AND slides->'todo' IS NULL AND jsonb_array_length(coalesce(slides->'assetIds','[]'::jsonb)) > 0 AND ${IN_CONVERSATION} THEN 'ready' ELSE 'failed' END, error=jsonb_build_object('step', CASE status WHEN 'rendering' THEN 'render' ELSE 'generate' END, 'code', 'interrupted', 'message', 'This step stopped before it finished. Start it again.'), progress=NULL, updated_at=now()`;
+const STOPPED = "I was interrupted before I finished. Nothing you wrote is lost; press Try again and I'll go on.";
+
+/** Fails the matching steps and lost turns, and says so in their conversations, so that nothing there waits for a process that is gone. */
+async function failInterrupted(steps: string, turns: string, params: unknown[]): Promise<number> {
+  return transaction(async client => {
+    const failed = await client.query(`UPDATE studio_post SET ${POST_INTERRUPTED} WHERE status IN ('generating','rendering') AND ${steps} RETURNING id, owner_id`, params);
+    const lost = await client.query(`UPDATE studio_post SET turn_id=NULL, turn_at=NULL WHERE turn_id IS NOT NULL AND ${turns} RETURNING id, owner_id`, params);
+    const open = lost.rowCount ? await client.query("UPDATE studio_message m SET handled_at=now() FROM unnest($1::uuid[], $2::text[]) AS lost(id, owner_id) WHERE m.post_id=lost.id AND m.owner_id=lost.owner_id AND m.author='owner' AND m.handled_at IS NULL RETURNING m.post_id", [lost.rows.map(row => row.id), lost.rows.map(row => row.owner_id)]) : { rows: [] };
+    const waiting = new Set([...failed.rows.map(row => row.id), ...open.rows.map(row => row.post_id)]);
+    for (const { id, owner_id } of new Map([...failed.rows, ...lost.rows].filter(row => waiting.has(row.id)).map(row => [row.id, row])).values()) {
+      await client.query("INSERT INTO studio_message(id,owner_id,post_id,author,text,card) SELECT $1,$2,$3,'kely',$4,$5 WHERE EXISTS(SELECT 1 FROM studio_message WHERE owner_id=$2 AND post_id=$3)", [randomUUID(), owner_id, id, STOPPED, JSON.stringify({ kind: "failed", code: "interrupted" })]);
+    }
+    return failed.rowCount ?? 0;
+  });
+}
+
 // A re-read carries counts.was_ready in its progress, so an interrupted one returns to ready.
 const BRAND_INTERRUPTED = `status=CASE WHEN progress->'counts'->>'was_ready' = '1' THEN 'ready' ELSE 'failed' END, progress=NULL, error=jsonb_build_object('step','analyze','code','interrupted','message','The analysis stopped before it finished. Start it again.'), updated_at=now()`;
 
 /** Posts of this owner (or this one post) left generating or rendering by a stopped server become failed, so the step can be started again. */
 export async function failInterruptedPosts(ownerId: string, postId?: string, olderThanSeconds = INTERRUPTED_AFTER_SECONDS) {
-  await pool.query(
-    `UPDATE studio_post SET ${POST_INTERRUPTED} WHERE owner_id=$1 AND ($2::uuid IS NULL OR id=$2) AND status IN ('generating','rendering') AND updated_at < now() - make_interval(secs => $3)`,
-    [ownerId, postId ?? null, olderThanSeconds],
-  );
+  const mine = "owner_id=$1 AND ($2::uuid IS NULL OR id=$2)";
+  await failInterrupted(`${mine} AND updated_at < now() - make_interval(secs => $3)`, `${mine} AND turn_at < now() - make_interval(secs => least($3, ${TURN_LOST_AFTER_SECONDS}))`, [ownerId, postId ?? null, olderThanSeconds]);
 }
 
 export async function failInterruptedBrands(ownerId: string, brandId?: string, olderThanSeconds = INTERRUPTED_AFTER_SECONDS) {
@@ -300,9 +344,9 @@ export async function failInterruptedBrands(ownerId: string, brandId?: string, o
  * Steps of this process always touch the row after it started, so they are never matched.
  */
 export async function failStepsInterruptedBefore(startedAt: Date) {
-  const posts = await pool.query(`UPDATE studio_post SET ${POST_INTERRUPTED} WHERE status IN ('generating','rendering') AND updated_at < $1`, [startedAt]);
+  const posts = await failInterrupted("updated_at < $1", "turn_at < $1", [startedAt]);
   const brands = await pool.query(`UPDATE studio_brand SET ${BRAND_INTERRUPTED} WHERE status='analyzing' AND updated_at < $1`, [startedAt]);
-  return { posts: posts.rowCount ?? 0, brands: brands.rowCount ?? 0 };
+  return { posts, brands: brands.rowCount ?? 0 };
 }
 
 // ---------- Variants ----------
@@ -399,28 +443,31 @@ export async function createAssets(ownerId: string, inputs: NewAsset[]): Promise
     if (input.postId) await requirePost(ownerId, input.postId);
     if (input.brandId) await requireBrand(ownerId, input.brandId);
   }
+  return transaction(client => insertAssets(client, ownerId, inputs));
+}
+
+/** createAssets inside the caller's transaction, for a post or brand known to be the owner's. */
+export async function insertAssets(client: PoolClient, ownerId: string, inputs: NewAsset[]): Promise<Asset[]> {
   const inDb = studioAssetStore() === "db";
-  return transaction(async client => {
-    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('studio_asset_bytes',0))");
-    await assertRoom(client, ownerId, inputs.reduce((sum, input) => sum + input.bytes.byteLength, 0));
-    const assets: Asset[] = [];
-    for (const input of inputs) {
-      const id = randomUUID();
-      const storageKey = `${id}.${EXTENSIONS[input.contentType]}`;
-      if (!inDb) {
-        const root = assetRoot();
-        await mkdir(root, { recursive: true, mode: 0o700 });
-        await writeFile(path.join(root, storageKey), input.bytes, { flag: "wx", mode: 0o600 });
-      }
-      const { rows: [row] } = await client.query(
-        "INSERT INTO studio_asset(id,owner_id,post_id,brand_id,kind,content_type,storage_key,size_bytes,sha256,meta) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *",
-        [id, ownerId, input.postId ?? null, input.brandId ?? null, input.kind, input.contentType, storageKey, input.bytes.byteLength, createHash("sha256").update(input.bytes).digest("hex"), JSON.stringify(assetMetaSchema.parse(input.meta ?? {}))],
-      );
-      if (inDb) await client.query("INSERT INTO studio_asset_blob(asset_id,owner_id,bytes) VALUES($1,$2,$3)", [id, ownerId, input.bytes]);
-      assets.push(assetFromRow(row));
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended('studio_asset_bytes',0))");
+  await assertRoom(client, ownerId, inputs.reduce((sum, input) => sum + input.bytes.byteLength, 0));
+  const assets: Asset[] = [];
+  for (const input of inputs) {
+    const id = randomUUID();
+    const storageKey = `${id}.${EXTENSIONS[input.contentType]}`;
+    if (!inDb) {
+      const root = assetRoot();
+      await mkdir(root, { recursive: true, mode: 0o700 });
+      await writeFile(path.join(root, storageKey), input.bytes, { flag: "wx", mode: 0o600 });
     }
-    return assets;
-  });
+    const { rows: [row] } = await client.query(
+      "INSERT INTO studio_asset(id,owner_id,post_id,brand_id,kind,content_type,storage_key,size_bytes,sha256,meta) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *",
+      [id, ownerId, input.postId ?? null, input.brandId ?? null, input.kind, input.contentType, storageKey, input.bytes.byteLength, createHash("sha256").update(input.bytes).digest("hex"), JSON.stringify(assetMetaSchema.parse(input.meta ?? {}))],
+    );
+    if (inDb) await client.query("INSERT INTO studio_asset_blob(asset_id,owner_id,bytes) VALUES($1,$2,$3)", [id, ownerId, input.bytes]);
+    assets.push(assetFromRow(row));
+  }
+  return assets;
 }
 
 /**
@@ -500,6 +547,23 @@ export async function latestBrandEvent(ownerId: string, brandId: string, type: s
   return row ? eventFromRow(row) : null;
 }
 
+export async function latestPostEvent(ownerId: string, postId: string, type: string): Promise<StudioEvent | null> {
+  const { rows: [row] } = await pool.query("SELECT * FROM studio_event WHERE owner_id=$1 AND post_id=$2 AND type=$3 ORDER BY created_at DESC LIMIT 1", [ownerId, postId, type]);
+  return row ? eventFromRow(row) : null;
+}
+
+export async function postEvent(ownerId: string, eventId: string): Promise<StudioEvent | null> {
+  const { rows: [row] } = await pool.query("SELECT * FROM studio_event WHERE owner_id=$1 AND id=$2", [ownerId, eventId]);
+  return row ? eventFromRow(row) : null;
+}
+
+/** Changes asked for while the post was being made, oldest first, without those already taken up. */
+export async function keptChanges(ownerId: string, postId: string): Promise<StudioEvent[]> {
+  const { rows } = await pool.query(
+    "SELECT * FROM studio_event kept WHERE owner_id=$1 AND post_id=$2 AND type='change_kept' AND NOT EXISTS (SELECT 1 FROM studio_event taken WHERE taken.owner_id=$1 AND taken.post_id=$2 AND taken.type='change_taken' AND taken.payload->>'kept'=kept.id::text) ORDER BY created_at, id", [ownerId, postId]);
+  return rows.map(eventFromRow);
+}
+
 function eventFromRow(row: Row): StudioEvent {
   return eventSchema.parse({ id: row.id, postId: row.post_id ?? null, brandId: row.brand_id ?? null, type: row.type, payload: row.payload, createdAt: iso(row.created_at) });
 }
@@ -511,18 +575,22 @@ export async function listEvents(ownerId: string, scope: { postId: string } | { 
   return rows.map(eventFromRow);
 }
 
+/** Only a free allowance and the cloud's shared budget limit how often one post can be changed. */
+const changesLimited = () => config.cloud || studioTrialEnabled();
+
 /** Slide changes a post may still make. Its first design is not a redesign, and one that could not be drawn (void) does not count. */
 export async function slideChangesLeft(ownerId: string, postId: string): Promise<{ redesigns: number; wordEdits: number; designed: boolean }> {
   const { rows: [row] } = await pool.query<{ designs: number; edits: number }>(
     "SELECT (count(*) FILTER (WHERE type='slide_design_used') - count(*) FILTER (WHERE type='slide_design_void'))::int AS designs, count(*) FILTER (WHERE type='slide_words_used')::int AS edits FROM studio_event WHERE owner_id=$1 AND post_id=$2",
     [ownerId, postId],
   );
+  if (!changesLimited()) return { redesigns: MAX_SLIDE_REDESIGNS, wordEdits: MAX_SLIDE_WORD_EDITS, designed: row.designs > 0 };
   return { redesigns: Math.max(0, MAX_SLIDE_REDESIGNS - Math.max(0, row.designs - 1)), wordEdits: Math.max(0, MAX_SLIDE_WORD_EDITS - row.edits), designed: row.designs > 0 };
 }
 
 // ---------- Changes asked for in the conversation ----------
 
-type Surface = { finalText: string } | { slides: SlideDesign };
+type Surface = { finalText: string } | { slides: PostSlides };
 /** What a change to the business itself replaced, and the digest of the profile it left. */
 type BrandSurface = { brand: Profile };
 /**
@@ -543,13 +611,15 @@ async function lockPost(client: PoolClient, ownerId: string, postId: string): Pr
 
 const sameSurface = (post: Pick<Post, "finalText" | "slides">, surface: Surface) => ("finalText" in surface ? surface.finalText === post.finalText : sameList(surface.slides.assetIds, post.slides?.assetIds ?? []));
 
-/** Stores a change together with its reply and what undo needs, unless the post no longer shows what the change was made from. */
-export async function applyChange(ownerId: string, postId: string, patch: PostPatch, change: StoredChange & { before: Surface; after: { finalText: string } | { assetIds: string[] } }, from: readonly PostStatus[], runId?: string): Promise<void> {
-  await transaction(async client => {
+/** Stores a change together with its reply and what undo needs, unless the post no longer shows what the change was made from. `also` is stored with it or not at all. Returns the id undo knows it by. */
+export async function applyChange(ownerId: string, postId: string, patch: PostPatch, change: StoredChange & { before: Surface; after: { finalText: string } | { assetIds: string[] } }, from: readonly PostStatus[], runId?: string, also?: (client: PoolClient, changeId: string) => Promise<unknown>): Promise<string> {
+  return transaction(async client => {
     if (studioTrialEnabled()) await assertTrial(client, ownerId, "editsLeft");
     if (!sameSurface(await lockPost(client, ownerId, postId), change.before)) throw new AppError("post_changed", "This post changed while I was working. Check it and ask again.", 409);
     await updatePost(ownerId, postId, patch, from, runId, client);
-    await appendEvent(ownerId, { postId, type: "post_changed", payload: change }, client);
+    const { id } = await appendEvent(ownerId, { postId, type: "post_changed", payload: change }, client);
+    await also?.(client, id);
+    return id;
   });
 }
 
@@ -560,26 +630,29 @@ async function lockBrand(client: PoolClient, ownerId: string, brandId: string): 
 }
 
 /** Stores what the owner said about the business in the conversation with a post, unless the profile changed meanwhile. */
-export async function applyKnowledge(ownerId: string, postId: string, brand: Brand, patch: BrandPatch, said: Pick<StoredChange, "request" | "result">): Promise<void> {
-  await transaction(async client => {
+export async function applyKnowledge(ownerId: string, postId: string, brand: Brand, patch: BrandPatch, said: Pick<StoredChange, "request" | "result">): Promise<string> {
+  return transaction(async client => {
     const current = await lockBrand(client, ownerId, brand.id);
     if (profileDigest(current) !== profileDigest(brand)) throw new AppError("brand_changed", "The business details changed while I was working. Check them and ask again.", 409);
     const changed = await updateBrand(ownerId, brand.id, patch, ["ready"], undefined, client);
-    await appendEvent(ownerId, { postId, type: "post_changed", payload: { ...said, before: { brand: profileOf(current) }, after: { brand: profileDigest(changed) } } satisfies StoredChange }, client);
+    return (await appendEvent(ownerId, { postId, type: "post_changed", payload: { ...said, before: { brand: profileOf(current) }, after: { brand: profileDigest(changed) } } satisfies StoredChange }, client)).id;
   });
 }
 
-export async function undoLatestChange(ownerId: string, postId: string): Promise<void> {
-  await transaction(async client => {
+/** Takes back the latest change and returns what it took back. With `changeId`, only if that is the latest: pressing Undo on an older one must not undo another. */
+export async function undoLatestChange(ownerId: string, postId: string, changeId?: string): Promise<string[]> {
+  return transaction(async client => {
     const post = await lockPost(client, ownerId, postId);
     const { undo } = await postChanges(ownerId, post, client);
     if (!undo.length) throw new AppError("nothing_to_undo", "There is no change to take back.", 409);
-    for (const changeId of undo) {
-      const { rows: [{ before }] } = await client.query<{ before: Surface | BrandSurface }>("SELECT payload->'before' AS before FROM studio_event WHERE id=$1 AND owner_id=$2", [changeId, ownerId]);
+    if (changeId && !undo.includes(changeId)) throw new AppError("not_latest_change", "Something was changed after this. Only the latest change can be taken back.", 409);
+    for (const id of undo) {
+      const { rows: [{ before }] } = await client.query<{ before: Surface | BrandSurface }>("SELECT payload->'before' AS before FROM studio_event WHERE id=$1 AND owner_id=$2", [id, ownerId]);
       if ("brand" in before) await updateBrand(ownerId, post.brandId, profileBack(await lockBrand(client, ownerId, post.brandId), before.brand), ["ready"], undefined, client);
       else await updatePost(ownerId, postId, before, ["ready"], undefined, client);
-      await appendEvent(ownerId, { postId, type: "post_change_undone", payload: { changeId } }, client);
+      await appendEvent(ownerId, { postId, type: "post_change_undone", payload: { changeId: id } }, client);
     }
+    return undo;
   });
 }
 
@@ -605,11 +678,13 @@ export async function postChanges(ownerId: string, post: Pick<Post, "id" | "bran
 }
 
 export async function captionEditsLeft(ownerId: string, postId: string): Promise<number> {
+  if (!changesLimited()) return MAX_CAPTION_WORD_EDITS;
   const { rows: [row] } = await pool.query<{ used: number }>("SELECT count(*)::int AS used FROM studio_event WHERE owner_id=$1 AND post_id=$2 AND type='caption_words_used'", [ownerId, postId]);
   return Math.max(0, MAX_CAPTION_WORD_EDITS - row.used);
 }
 
 export async function changeReads(ownerId: string, postId: string): Promise<number> {
+  if (!changesLimited()) return 0;
   const { rows: [row] } = await pool.query<{ used: number }>("SELECT count(*)::int AS used FROM studio_event WHERE owner_id=$1 AND post_id=$2 AND type='change_read'", [ownerId, postId]);
   return row.used;
 }
@@ -638,7 +713,12 @@ export function refuseTrialRedo(done: boolean) {
 // ---------- Views ----------
 
 /** What a browser may see of the slides: a design's markup never leaves the server. */
-function slidesView(slides: PostSlides | null): PostSlidesView | null {
+export function slidesView(slides: PostSlides | null): PostSlidesView | null {
+  if (isPoster(slides)) {
+    const { kind, assetIds, checks, stale, problem } = slides;
+    const pictures = slides.slides.some(slide => slide.subject);
+    return { kind, assetIds, ...(checks ? { checks } : {}), ...(stale ? { stale } : {}), ...(problem ? { problem } : {}), ...(pictures ? { pictures: true as const } : {}), texts: slides.slides.map(slide => slide.lines.map(line => line.text)) };
+  }
   if (!isDesign(slides)) return slides;
   const { css, slides: markup, images, ...shown } = slides;
   const drawn = [css, ...markup].join("\n");
@@ -651,8 +731,12 @@ const listedPost = (post: Post): ListedPost => ({ ...post, slides: slidesView(po
 export async function postView(ownerId: string, postId: string): Promise<PostView> {
   await failInterruptedPosts(ownerId, postId);
   const post = await requirePost(ownerId, postId);
-  const [variants, assets, { redesigns, wordEdits }, { changes, undo }, trial] = await Promise.all([listVariants(ownerId, postId), listAssets(ownerId, { postId }), slideChangesLeft(ownerId, postId), postChanges(ownerId, post), trialLeft(ownerId)]);
-  return { ...listedPost(post), variants, assets, slideChanges: { redesigns, wordEdits }, changes, canUndo: undo.length > 0, trial };
+  const [messages, thinking, sources, versions, variants, assets, { redesigns, wordEdits }, { changes, undo }, trial] = await Promise.all([listMessages(ownerId, postId), isThinking(ownerId, postId), listSources(ownerId, { postId }), listVersions(ownerId, postId), listVariants(ownerId, postId), listAssets(ownerId, { postId }), slideChangesLeft(ownerId, postId), postChanges(ownerId, post), trialLeft(ownerId)]);
+  return {
+    ...listedPost(post), messages: messages.map(({ context: _context, handled: _handled, ...message }) => message), thinking, sources,
+    versions: versions as PostView["versions"],
+    variants, assets, slideChanges: { redesigns, wordEdits }, changes, canUndo: undo.length > 0, trial,
+  };
 }
 
 export async function brandView(ownerId: string, brandId: string): Promise<BrandView> {

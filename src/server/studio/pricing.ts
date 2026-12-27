@@ -48,6 +48,9 @@ export const IMAGE_INPUT_TOKENS_UPPER_BOUND = 256 * 3;
 /** The same bound for `detail: "high"` on an image that fits 760×760 px: at most 24×24 = 576 patches, times 3, rounded up. */
 export const HIGH_DETAIL_IMAGE_TOKENS_UPPER_BOUND = 1_800;
 
+/** A PDF sent as a file is billed as its text plus a picture of each page; this bounds one of up to 8 pages. */
+export const PDF_INPUT_TOKENS_UPPER_BOUND = 40_000;
+
 /** One web search call; the pages it returns are billed as input tokens of the model that asked. */
 export const WEB_SEARCH_CALL_MICROS = 10_000;
 /** Input the provider may add per search. No limit can be sent, so this is an estimate to correct from studio_spend. */
@@ -62,6 +65,7 @@ export const usdToMicros = (usd: number) => Math.round(usd * 1_000_000);
 // no per-image price: an image is billed by the output tokens its `usage` reports.
 export const IMAGE_PRICES = {
   "gpt-image-2.6-flare": { textInput: 5, imageInput: 8, imageOutput: 30 },
+  "gpt-image-2.6-sunburst": { textInput: 5, imageInput: 8, imageOutput: 30 },
 } as const;
 
 export type ImageModel = keyof typeof IMAGE_PRICES;
@@ -82,7 +86,10 @@ export function imageCostMicros(model: ImageModel, usage: ImageUsage): number {
   return Math.ceil(usage.text_input_tokens * price.textInput + usage.image_input_tokens * price.imageInput + usage.output_tokens * price.imageOutput);
 }
 
-export function imageWorstCaseMicros(model: ImageModel, promptTokensUpperBound: number, imageInputTokens = 0): number {
+/** The same for a slide painted at 1088x1360, high quality. */
+export const POSTER_WORST_CASE_OUTPUT_TOKENS = 6_000;
+
+export function imageWorstCaseMicros(model: ImageModel, promptTokensUpperBound: number, imageInputTokens = 0, outputTokens = IMAGE_WORST_CASE_OUTPUT_TOKENS): number {
   const price = IMAGE_PRICES[model];
-  return Math.ceil(promptTokensUpperBound * price.textInput + imageInputTokens * price.imageInput + IMAGE_WORST_CASE_OUTPUT_TOKENS * price.imageOutput);
+  return Math.ceil(promptTokensUpperBound * price.textInput + imageInputTokens * price.imageInput + outputTokens * price.imageOutput);
 }

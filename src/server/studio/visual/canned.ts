@@ -5,7 +5,7 @@ import { FALLBACK_KIT } from "./tokens";
 export const CANNED = "[Canned]";
 
 /** Cuts at a word boundary and marks the cut, so canned slides stay inside their limits without hiding that they were cut. */
-function shorten(text: string, max: number): string {
+export function shorten(text: string, max: number): string {
   const chars = [...text.replace(/\s+/gu, " ").trim()];
   if (chars.length <= max) return chars.join("");
   const head = chars.slice(0, max - 1).join("");
@@ -13,7 +13,7 @@ function shorten(text: string, max: number): string {
   return `${(space > max / 2 ? head.slice(0, space) : head).replace(/[\s,.;:–—-]+$/u, "")}…`;
 }
 
-const sentences = (paragraph: string) => paragraph.match(/[^.!?…]+[.!?…]*/gu)?.map(sentence => sentence.trim()).filter(Boolean) ?? [];
+export const sentences = (paragraph: string) => paragraph.match(/[^.!?…]+[.!?…]*/gu)?.map(sentence => sentence.trim()).filter(Boolean) ?? [];
 
 /**
  * Stands in for the slide-plan model when live calls are off: slides cut from the final text in order and labelled

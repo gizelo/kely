@@ -1,52 +1,53 @@
-import { brandStyle, gapsIn as sharedGaps, isAnswered, type Angle, type Asset, type Brand, type BrandFact, type BrandView, type BrandStyle, type CritiqueSpan, type Draft, type ListedPost, type Post, type PostView, type Question, type Variant } from "../../shared/studio";
+import {
+  NEEDS_PATTERN, PHOTO_ONLY_IDEA, POST_IN_PROGRESS,
+  type Asset, type Brand, type BrandView, type ListedPost, type MessageCard, type PageSource, type Post, type PostMessage, type PostStatus, type PostView, type SlideCheck,
+} from "../../shared/studio";
 
+export type AssetVM = Pick<Asset, "id" | "kind" | "url" | "meta">;
+type PostAssetVM = AssetVM & Pick<Asset, "createdAt">;
 /**
  * What the screens use from a post. Pages map the server view into this shape before it reaches the browser, so the
  * pipeline's internals (angle checks, critique reasons, rejected angles) are not part of the interface's contract.
  */
-export type VariantVM = Pick<Variant, "id" | "position" | "text" | "canned" | "createdAt"> & {
-  angle: Pick<Angle, "idea" | "hook" | "ref_id" | "ref_quote" | "form" | "reader">;
-  draft: Pick<Draft, "used_refs" | "length_note" | "set_note">;
-  spans: Pick<CritiqueSpan, "id" | "text" | "replacement" | "applied">[];
+export type PostVM = Pick<PostView, "id" | "brandId" | "platform" | "versionOf" | "title" | "progress" | "idea" | "status" | "questions" | "answers" | "finalText" | "error" | "canned" | "createdAt" | "updatedAt"
+  | "slides" | "changes" | "canUndo" | "trial" | "messages" | "thinking" | "sources" | "versions"> & {
+  /** The text an unfinished older post stopped at, and when its first text was written. */
+  draft: { text: string; createdAt: string } | null;
+  assets: PostAssetVM[];
 };
-export type AssetVM = Pick<Asset, "id" | "kind" | "url" | "meta">;
-export type PostVM = Pick<Post, "id" | "brandId" | "platform" | "job" | "jobInferred" | "title" | "progress" | "idea" | "status" | "questions" | "answers" | "chosenVariantId" | "finalText" | "error" | "canned" | "withPictures" | "createdAt" | "updatedAt"> & Pick<PostView, "slides" | "slideChanges" | "changes" | "canUndo" | "trial"> & {
-  variants: VariantVM[];
-  assets: (AssetVM & Pick<Asset, "createdAt">)[];
-};
-export type PostRowVM = Pick<Post, "id" | "idea" | "title" | "platform" | "status" | "questions" | "answers" | "error" | "progress" | "createdAt" | "updatedAt"> & { cover: string | null };
+export type PostRowVM = Pick<Post, "id" | "idea" | "title" | "platform" | "status" | "createdAt" | "updatedAt"> & { cover: string | null };
 export type BrandVM = Omit<BrandView, "examples"> & { exampleCount: number; voiceSample: string | null };
 
 export function toPostVM(post: PostView): PostVM {
+  const [first] = post.variants;
   return {
-    changes: post.changes, canUndo: post.canUndo, trial: post.trial,
-    id: post.id, brandId: post.brandId, platform: post.platform, job: post.job, jobInferred: post.jobInferred, title: post.title, progress: post.progress,
-    idea: post.idea, status: post.status, questions: post.questions, answers: post.answers,
-    chosenVariantId: post.chosenVariantId, finalText: post.finalText, slides: post.slides, slideChanges: post.slideChanges, error: post.error, canned: post.canned, withPictures: post.withPictures,
-    createdAt: post.createdAt, updatedAt: post.updatedAt,
-    variants: post.variants.map(variant => ({
-      id: variant.id, position: variant.position, text: variant.text, canned: variant.canned, createdAt: variant.createdAt,
-      angle: { idea: variant.angle.idea, hook: variant.angle.hook, ref_id: variant.angle.ref_id, ref_quote: variant.angle.ref_quote, form: variant.angle.form, reader: variant.angle.reader },
-      draft: { used_refs: variant.draft.used_refs, length_note: variant.draft.length_note, set_note: variant.draft.set_note },
-      spans: variant.spans.map(span => ({ id: span.id, text: span.text, replacement: span.replacement, applied: span.applied })),
-    })),
+    id: post.id, brandId: post.brandId, platform: post.platform, versionOf: post.versionOf, title: post.title, progress: post.progress, idea: post.idea, status: post.status,
+    questions: post.questions, answers: post.answers, finalText: post.finalText, error: post.error, canned: post.canned, createdAt: post.createdAt, updatedAt: post.updatedAt,
+    slides: post.slides, changes: post.changes, canUndo: post.canUndo, trial: post.trial, messages: post.messages, thinking: post.thinking, sources: post.sources, versions: post.versions,
+    draft: first ? { text: first.text, createdAt: first.createdAt } : null,
     assets: post.assets.map(asset => ({ id: asset.id, kind: asset.kind, url: asset.url, meta: asset.meta, createdAt: asset.createdAt })),
   };
 }
 
+export const assetUrl = (assetId: string) => `/api/studio/assets/${assetId}`;
+
 export const toPostRowVM = (post: ListedPost): PostRowVM => ({
-  id: post.id, idea: post.idea, title: post.title, platform: post.platform, status: post.status, questions: post.questions, answers: post.answers, error: post.error,
-  progress: post.progress, createdAt: post.createdAt, updatedAt: post.updatedAt, cover: post.slides?.assetIds[0] ? `/api/studio/assets/${post.slides.assetIds[0]}` : null,
+  id: post.id, idea: post.idea, title: post.title, platform: post.platform, status: post.status,
+  createdAt: post.createdAt, updatedAt: post.updatedAt, cover: post.slides?.assetIds[0] ? assetUrl(post.slides.assetIds[0]) : null,
 });
 
 export type BrandRef = { id: string; name: string; logoUrl: string | null };
 /** The day in the viewer's words and time zone. */
-export const dayOf = (at: string) => { const day = new Date(at).toDateString(); return day === new Date().toDateString() ? "today" : "yesterday"; };
-export const brandRef = (brand: Pick<Brand, "id" | "name" | "kit">): BrandRef => ({ id: brand.id, name: brand.name, logoUrl: brand.kit?.logo.assetId ? `/api/studio/assets/${brand.kit.logo.assetId}` : null });
+export function dayOf(at: string, now = new Date()): string {
+  const day = new Date(at);
+  const midnight = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const ago = Math.round((midnight(now) - midnight(day)) / 86_400_000);
+  return ago === 0 ? "today" : ago === 1 ? "yesterday" : day.toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(day.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
+}
+/** "2026-12-31" → "31 Dec 2026": a calendar day, the same in every time zone. */
+export const calendarDay = (isoDay: string) => new Date(`${isoDay}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+export const brandRef = (brand: Pick<Brand, "id" | "name" | "kit">): BrandRef => ({ id: brand.id, name: brand.name, logoUrl: brand.kit?.logo.assetId ? assetUrl(brand.kit.logo.assetId) : null });
 
-/** What a post screen needs from its brand. */
-export type BrandForPost = BrandRef & { pictures?: AssetVM[]; facts: BrandFact[]; style: BrandStyle };
-export const brandForPost = (brand: Pick<Brand, "id" | "name" | "facts" | "language" | "kit">): BrandForPost => ({ ...brandRef(brand), facts: brand.facts, style: brandStyle(brand) });
 
 export function toBrandVM(brand: BrandView): BrandVM {
   const { examples, ...rest } = brand;
@@ -72,54 +73,102 @@ export function postTitle(idea: string): string {
   return first.length <= 64 ? first.replace(/[.:]$/u, "") : `${first.slice(0, first.lastIndexOf(" ", 62) > 20 ? first.lastIndexOf(" ", 62) : 62)}…`;
 }
 
-export type Gap = { token: string; ask: string };
-export const gapsIn = (text: string): Gap[] => sharedGaps(text).map(gap => ({ token: gap.token, ask: gap.ask || "a detail only you know" }));
+/** Older drafts mark a detail only the owner knows with [NEEDS: …]; a reader sees a gap. */
+export const withoutGaps = (text: string) => text.replace(NEEDS_PATTERN, "…");
 
-/** Replaces one gap with the owner's words, or drops it, and tidies the spacing it leaves behind. */
-export function fillGap(text: string, token: string, value: string): string {
-  const index = text.indexOf(token);
-  if (index < 0) return text;
-  if (!value.trim()) {
-    // Drop a standalone label whose only value was the missing detail.
-    const start = text.lastIndexOf("\n", index) + 1;
-    const end = text.indexOf("\n", index + token.length);
-    const prefix = text.slice(start, index);
-    const tail = text.slice(index + token.length, end < 0 ? undefined : end);
-    if (/^[^.!?\n:]*:\s*$/u.test(prefix) && /^[\s.!?]*$/u.test(tail)) {
-      return (text.slice(0, start) + (end < 0 ? "" : text.slice(end + 1))).trim();
-    }
-  }
-  const next = `${text.slice(0, index)}${value.trim()}${text.slice(index + token.length)}`;
-  return next.replace(/[ \t]{2,}/gu, " ").replace(/ +([,.;:!?])/gu, "$1").replace(/\(\s*\)/gu, "").replace(/[ \t]+\n/gu, "\n");
+// ---------- The conversation ----------
+
+export type ThreadEntry = { key: string; author: PostMessage["author"]; text: string; assetIds: string[]; card: MessageCard | null; undone?: boolean };
+
+/** What was said before posts had messages: the idea, the answered questions and the changes made since. */
+function earlierThread(post: PostVM): ThreadEntry[] {
+  const { idea, messages, changes } = post;
+  const [first] = messages;
+  if (post.versionOf || idea === PHOTO_ONLY_IDEA || (first?.author === "owner" && first.text === idea)) return [];
+  const claimed = new Set([...messages.flatMap(message => message.assetIds), ...changes.flatMap(change => change.assetIds ?? [])]);
+  const photos = post.assets.filter(asset => asset.kind === "photo" && !asset.meta.hidden && !asset.meta.from && !claimed.has(asset.id) && (!post.draft || asset.createdAt < post.draft.createdAt));
+  const sent = (questionId?: string) => photos.filter(asset => asset.meta.replyTo === questionId).map(asset => asset.id);
+  const owner = (key: string, text: string, assetIds: string[] = []): ThreadEntry => ({ key, author: "owner", text, assetIds, card: null });
+  const kely = (key: string, text: string, undone?: boolean): ThreadEntry => ({ key, author: "kely", text, assetIds: [], card: null, undone });
+  // Changes made in the conversation have a message of their own.
+  const before = changes.slice(0, Math.max(0, changes.length - messages.filter(message => message.card?.kind === "change").length));
+  return [
+    owner("idea", idea, sent()),
+    ...post.questions.flatMap(question => {
+      const answer = post.answers.find(item => item.questionId === question.id && !item.skipped)?.answer.trim() ?? "";
+      const assetIds = sent(question.id);
+      return answer || assetIds.length ? [kely(`${question.id}-asked`, question.question), owner(question.id, answer && question.opening ? `${question.opening} ${answer}` : answer, assetIds)] : [];
+    }),
+    ...before.flatMap(({ request, result, assetIds, undone }, index) => [
+      ...(request || assetIds?.length ? [owner(`change-${index}`, request, assetIds)] : []),
+      kely(`result-${index}`, result, undone),
+    ]),
+  ];
 }
 
-// ---------- Questions ----------
+export const threadOf = (post: PostVM): ThreadEntry[] => [
+  ...earlierThread(post),
+  ...post.messages.map(({ id, author, text, assetIds, card }) => ({ key: id, author, text, assetIds, card })),
+];
 
-/** Answered or skipped: Kely has no reason to ask it again. */
-export const isSettled = (post: Pick<Post, "answers">, question: Pick<Question, "id">) => isAnswered(post, question) || post.answers.some(answer => answer.questionId === question.id && answer.skipped);
-/** The whole sentence the owner finished: the question's opening and the answer after it. */
-export const finishedSentence = (question: Pick<Question, "opening">, answer: string) => (question.opening ? `${question.opening} ${answer}` : answer);
-export const answeredCount = (post: Pick<Post, "questions" | "answers">) => post.questions.filter(question => isAnswered(post, question)).length;
+const settled = (card: MessageCard) => "chosen" in card && card.chosen !== undefined;
+
+/** Whether the card under this message still takes a press. A newer card of the same kind or the owner's own words can overtake it. */
+export function isOpen(post: Pick<PostVM, "messages" | "status" | "canUndo">, messageId: string): boolean {
+  const at = post.messages.findIndex(message => message.id === messageId);
+  const card = post.messages[at]?.card;
+  if (!card || settled(card)) return false;
+  const later = post.messages.slice(at + 1);
+  const overtaken = later.some(message => message.card?.kind === card.kind);
+  switch (card.kind) {
+    case "options": return !later.some(message => message.author === "owner");
+    case "brief": return !overtaken && (post.status === "draft" || post.status === "questions_ready" || post.status === "failed");
+    case "failed": return !overtaken && !later.some(message => message.card?.kind === "ready");
+    case "change": return !card.undone && post.canUndo && post.status === "ready" && !later.some(message => message.card?.kind === "change" && !message.card.undone);
+    case "ready": return false;
+    default: return true;
+  }
+}
+
+// ---------- Checks ----------
+
+const PLAIN_CHECK: Partial<Record<SlideCheck["kind"], string>> = {
+  limit: "Some words may not fit.", overflow: "Some words may not fit.", margin: "Something stands close to the edge.",
+  contrast: "Some words may be hard to read.", font: "The font did not load.", image: "A photo did not load.",
+};
+
+/** What to look at before publishing, in words for the owner: faults, and what could not be checked. */
+export function thingsToCheck(checks: SlideCheck[][] = []) {
+  const said = (wanted: (check: SlideCheck) => boolean) => [...new Set(checks.flatMap((found, index) => found.filter(wanted)
+    .map(check => `${checks.length > 1 ? `Picture ${index + 1}: ` : ""}${PLAIN_CHECK[check.kind] ?? check.message}`)))];
+  return { faults: said(check => check.severity === "error"), notes: said(check => check.severity === "warning" && (check.kind === "text" || check.kind === "product")) };
+}
 
 // ---------- Statuses ----------
 
-export function postStatus(post: PostRowVM): string {
-  switch (post.status) {
-    case "draft": return "Preparing the questions";
-    case "questions_ready": return post.questions.length ? `${answeredCount(post)} of ${post.questions.length} details added` : "Ready to write";
-    case "generating": return "Writing the post";
-    case "variants_ready": return "Ready to review";
-    case "text_final": return "Finish your post";
-    case "rendering": return "Drawing the slides";
-    case "ready": return "Ready to download";
-    case "failed": {
-      const step = post.error?.step;
-      return step === "questions" ? "Questions stopped, try again" : step === "generate" ? "Writing stopped, try again" : step === "render" ? "Slides stopped, try again" : "Stopped, try again";
-    }
+export const isMaking = (post: Pick<Post, "status">) => POST_IN_PROGRESS.includes(post.status);
+
+/** One word for a list. */
+export const POST_STATUS_WORD: Record<PostStatus, string> = {
+  draft: "Draft", questions_ready: "Draft", variants_ready: "Draft", text_final: "Draft", generating: "Writing", rendering: "Drawing", ready: "Ready", failed: "Stopped",
+};
+
+/** What Kely is doing right now while a post is being made or its picture changed. */
+export function makingLine(post: Pick<PostVM, "status" | "progress" | "slides">): string {
+  const { step, stage } = post.progress ?? {};
+  if (post.status === "generating" && step !== "render") {
+    return stage === "pictures" ? "Looking for the right photo" : stage === "write" ? "Writing the caption" : stage === "check" ? "Checking the details" : "Getting everything together";
   }
+  if (stage === "render") return "Checking the picture";
+  return post.slides?.assetIds.length ? "Changing the picture" : stage === "plan" ? "Planning the picture" : "Painting the picture";
 }
 
 // ---------- Sites ----------
+
+/** What pages say that still holds on `today`, an ISO day. A page that did not open vouches for nothing. */
+export const currentThings = (sources: PageSource[], today: string) => sources.filter(source => source.opened)
+  .flatMap(source => source.things.filter(thing => !thing.ends || thing.ends >= today).map(thing => ({ ...thing, url: source.url, checkedAt: source.checkedAt })));
+export type CurrentThingVM = ReturnType<typeof currentThings>[number];
 
 /** "fieldnote.app/x" or "https://www.fieldnote.app" → "https://fieldnote.app/x"; null when it can't be an address. */
 export function normaliseSite(input: string): string | null {
@@ -139,7 +188,7 @@ export const siteHost = (site: string) => {
   try { return new URL(site).hostname.replace(/^www\./u, ""); } catch { return site; }
 };
 
-export { linesToFacts, MAX_FACTS, MIN_FACTS, sentenceLines } from "../../shared/studio";
+export { gapsIn, linesToFacts, MAX_FACTS, MIN_FACTS, sentenceLines } from "../../shared/studio";
 
 /** The stored reason for a failed step, without the catch-all sentence that only repeats what the screen already says. */
 export function errorDetail(error: { code: string; message: string } | null | undefined): string {

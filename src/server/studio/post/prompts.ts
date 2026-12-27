@@ -156,11 +156,12 @@ export function swapPrompt(style: BrandStyle, job: PostJob, asked: { question: s
 
 // ---------- The post, written whole in one call ----------
 
-const truthLines = (name: string) => [
+const truthLines = (name: string, gaps: boolean) => [
   "## Truth: what keeps the post publishable",
-  "- Every factual statement comes from the facts (F...), the idea (I0) or the interview (I1, I2, ...): numbers, dates, names, customers, results, prices, availability, quotes, comparisons, qualities.",
+  "- Every factual statement comes from the facts (F...), the idea (I0), the interview and messages (I1, I2, ...) or a page opened today (P...): numbers, dates, names, customers, results, prices, availability, quotes, comparisons, qualities.",
   "- You may rephrase the material, but not strengthen or extend it. \"Finished 2nd\" stays 2nd; \"we explain the options\" does not become \"we always find the perfect solution\".",
-  `- Never invent a fact, number, customer, name or quote. When the post cannot stand without a detail the material does not contain, such as the date of an event it announces, write a visible placeholder in square brackets: [NEEDS: what is missing]. Keep the word NEEDS as it is and name the missing detail in ${name}, in a few words, because the brand owner reads it and fills it in. Never leave a placeholder for an example, a story or a figure that would only make the post richer: write the post without it.`,
+  gaps ? `- Never invent a fact, number, customer, name or quote. When the post cannot stand without a detail the material does not contain, such as the date of an event it announces, write a visible placeholder in square brackets: [NEEDS: what is missing]. Keep the word NEEDS as it is and name the missing detail in ${name}, in a few words, because the brand owner reads it and fills it in. Never leave a placeholder for an example, a story or a figure that would only make the post richer: write the post without it.`
+    : "- Never invent a fact, number, customer, name or quote. When the material does not contain a detail, write around it: say only what is known, so that the post is complete without it. Never leave a gap, a bracket or a note to the owner.",
   "- Follow the brand constraints and the brief.",
   "- Legal, eligibility, verification and fee caveats take at most one sentence in the whole post and are never repeated. Put that sentence next to the claim it qualifies; it is never the last line of the post. Keep only the caveats the claims in this post need (fees and limits if the post mentions topping up, verification if it invites the reader to start using something that requires it); drop the rest. A brand constraint of this kind counts toward that one sentence.",
 ];
@@ -181,7 +182,7 @@ const formatLines = (platform: Platform) => [
 ];
 
 /** The same for every post of one generation, another version and its fixes included, so the calls share a cached prefix. */
-export function composeDeveloper(platform: Platform, language: Language, hasExamples: boolean): string {
+export function composeDeveloper(platform: Platform, language: Language, hasExamples: boolean, gaps = true): string {
   const name = languageName(language);
   return [
     `# Your task: write the one ${PLATFORMS[platform]} post in ${name} this company would be glad to publish today`,
@@ -200,10 +201,10 @@ export function composeDeveloper(platform: Platform, language: Language, hasExam
     "- Show the thing instead of praising it. Let a number, a scene or a plain consequence do the work.",
     "- A required caveat sits in the paragraph it belongs to, in words a person would use.",
     "- The last line is either what the point comes down to, in concrete words, or one simple next step. Never a caveat, a summary of the post, a slogan or a wish.",
-    `- A next step tells the reader where to go: the address, link, place or contact from the material. When the post invites the reader to do something and the material does not say where, write [NEEDS: ...] for exactly that, in ${name}. Do not add an invitation the idea did not ask for only to have an ending.`,
+    `- A next step tells the reader where to go: the address, link, place or contact from the material. ${gaps ? `When the post invites the reader to do something and the material does not say where, write [NEEDS: ...] for exactly that, in ${name}.` : "When the material does not say where, invite to nothing that needs an address."} Do not add an invitation the idea did not ask for only to have an ending.`,
     `- Write directly in ${name}, as a good native copywriter would.${NATIVE_HINT[language] ?? ""}`,
     "",
-    ...truthLines(name),
+    ...truthLines(name, gaps),
     "",
     ...voiceLines(hasExamples),
     "",
@@ -264,7 +265,7 @@ export function critiquePrompt(angleId: string, draft: string): Prompt {
       "If the brand's example posts (E...) use a pattern themselves, such as a closing question, it is the brand's voice; do not flag it. Emoji and hashtags follow the style settings, not the examples.",
       "",
       "## Problem 2: unsupported claim",
-      "A statement of fact (a number, date, name, result, quality, availability, comparison, quote or customer) that the facts (F...), the idea (I0) and the interview answers (I1, I2, ...) above do not support. A rephrasing that keeps the meaning is supported; a claim that is stronger, broader or more specific than the material is not. [NEEDS: ...] placeholders are deliberate gaps; never flag them.",
+      "A statement of fact (a number, date, name, result, quality, availability, comparison, quote or customer) that the facts (F...), the idea (I0), the interview answers and messages (I1, I2, ...) and the pages (P...) above do not support. A rephrasing that keeps the meaning is supported; a claim that is stronger, broader or more specific than the material is not. [NEEDS: ...] placeholders are deliberate gaps; never flag them.",
       "",
       "## Problem 3: off style",
       "A span that breaks the style settings above: the wrong person (for example \"I\" or \"my\" when the posts speak as the company, or the company voice claiming someone's private life, such as \"we saw a friend\" or \"our friend\"), the wrong form of address, emoji or hashtags where the settings allow none, or legal, eligibility or fee caveats beyond one sentence or repeated across paragraphs (flag the extra caveat sentences). Words inside a quotation the material attributes to a named person are not off style. Report these with type cliche and category off_style.",
@@ -286,14 +287,14 @@ export function critiquePrompt(angleId: string, draft: string): Prompt {
 // ---------- Span rewrite ----------
 
 // `writer` must be the writing step's developer message, byte for byte, so both calls share a cached prefix.
-export function rewritePrompt(writer: string, angleId: string, draft: string, spans: { id: string; text: string; type: string; category: string; reason: string }[]): Prompt {
+export function rewritePrompt(writer: string, angleId: string, draft: string, spans: { id: string; text: string; type: string; category: string; reason: string }[], gaps = true): Prompt {
   return {
     developer: writer,
     user: [
       "This call: fix flagged spans only. Do not write a new post.",
       "An editor flagged spans in your draft below. For each flagged span, return one replacement that fixes the stated problem and fits the surrounding sentence, so that the post still reads naturally when the span is swapped for your replacement:",
       "- cliché: say the same thing concretely with a detail from the material, or return an empty replacement if the sentence works without the span.",
-      "- unsupported: replace it with what the material actually supports, or with a [NEEDS: ...] placeholder for the missing fact, or return an empty replacement to remove it.",
+      `- unsupported: replace it with what the material actually supports, ${gaps ? "or with a [NEEDS: ...] placeholder for the missing fact, " : ""}or return an empty replacement to remove it.`,
       "- off_style: say the same thing as the style settings above require (for example \"I\" becomes \"we\" or the brand name, with the verbs agreeing; a private anecdote becomes something the team came across or a situation people face, no more specific than the answer), keeping the meaning and the material it rests on.",
       "- missing_caveat: return the flagged sentence with the missing condition worked into it, or followed by one short plain sentence that states it, exactly as the material does.",
       "Everything outside the spans stays exactly as it is. Keep the language of the draft and the voice the style settings set. Return one replacement per span ID.",
@@ -322,7 +323,7 @@ export function captionChangePrompt(writer: string, caption: string, request: st
     user: [
       "This call: change the finished caption below as the owner asks. Do not write a new post.",
       "Make this change and nothing else. Every sentence it does not concern stays word for word, in the same language and voice, unless the request is about the language or the voice.",
-      "What the owner states in the request is a fact you may use. Never add any other fact, number, name or claim. If the change cannot be made without one, return the caption unchanged and ask for it in question, in ${languageName(INTERFACE_LANGUAGE)}. Do not use [NEEDS: ...] here.",
+      "What the owner states in the request is a fact you may use. Never add any other fact, number, name or claim. If the change cannot be made without one, return the caption unchanged and ask for it in question, in the language of the request. Do not use [NEEDS: ...] here.",
       "",
       "<<<CAPTION", caption, "CAPTION>>>",
       "",

@@ -3,7 +3,7 @@ import { z } from "zod";
 import {
   analyzeBrandRequestSchema, answersRequestSchema, chooseRequestSchema, createBrandRequestSchema, createPostRequestSchema, exportQuerySchema,
   generateRequestSchema, illustrationRequestSchema, listPostsQuerySchema, postImageUpdateSchema, questionIdSchema, questionsRequestSchema, renderRequestSchema,
-  anotherVersionRequestSchema, emptyRequestSchema, changeRequestSchema, swapQuestionRequestSchema, textRequestSchema, updateAssetRequestSchema, updateBrandRequestSchema, updatePostRequestSchema,
+  anotherVersionRequestSchema, sendMessageRequestSchema, undoRequestSchema, versionRequestSchema, emptyRequestSchema, changeRequestSchema, swapQuestionRequestSchema, textRequestSchema, updateAssetRequestSchema, updateBrandRequestSchema, updatePostRequestSchema,
 } from "../../shared/studio";
 import { auth } from "../auth";
 import { enforceRateLimit } from "../rate-limit";
@@ -14,6 +14,7 @@ import { logFailure, type StudioUser } from "./background";
 import { analyzeBrand, updateBrandAsset, updateBrandDetails, uploadBrandAsset } from "./brand/handlers";
 import { listReferences, rerunPostStyle, uploadReference } from "./brand/post-style";
 import { addVersion, chooseVariant, generateVariants, prepareQuestions, saveAnswers, startPost, swapRequiredQuestion, updateFinalText, updatePostDetails } from "./post/handlers";
+import { sendMessage, startVersion } from "./assistant/handlers";
 import { requestMembership } from "./membership";
 import { changePost, undoChange } from "./post/changes";
 import { ownerSpend } from "./spend";
@@ -108,9 +109,10 @@ export async function handleStudioApi(request: Request, path: string[]): Promise
         else if (action === "text" && method === "PATCH") result = await updateFinalText(user, id, await bodyOf(textRequestSchema));
         else if (action === "render" && method === "POST") result = await renderSlides(user, id, await bodyOf(renderRequestSchema));
         else if (action === "change" && method === "POST") result = await changePost(user, id, await bodyOf(changeRequestSchema));
+        else if (action === "messages" && method === "POST") result = await sendMessage(user, id, await bodyOf(sendMessageRequestSchema));
+        else if (action === "version" && method === "POST") result = await startVersion(user, id, await bodyOf(versionRequestSchema));
         else if (action === "undo" && method === "POST") {
-          await bodyOf(emptyRequestSchema);
-          result = await undoChange(user, id);
+          result = await undoChange(user, id, (await bodyOf(undoRequestSchema)).changeId);
         } else if (action === "assets" && method === "POST") result = await uploadPostImage(user, id, request);
         else if (action === "assets" && method === "PATCH") result = await updatePostImage(user, id, await bodyOf(postImageUpdateSchema));
         else if (action === "illustration" && method === "GET") result = await illustrationQuote(user, id);

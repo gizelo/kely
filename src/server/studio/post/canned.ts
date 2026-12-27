@@ -41,8 +41,8 @@ export function cannedSwap(asked: Pick<Question, "question" | "purpose">): z.inp
   };
 }
 
-/** `number` counts the versions of the post, so each canned one differs. */
-export function cannedPost(items: MaterialItem[], number: number): z.input<typeof composeOutputSchema> {
+/** `number` counts the versions of the post, so each canned one differs. `gaps`: one detail is left open. */
+export function cannedPost(items: MaterialItem[], number: number, gaps = true): z.input<typeof composeOutputSchema> {
   const direction = (index: number) => {
     const item = items[index % items.length];
     return { idea: `${CANNED} Idea ${index + 1} built on ${item.id}.`, first_line: `${CANNED} Hook ${index + 1}: ${item.text.slice(0, 80)}`, ref_id: item.id };
@@ -57,8 +57,7 @@ export function cannedPost(items: MaterialItem[], number: number): z.input<typeo
       `${CANNED} No model wrote this text. ${CLICHE}, this draft rests on ${own.ref_id}:`,
       "",
       items.find(item => item.id === own.ref_id)!.text,
-      "",
-      "The detail that would finish it: [NEEDS: a real detail from the founder]",
+      ...(gaps ? ["", "The detail that would finish it: [NEEDS: a real detail from the founder]"] : []),
     ].join("\n"),
     used_refs: [own.ref_id],
     other_directions: [direction(number), direction(number + 1)],

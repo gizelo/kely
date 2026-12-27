@@ -62,7 +62,6 @@ i { font-style: normal; }
 .k-mark.is-letter { background: var(--ink); color: var(--ground); box-shadow: none; font-weight: 700; }
 .k-mark img { width: 100%; height: 100%; object-fit: contain; padding: 8%; }
 .k-main { flex: 1; padding: 20px var(--side) 64px; }
-.k-main.is-post { padding-top: 14px; }
 
 /* ---------- Blocks ---------- */
 .k-tile { display: grid; gap: 18px; align-content: start; min-width: 0; border: 2px solid var(--line); border-radius: 22px; padding: 22px 26px 26px; }
@@ -99,9 +98,6 @@ i { font-style: normal; }
 button.k-chip:hover, a.k-chip:hover { background: var(--chip-hover); }
 .k-chip[aria-pressed="true"], .k-seg .k-chip[aria-checked="true"] { background: var(--ink); color: var(--ground); }
 .k-chip:disabled { color: var(--ink-2); }
-.k-file { padding: 2px 2px 2px 6px; }
-.k-file > span { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.k-file img { width: 36px; height: 36px; border-radius: 9px; object-fit: cover; }
 .k-seg { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; border-radius: 17px; background: var(--chip); }
 .k-seg .k-chip { min-height: 44px; padding: 6px 16px; border-radius: 13px; background: none; }
 .k-seg .k-chip:hover:not([aria-checked="true"]) { background: var(--chip-hover); }
@@ -145,14 +141,6 @@ button.k-chip:hover, a.k-chip:hover { background: var(--chip-hover); }
 .k-post-state { display: flex; align-items: center; gap: 7px; font-size: 16px; color: var(--ink-2); }
 .k-post-state > .k-i:last-child { margin-left: auto; }
 .k-post-state .k-spin { width: 14px; height: 14px; border-width: 2.5px; }
-
-/* ---------- What only the owner knows ---------- */
-
-/* ---------- Versions ---------- */
-
-/* ---------- The finished post ---------- */
-
-/* ---------- Editing one slide ---------- */
 
 /* ---------- Forms ---------- */
 .k-field { display: grid; gap: 8px; min-width: 0; align-content: start; justify-items: start; }
@@ -218,7 +206,11 @@ textarea.k-input { display: block; resize: none; field-sizing: content; line-hei
 .is-tall .is-add { aspect-ratio: 4 / 5; }
 .k-quote { padding: 4px 0 4px 22px; border-left: 4px solid var(--ink); font-size: 22px; line-height: 1.45; max-width: 860px; overflow-wrap: anywhere; }
 .k-facts li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 20px; padding: 8px 0; border-top: 2px solid var(--neutral); overflow-wrap: anywhere; }
-.k-facts li > :first-child { flex: 1 1 420px; min-width: 0; }
+.k-facts li > :first-child { flex: 1 1 260px; min-width: 0; }
+.k-fact { padding: 8px 0; border-radius: 6px; }
+.k-fact:enabled:hover { text-decoration: underline; text-decoration-color: var(--accent-hover); text-decoration-thickness: 3px; text-underline-offset: 4px; }
+.k-fact-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.k-fact-edit .k-textarea { flex: 1 1 100%; min-height: 46px; }
 .k-facts-side { display: flex; align-items: center; gap: 12px; font-size: 16px; color: var(--ink-2); }
 .k-facts-side > :first-child { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
 .k-facts-side a { text-underline-offset: 0.2em; }
@@ -344,18 +336,16 @@ textarea.k-input { display: block; resize: none; field-sizing: content; line-hei
 .butter-input textarea { display: block; width: 100%; min-height: clamp(68px, 10dvh, 106px); max-height: 30dvh; resize: none; field-sizing: content; font-size: 18px; }
 .butter-input > .k-tools > button:first-child { background: var(--neutral); width: 42px; height: 42px; border-radius: 50%; }
 .butter-input > .k-tools > button:first-child:hover { background: var(--neutral-hover); }
-.butter-input .k-file { min-width: 0; max-width: calc(100% - 122px); }
-.k-btn.butter-send { padding: 0 10px; min-height: 42px; font-size: 14px; }
+.butter-input .k-btn.butter-send { padding: 0 10px; min-height: 42px; font-size: 14px; }
 .butter-send svg { transform: rotate(90deg); }
-.butter-ideas { display: grid; grid-auto-columns: minmax(0,1fr); grid-auto-flow: column; gap: 12px; margin-top: 16px; }
-.butter-ideas li { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.butter-ideas a { display: inline-flex; align-items: center; gap: 5px; padding-inline: 6px; font-size: 13px; color: var(--ink-2); text-decoration: none; }
-.butter-ideas a:hover { text-decoration: underline; }
-.butter-ideas a svg { transform: none; width: 15px; }
+.butter-input ~ .k-bad { margin-top: 14px; }
+.butter-ideas { margin-top: 30px; }
+.butter-ideas li { display: grid; gap: 2px; padding: 8px 0; border-top: 1px solid var(--line); }
+.butter-ideas ul { margin-top: 12px; border-bottom: 1px solid var(--line); }
+.butter-ideas button { padding: 6px 0; font-size: 17px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+.butter-ideas button:hover { text-decoration: underline; text-decoration-color: var(--accent-hover); text-decoration-thickness: 3px; text-underline-offset: 4px; }
+.butter-ideas p { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; padding-bottom: 6px; font-size: 14px; color: var(--ink-2); }
 .butter-look { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-top: 16px; }
-.butter-ideas button { flex: 1; text-align: left; background: var(--accent); display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 15px 17px; border-radius: 16px; font-size: 15px; font-weight: 750; line-height: 1.35; overflow-wrap: anywhere; transition: background .15s; }
-.butter-ideas button:hover { background: var(--accent-hover); }
-.butter-ideas svg { transform: rotate(135deg); width: 18px; }
 .butter-home .k-sec { padding-top: clamp(26px, 4.5dvh, 48px); gap: 15px; }
 .butter-home .k-post-cover { aspect-ratio: 4 / 5; border-radius: 18px; margin-bottom: 5px; }
 .k-post-cover > i { position: absolute; right: 10px; top: 10px; background: white; padding: 6px; border-radius: 50%; box-shadow: 0 2px 6px #0001; }
@@ -369,7 +359,6 @@ textarea.k-input { display: block; resize: none; field-sizing: content; line-hei
   .butter-home h1 { margin-bottom: 16px; }
   .butter-input { padding: 12px 15px; }
   .butter-input textarea { min-height: 64px; }
-  .butter-ideas button { padding: 12px 15px; }
   .butter-home .k-sec { padding-top: 26px; gap: 12px; }
 }
 @media (max-width: 800px) {
@@ -379,7 +368,6 @@ textarea.k-input { display: block; resize: none; field-sizing: content; line-hei
   .k-logo { font-size: 27px; }
   .k-pop-trigger { font-size: 15px; padding-inline: 6px; }
   .butter-home { width: calc(100% - 36px); }
-  .butter-ideas { grid-auto-flow: row; gap: 8px; }
   .butter-home .k-posts { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 22px 14px; }
   .butter-landing .k-main { padding-top: 6vh; }
   .butter-landing h1 { font-size: clamp(36px, 8.7vw, 52px); }

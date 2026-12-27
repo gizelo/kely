@@ -91,18 +91,22 @@ export function pickPages(home: URL, links: { href: string; nav: boolean }[], li
   return scored.sort((a, b) => a.score - b.score || a.order - b.order).slice(0, limit).map(item => item.url);
 }
 
+/** Tells whether a position is inside one of these elements. Ask for positions from left to right: each list is walked once. */
+function within(html: string, names: string[]) {
+  const regions = names.map(name => ({ list: [...spans(html, new RegExp(`<${name}\\b`), new RegExp(`</${name}>`))], next: 0 }));
+  return (at: number) => regions.filter(region => {
+    while (region.next < region.list.length && region.list[region.next].end <= at) region.next += 1;
+    return region.next < region.list.length && region.list[region.next].start <= at;
+  }).length > 0;
+}
+
 export function staticLinks(html: string) {
   const bounded = html.slice(0, 1024 * 1024);
   const links: { href: string; nav: boolean }[] = [];
-  // Both lists and the links run left to right, so each list is walked once.
-  const regions = ["header", "nav"].map(name => ({ list: [...spans(bounded, new RegExp(`<${name}\\b`), new RegExp(`</${name}>`))], next: 0 }));
-  const inRegion = (region: (typeof regions)[number], at: number) => {
-    while (region.next < region.list.length && region.list[region.next].end <= at) region.next += 1;
-    return region.next < region.list.length && region.list[region.next].start <= at;
-  };
+  const inMenu = within(bounded, ["header", "nav"]);
   for (const { at, tag } of openTags(bounded, "a")) {
     const href = tag.match(/(?<![\w-])href\s*=\s*(?:"([^"]*)"|'([^']*)')/iu);
-    if (href) links.push({ href: (href[1] ?? href[2] ?? "").replace(/&amp;/gu, "&"), nav: regions.filter(region => inRegion(region, at)).length > 0 });
+    if (href) links.push({ href: (href[1] ?? href[2] ?? "").replace(/&amp;/gu, "&"), nav: inMenu(at) });
   }
   return links;
 }
@@ -439,7 +443,156 @@ export async function publicPageText(fetcher: SafeFetcher, address: string): Pro
   } catch { return null; }
 }
 
-const NEWS_HINT = /(?:^|[/-])(?:news|blog|press|events?|sales?|offers?|deals?|promo\w*|promotions?|akci[\w-]*|aktsi[\w-]*|акці[^/]*|новини|novyny|novosti|новинки|novinki|aktuell\w*|neuigkeiten|angebote|aktionen|actualites|offres|noticias|ofertas|promocje|aktualnosci|novita|offerte)(?:[/-]|$)/iu;
+export type OpenedDocument = { kind: "page"; url: URL; title: string; text: string; html: string } | { kind: "pdf"; url: URL; bytes: Buffer };
+
+const PDF_LIMIT = 8 * 1024 * 1024;
+const RENDER_WAIT_MS = 20_000;
+const RENDER_ONE_MS = 45_000;
+const isHome = (url: URL) => url.pathname.split("/").filter(Boolean).length === (languagePrefix(url) ? 1 : 0);
+
+/** One public page or PDF as it is now; null when it does not open. A page that only sends to the home page is gone. */
+export async function openDocument(fetcher: SafeFetcher, address: URL): Promise<OpenedDocument | null> {
+  let fetched: Awaited<ReturnType<SafeFetcher["fetch"]>>;
+  try {
+    fetched = await fetcher.fetch(address, { limit: PDF_LIMIT, accept: "text/html,application/xhtml+xml,application/pdf;q=0.9,*/*;q=0.5", timeoutMs: 15_000, maxRedirects: 4, allowRedirect: (_from, to) => to.protocol === "https:" });
+  } catch { return null; }
+  if (fetched.status !== 200 || (isHome(fetched.url) && !isHome(address))) return null;
+  if (fetched.bytes.subarray(0, 1024).includes("%PDF-")) return { kind: "pdf", url: fetched.url, bytes: fetched.bytes };
+  if (!["text/html", "application/xhtml+xml"].includes(fetched.contentType)) return null;
+  const html = decodeText(fetched).slice(0, HTML_LIMIT);
+  // Scripts go first: a shop's page can carry more of them than the text reader looks at.
+  const page = pageText(withoutNotices(replaceSpans(html, EXECUTABLE, END_OF_EXECUTABLE, " ")));
+  return { kind: "page", url: fetched.url, title: page.title || compact(firstContent(html, "title"), 200), text: page.text, html };
+}
+
+/** The text of one page that is written by its scripts, read in the browser; null when that is off, busy or fails. */
+export async function renderedText(fetcher: SafeFetcher, url: URL): Promise<{ title: string; text: string; images: ImageCandidate[] } | null> {
+  if (!studioSiteRender()) return null;
+  const release = await siteReads.acquire(RENDER_WAIT_MS);
+  if (!release) return null;
+  const browser = new SiteBrowser(url, fetcher, []);
+  const timer = setTimeout(() => void browser.close(), RENDER_ONE_MS);
+  try {
+    const { title, text, images } = await browser.render(url, "");
+    return { title, text: tidy(text), images };
+  } catch { return null; } finally {
+    clearTimeout(timer);
+    await browser.close();
+    release();
+  }
+}
+
+/** The address relative ones on a page start from. */
+export function baseAddress(html: string, page: URL): URL {
+  for (const { tag } of openTags(html.slice(0, 512 * 1024), "base")) {
+    const href = attribute(tag, "href");
+    if (href && URL.canParse(href, page)) return new URL(href, page);
+  }
+  return page;
+}
+
+const attribute = (tag: string, name: string) => {
+  const found = tag.match(new RegExp(`(?<![\\w-])${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "iu"));
+  return decodeEntities(found?.[1] ?? found?.[2] ?? "").trim();
+};
+
+export type PageLink = { url: URL; text: string; region: "menu" | "footer" | "body" };
+
+/** The https links of a page with their words. */
+export function pageLinks(html: string, page: URL): PageLink[] {
+  const bounded = html.slice(0, HTML_LIMIT);
+  const base = baseAddress(bounded, page);
+  const inMenu = within(bounded, ["header", "nav"]);
+  const inFooter = within(bounded, ["footer"]);
+  const links: PageLink[] = [];
+  for (const { start, end } of spans(bounded, /<a\s/, /<\/a>/)) {
+    if (links.length >= 1_500) break;
+    const whole = bounded.slice(start, Math.min(end, start + 8_192));
+    const tag = whole.slice(0, whole.indexOf(">") + 1);
+    const href = attribute(tag, "href");
+    if (!href || !URL.canParse(href, base)) continue;
+    const url = new URL(href, base);
+    if (url.protocol === "http:") url.protocol = "https:";
+    if (url.protocol !== "https:") continue;
+    url.hash = "";
+    const [menu, footer] = [inMenu(start), inFooter(start)];
+    links.push({ url, text: compact(stripTags(whole, " "), 200) || attribute(tag, "title") || attribute(tag, "aria-label"), region: footer ? "footer" : menu ? "menu" : "body" });
+  }
+  return links;
+}
+
+const SITEMAP_LIMIT = 5 * 1024 * 1024;
+const MAX_SITEMAPS = 4;
+const MAX_LISTED = 10_000;
+
+/** The addresses a site lists in its sitemap.xml, through at most three of the files an index names. */
+export async function sitemapPages(fetcher: SafeFetcher, home: URL): Promise<URL[]> {
+  const listed = async (url: URL) => {
+    try {
+      const fetched = await fetcher.fetch(url, { limit: SITEMAP_LIMIT, accept: "application/xml,text/xml,*/*;q=0.5", timeoutMs: 10_000, maxRedirects: 2, allowRedirect: (from, to) => to.protocol === "https:" && sameSite(from, to) });
+      const xml = fetched.status === 200 ? decodeText(fetched) : "";
+      const found: URL[] = [];
+      for (const { start, end } of spans(xml, /<loc>/, /<\/loc>/)) {
+        if (found.length >= MAX_LISTED) break;
+        const address = decodeEntities(xml.slice(start + 5, Math.min(end - 6, start + 2_100)).replace(/<!\[CDATA\[|\]\]>/gu, "")).trim().replace(/^http:/iu, "https:");
+        if (URL.canParse(address) && new URL(address).protocol === "https:" && sameSite(home, new URL(address))) found.push(new URL(address));
+      }
+      return { index: /<sitemapindex\b/iu.test(xml.slice(0, 4_096)), found };
+    } catch { return { index: false, found: [] }; }
+  };
+  const first = await listed(new URL("/sitemap.xml", home));
+  if (!first.index) return first.found;
+  // Shops list thousands of products and few pages; the files with offers and pages come first.
+  const rank = (url: URL) => (NEWS_HINT.test(url.pathname.replace(/\.xml$/iu, "")) ? 0 : /page/iu.test(url.pathname) ? 1 : /product|service|post/iu.test(url.pathname) ? 2 : 3);
+  const files = first.found.filter(url => !/\.gz$/iu.test(url.pathname)).sort((a, b) => rank(a) - rank(b)).slice(0, MAX_SITEMAPS - 1);
+  return (await Promise.all(files.map(listed))).flatMap(file => file.found).slice(0, MAX_LISTED);
+}
+
+const DATED_TYPE = /(?:Product|ProductGroup|Event|Festival|Course|Service|Offer|MenuItem|Vehicle|Car)$/u;
+
+/** What a page's structured data says about products, offers and events: a line of text for each, and their pictures. Untrusted text. */
+export function structuredData(html: string, page: URL): { lines: string[]; images: { src: string; label: string }[] } {
+  const lines: string[] = [];
+  const images: { src: string; label: string }[] = [];
+  const base = baseAddress(html, page);
+  let nodes = 0;
+  const words = (value: unknown, max = 200): string => (typeof value === "string" || typeof value === "number" ? compact(String(value), max) : "");
+  const nameOf = (value: unknown): string => (value && typeof value === "object" && !Array.isArray(value) ? words((value as Record<string, unknown>).name) : words(value));
+  const picture = (value: unknown, label: string) => {
+    for (const item of [value].flat().slice(0, 10)) {
+      const src = item && typeof item === "object" ? words((item as Record<string, unknown>).contentUrl ?? (item as Record<string, unknown>).url, 2_000) : words(item, 2_000);
+      if (src && URL.canParse(src, base) && /^https?:$/u.test(new URL(src, base).protocol)) images.push({ src: new URL(src, base).href.replace(/^http:/u, "https:"), label });
+    }
+  };
+  const walk = (value: unknown, depth: number, of: string) => {
+    if (depth > 8 || !value || typeof value !== "object" || (nodes += 1) > 2_000) return;
+    if (Array.isArray(value)) { value.slice(0, 200).forEach(item => walk(item, depth + 1, of)); return; }
+    const record = value as Record<string, unknown>;
+    const type = [record["@type"]].flat().find(item => typeof item === "string" && DATED_TYPE.test(item)) as string | undefined;
+    const name = nameOf(record.name) || of;
+    if (type) {
+      const price = words(record.price) || [words(record.lowPrice), words(record.highPrice)].filter(Boolean).join(" to ");
+      const said = [
+        price && `price ${price} ${words(record.priceCurrency, 10)}`.trim(),
+        words(record.availability).split("/").at(-1),
+        words(record.startDate ?? record.validFrom) && `from ${words(record.startDate ?? record.validFrom, 40)}`,
+        words(record.endDate ?? record.validThrough) && `until ${words(record.endDate ?? record.validThrough, 40)}`,
+        words(record.priceValidUntil) && `price listed until ${words(record.priceValidUntil, 40)}`,
+        nameOf(record.location) && `at ${nameOf(record.location)}`,
+      ].filter(Boolean);
+      if (name && said.length && lines.length < 40) lines.push(`${name}: ${said.join("; ")}`);
+      if (images.length < 30) picture(record.image, name);
+    }
+    for (const [key, child] of Object.entries(record)) if (!["image", "review", "aggregateRating", "location"].includes(key)) walk(child, depth + 1, type ? name : of);
+  };
+  for (const block of jsonLd(html)) try { walk(JSON.parse(block), 0, ""); } catch { /* sites ship broken JSON-LD */ }
+  const meta = new Map([...openTags(html.slice(0, 512 * 1024), "meta")].map(({ tag }) => [attribute(tag, "property").toLowerCase(), attribute(tag, "content")]));
+  const price = meta.get("product:price:amount") || meta.get("og:price:amount");
+  if (price && !lines.some(line => line.includes("price "))) lines.push(`${meta.get("og:title") || "This page"}: price ${price} ${meta.get("product:price:currency") || meta.get("og:price:currency") || ""}`.trim().slice(0, 300));
+  return { lines: [...new Set(lines)], images };
+}
+
+export const NEWS_HINT = /(?:^|[/-])(?:news|blog|press|events?|sales?|offers?|deals?|promo\w*|promotions?|akci[\w-]*|aktsi[\w-]*|акці[^/]*|новини|novyny|novosti|новинки|novinki|aktuell\w*|neuigkeiten|angebote|aktionen|actualites|offres|noticias|ofertas|promocje|aktualnosci|novita|offerte)(?:[/-]|$)/iu;
 
 /** The home page and up to three pages for news and offers, as they are now. Throws when the home page cannot be read. */
 export async function newsPages(website: string): Promise<{ url: string; text: string }[]> {
@@ -465,11 +618,14 @@ export async function newsPages(website: string): Promise<{ url: string; text: s
 
 const compact = (value: string, maximum: number) => decodeEntities(value).replace(/\s+/gu, " ").trim().slice(0, maximum);
 
+const EXECUTABLE = /<(?:script|style|template|noscript|svg)\b/;
+const END_OF_EXECUTABLE = /<\/(?:script|style|template|noscript|svg)>/;
+
 /** Title and visible text of static HTML; scripts, styles, templates and comments never reach the text. */
 export function pageText(html: string, limit = PAGE_TEXT_LIMIT) {
   const bounded = html.slice(0, 512 * 1024);
   const title = compact(firstContent(bounded, "title"), 200);
-  const withoutExecutable = replaceSpans(bounded, /<(?:script|style|template|noscript|svg)\b/, /<\/(?:script|style|template|noscript|svg)>/, " ");
+  const withoutExecutable = replaceSpans(bounded, EXECUTABLE, END_OF_EXECUTABLE, " ");
   return { title, text: compact(stripTags(replaceSpans(withoutExecutable, /<!--/, /-->/, " "), " "), limit) };
 }
 
@@ -613,6 +769,10 @@ function companyNames(blocks: string[]): string[] {
   return [...new Set(names)];
 }
 
+/** The JSON-LD blocks of a page, unparsed. */
+const jsonLd = (html: string) => [...spans(html.slice(0, HTML_LIMIT), /<script\b[^>]{0,300}application\/ld\+json[^>]{0,300}>/iu, /<\/script>/iu)].slice(0, 12)
+  .map(span => html.slice(span.start, span.end).replace(/^<script\b[^>]*>|<\/script>$/giu, ""));
+
 /** What static HTML says about the business, for when the home page could not be rendered. */
 export function staticIdentity(html: string): SiteIdentity {
   const head = html.slice(0, 512 * 1024);
@@ -622,9 +782,7 @@ export function staticIdentity(html: string): SiteIdentity {
   const siteNameTag = [...openTags(head, "meta")].map(item => item.tag).find(tag => /\b(?:property|name)\s*=\s*["']og:site_name["']/iu.test(tag));
   const siteName = siteNameTag?.match(/\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/iu)?.slice(1).find(Boolean) ?? "";
   const title = firstContent(head, "title");
-  const jsonLd = [...spans(html.slice(0, HTML_LIMIT), /<script\b[^>]{0,300}application\/ld\+json[^>]{0,300}>/iu, /<\/script>/iu)].slice(0, 12)
-    .map(span => html.slice(span.start, span.end).replace(/^<script\b[^>]*>|<\/script>$/giu, ""));
-  return { lang, siteName: decodeEntities(siteName).trim().slice(0, 200), title: decodeEntities(title).replace(/\s+/gu, " ").trim().slice(0, 200), companies: companyNames(jsonLd).slice(0, 6) };
+  return { lang, siteName: decodeEntities(siteName).trim().slice(0, 200), title: decodeEntities(title).replace(/\s+/gu, " ").trim().slice(0, 200), companies: companyNames(jsonLd(html)).slice(0, 6) };
 }
 
 /** The og:image of a static page, for when the home page could not be rendered. */

@@ -1,12 +1,16 @@
-import { brandStyle, gapsIn, isDesign, MAX_VERSIONS, unansweredRequired, type AnotherVersionRequest, type AnswersRequest, type Brand, type ChooseRequest, type CreatePostRequest, type GenerateRequest, type PostResponse, type PostStatus, type QuestionsRequest, type TextRequest, type UpdatePostRequest } from "../../../shared/studio";
+import { brandStyle, DEFAULT_PLATFORM, gapsIn, isPlan, PHOTO_ONLY_IDEA, MAX_VERSIONS, unansweredRequired, type AnotherVersionRequest, type AnswersRequest, type Brand, type ChooseRequest, type CreatePostRequest, type GenerateRequest, type PostResponse, type PostStatus, type QuestionsRequest, type TextRequest, type UpdatePostRequest } from "../../../shared/studio";
 import { AppError } from "../../errors";
+import { offerPictureUpdate } from "../assistant/offer";
+import { startTurn } from "../assistant/turn";
 import { failPostStep, logFailure, newRunId, runPostStepInBackground, startableFrom, startProgress, type StudioUser } from "../background";
+import { addMessage } from "../conversation-store";
 import { addVariant, appendEvent, createPost, getVariant, lastPlatform, listAssets, StaleRun, listVariants, postView, refuseTrialRedo, replaceVariants, requireBrand, requirePost, slideChangesLeft, updatePost, type NewVariant } from "../store";
 import { assertRedesignLeft } from "../visual/design-run";
 import { renderSlides } from "../visual/handlers";
 import { knownQuestionIds } from "./canned";
 import { writeAnotherPost, writePost } from "./compose";
 import { answered } from "./material";
+import { photoHints } from "./photos";
 import { normalisedEditDistance, variantOverlap } from "./measure";
 import { swapQuestion, writeQuestions } from "./pipeline";
 import { placeholdersIn } from "./spans";
@@ -16,34 +20,28 @@ export { unansweredRequired };
 
 const AFTER_QUESTIONS: PostStatus[] = ["questions_ready", "variants_ready", "text_final", "ready"];
 
-/** Captions and interview questions can use the existing upload analysis without another vision call. */
-async function photoHints(ownerId: string, postId: string) {
-  const assets = await listAssets(ownerId, { postId });
-  const shown = assets.filter(asset => asset.kind === "photo" && !asset.meta.hidden && !asset.meta.from);
-  return {
-    photos: shown.filter(asset => asset.meta.use !== "example").map(asset => asset.meta.labelBy ? asset.meta.label?.slice(0, 250) : null),
-    reads: shown.flatMap(asset => asset.meta.reads ?? []),
-  };
-}
-
-/** POST /api/studio/posts. Posts are made only for a brand the owner has confirmed. */
+/** POST /api/studio/posts. Stores the idea as the first message and starts Kely on it, or with `wait` leaves that to the message that brings the photos. */
 export async function startPost(user: StudioUser, input: CreatePostRequest): Promise<PostResponse> {
   const brand = await requireBrand(user.id, input.brandId);
   if (brand.status !== "ready") throw new AppError("brand_not_ready", "Confirm the brand before creating posts for it.", 409);
-  const platform = input.platform ?? (await lastPlatform(user.id, brand.id)) ?? "linkedin";
+  const platform = input.platform ?? (await lastPlatform(user.id, brand.id)) ?? DEFAULT_PLATFORM;
   // Until the questions step infers it, an unpicked kind reads as an update, the most general one.
   const post = await createPost(user.id, { brandId: brand.id, idea: input.idea, platform, job: input.job ?? "update", jobInferred: !input.job, withPictures: input.withPictures });
   await appendEvent(user.id, { postId: post.id, brandId: post.brandId, type: "post_created", payload: { job: post.job, jobInferred: post.jobInferred, platform: post.platform, platformRemembered: !input.platform } });
+  if (input.idea !== PHOTO_ONLY_IDEA) {
+    await addMessage(user.id, post.id, { author: "owner", text: input.idea, context: input.url ? { url: input.url } : {} });
+    if (!input.wait) await startTurn(user, post.id);
+  }
   return { post: await postView(user.id, post.id) };
 }
 
 /** PATCH /api/studio/posts/:id. The owner corrects the kind of post Kely inferred; it applies to the next questions and versions. */
 export async function updatePostDetails(user: StudioUser, postId: string, input: UpdatePostRequest): Promise<PostResponse> {
   const post = await requirePost(user.id, postId);
-  // The kind shapes the questions, so it changes only while they can be asked again.
-  startableFrom(post, ["draft", "questions_ready"], "questions");
-  await updatePost(user.id, postId, { job: input.job, jobInferred: false }, [post.status]);
-  await appendEvent(user.id, { postId, type: "post_job_changed", payload: { from: post.job, to: input.job, wasInferred: post.jobInferred } });
+  // Both shape the text, so they change only before it is written.
+  startableFrom(post, ["draft", "questions_ready"], ["questions", "generate"]);
+  await updatePost(user.id, postId, { ...(input.platform ? { platform: input.platform } : {}), ...(input.job ? { job: input.job, jobInferred: false } : {}) }, [post.status]);
+  if (input.job) await appendEvent(user.id, { postId, type: "post_job_changed", payload: { from: post.job, to: input.job, wasInferred: post.jobInferred } });
   return { post: await postView(user.id, postId) };
 }
 
@@ -227,7 +225,7 @@ export async function updateFinalText(user: StudioUser, postId: string, input: T
   const from = startableFrom(post, ["text_final", "ready"], "render");
   const variant = await getVariant(user.id, postId, post.chosenVariantId);
   const redraw = input.redraw === true && gapsIn(input.text).length === 0 && (await slideChangesLeft(user.id, postId)).redesigns > 0;
-  const kept = isDesign(post.slides) ? post.slides : null;
+  const kept = isPlan(post.slides) ? null : post.slides;
   const drawn = Boolean(kept?.assetIds.length);
   refuseTrialRedo(redraw && drawn);
   await updatePost(user.id, postId, { finalText: input.text, slides: redraw && post.slides ? { ...post.slides, stale: true } : kept, error: null, status: !redraw && drawn ? "ready" : "text_final" }, from);
@@ -241,5 +239,6 @@ export async function updateFinalText(user: StudioUser, postId: string, input: T
     },
   });
   if (redraw) return renderSlides(user, postId, { replan: true });
+  if (kept && post.finalText) await offerPictureUpdate(user, postId, post.finalText, input.text, kept);
   return { post: await postView(user.id, postId) };
 }

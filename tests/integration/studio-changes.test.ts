@@ -56,7 +56,7 @@ async function owner(): Promise<Viewer> {
   return viewer;
 }
 
-async function readyPost(viewer: Viewer) {
+async function readyPost(viewer: Viewer, withPictures = true) {
   const brand = await store.createBrand(viewer.id, { name: "Changes brand", website: "https://example.com/", language: "en", examples: [] });
   await store.updateBrand(viewer.id, brand.id, { status: "ready" });
   const post = await store.createPost(viewer.id, { brandId: brand.id, platform: "linkedin", job: "launch", idea: "A weekly report" });
@@ -64,7 +64,7 @@ async function readyPost(viewer: Viewer) {
     angle: { id: "A1", idea: "Idea", hook: "Hook", ref_id: "F1", ref_quote: "Quote", takeaway: "Takeaway", missing: "", check: null, passed: true, kept: true, keep_note: "" },
     draft: { post: "Text", used_refs: ["F1"], placeholders: [], voice_note: "" }, spans: [], text: TEXT, canned: false,
   }]);
-  await store.updatePost(viewer.id, post.id, { status: "text_final", chosenVariantId: first.id, finalText: first.text });
+  await store.updatePost(viewer.id, post.id, { status: "text_final", withPictures, chosenVariantId: first.id, finalText: first.text });
   await slides.renderSlides(viewer, post.id, {});
   await background.stepsIdle();
   return store.postView(viewer.id, post.id);
@@ -102,7 +102,8 @@ test("changes by request can be taken back one by one, and an edit by hand is ne
 
 test("a photo is used the way the message means it, and a request about both places is taken back as one", async () => {
   const viewer = await owner();
-  const post = await readyPost(viewer);
+  // Without pictures of Kely's own the slides are designs, where a photo stands as it is.
+  const post = await readyPost(viewer, false);
   const other = await readyPost(viewer);
   const cup = await sharp({ create: { width: 300, height: 300, channels: 3, background: "#b33" } }).png().toBuffer();
   const bytes = await sharp({ create: { width: 900, height: 700, channels: 3, background: "#fff" } }).composite([{ input: cup, left: 300, top: 200 }]).jpeg().toBuffer();

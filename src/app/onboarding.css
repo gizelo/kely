@@ -90,11 +90,25 @@
 .ob-site + .ob-section { max-width: 660px; margin: 28px auto; }
 
 /* Details expand on the page. Only the save action stays in view while editing. */
-.ob-profile { width: min(calc(100% - 44px), 890px); margin: clamp(10px, 3dvh, 32px) auto 0; padding: 0 0 32px; }
+.ob-profile { width: min(calc(100% - 44px), 1060px); margin: clamp(10px, 3dvh, 32px) auto 0; padding: 0 0 32px; }
 .ob-top, .ob-source { display: flex; align-items: center; gap: 12px; justify-content: space-between; flex-wrap: wrap; }
 .ob-source { margin-top: 18px; font-size: 15px; }
 .ob-profile h1 { font-size: clamp(30px, 3vw, 42px); }
 .ob-profile .ob-intro { font-size: 15px; margin-top: 6px; }
+.ob-known { display: grid; gap: 28px 44px; align-items: start; margin: 30px 0 34px; }
+.ob-known > section { min-width: 0; }
+.ob-known .k-facts { margin-top: 12px; border-bottom: 1px solid #e8dfd7; }
+.ob-known .k-facts li { border-top: 1px solid #e8dfd7; padding: 4px 0; }
+.ob-known .k-facts-side { font-size: 14px; }
+.ob-now { padding: 24px 26px; border-radius: 24px; background: #f3ebe3; }
+.ob-now li { padding: 13px 0; border-top: 1px solid #e0d3c7; }
+.ob-now ul { margin: 12px 0 6px; }
+.ob-now li p { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 14px; color: var(--ink-2); }
+.ob-add summary { display: inline-flex; align-items: center; gap: 8px; min-height: 48px; font-weight: 700; cursor: pointer; list-style: none; }
+.ob-add summary::-webkit-details-marker { display: none; }
+.ob-profile h2 { font-size: 21px; font-weight: 800; letter-spacing: -.03em; }
+@media (min-width: 900px) { .ob-known.has-now { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); } }
+.ob-profile > h2 + .ob-fields { margin-top: 14px; }
 .ob-fields { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px 20px; margin: 24px 0 26px; }
 .ob-main .k-field { gap: 6px; grid-template-columns: minmax(0,1fr); }
 .ob-main .k-label { font-size: 15px; font-weight: 700; }

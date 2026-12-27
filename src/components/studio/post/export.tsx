@@ -29,7 +29,7 @@ export function downloadsFor(post: PostVM, count: number): { main: Download; mor
   const zip = { href: url("zip"), label: "Everything in one ZIP" };
   const pdf = { href: url("pdf"), label: "PDF" };
   const caption = { href: url("caption"), label: "Text as TXT" };
-  const pngs = Array.from({ length: count }, (_, index) => ({ href: url("png", index), label: count === 1 ? "PNG" : `Slide ${index + 1} as PNG` }));
+  const pngs = Array.from({ length: count }, (_, index) => ({ href: url("png", index), label: count === 1 ? "PNG" : `Picture ${index + 1} as PNG` }));
   if (count === 1) return { main: { href: pngs[0]?.href ?? "", label: "Download image" }, more: [pdf, zip, caption], how: "Add the image to a post and paste the text." };
   return post.platform === "linkedin"
     ? { main: { href: pdf.href, label: "Download PDF" }, more: [zip, caption, ...pngs], how: "On LinkedIn, upload the PDF as a document and paste the text above it." }

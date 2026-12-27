@@ -3,12 +3,12 @@ import { brandStyle, materialRefSchema, questionIdSchema, type Brand, type Brand
 import { AppError } from "../../errors";
 import { callModel, STUDIO_MODELS, type StepConfig } from "../openai";
 import { cannedQuestions, cannedRewrite, cannedSwap } from "./canned";
-import { groundedOptions, sharedContext } from "./material";
+import { groundedOptions, sharedContext, type Talk } from "./material";
 import { messages, questionsOutputSchema, questionsPrompt, rewriteOutputSchema, rewritePrompt, swapOutputSchema, swapPrompt, type composeOutputSchema, type critiqueOutputSchema, type Prompt } from "./prompts";
 import { placeholdersIn } from "./spans";
 import { styleViolations } from "./style";
 
-export type Context = { ownerId: string; post: Post; brand: Brand; photos?: (string | null | undefined)[]; /** Text copied from pictures the owner sent as a source. */ reads?: string[] };
+export type Context = { ownerId: string; post: Post; brand: Brand; photos?: (string | null | undefined)[]; /** Text copied from pictures the owner sent as a source. */ reads?: string[]; talk?: Talk };
 
 export const MAX_QUESTIONS = 3;
 // A post a few words under the setting reads the same; expanding it would only invite filler.
@@ -104,7 +104,7 @@ export function toSpans(output: z.output<typeof critiqueOutputSchema>, post: str
     const closest = raw.closest_ref.trim();
     spans.push({
       id: `S${spans.length + 1}`, text, type: raw.type, category: raw.category, reason: clip(raw.reason, 400),
-      closest_ref: /^(I0|[IF][1-9][0-9]?|none)$/u.test(closest) ? closest : "",
+      closest_ref: /^(I0|[IFP][1-9][0-9]?|none)$/u.test(closest) ? closest : "",
       found_in_draft: post.includes(text), replacement: null, applied: false,
     });
   }
@@ -128,7 +128,7 @@ export function withStyleSpans(spans: CritiqueSpan[], text: string, style: Brand
 export async function rewriteSpans(context: Context, shared: string, writer: string, angleId: string, text: string, spans: CritiqueSpan[]) {
   const actionable = spans.filter(span => span.found_in_draft && span.replacement === null);
   if (actionable.length === 0) return { spans, canned: false };
-  const rewrite = await step(context, "rewrite", angleId, STUDIO_MODELS.fix, shared, rewritePrompt(writer, angleId, text, actionable), rewriteOutputSchema, () => cannedRewrite(actionable.map(span => span.id)));
+  const rewrite = await step(context, "rewrite", angleId, STUDIO_MODELS.fix, shared, rewritePrompt(writer, angleId, text, actionable, !context.talk), rewriteOutputSchema, () => cannedRewrite(actionable.map(span => span.id)));
   const replacements = new Map(rewrite.output.replacements.map(item => [item.span_id.trim().toUpperCase(), item.replacement.slice(0, 1000)]));
   return { spans: spans.map(span => span.found_in_draft && span.replacement === null && replacements.has(span.id) ? { ...span, replacement: replacements.get(span.id)! } : span), canned: rewrite.canned };
 }

@@ -14,6 +14,15 @@ export const siteImagesOutputSchema = z.object({
 }).strict();
 type Seen = z.infer<typeof siteImagesOutputSchema>["images"][number];
 
+const BANNER = /(?:^|[^a-z])(?:banners?|promo\w*|sales?|discounts?|black-?friday|cyber-?monday|christmas|xmas|new-?year|halloween|valentine\w*|easter|rabatt|angebot|aktion|weihnacht\w*|akci\w*|aktsi\w*)(?:[^a-z]|$)|акці|знижк|акци|скидк|новорічн/iu;
+
+/** Whether the address or the words of a site picture say that it advertises an offer or a season. Such a picture stays off slides until a model has looked at it. */
+export function looksLikeBanner(src: string, label: string): boolean {
+  let file = src.startsWith("data:") ? "" : src;
+  try { file = decodeURIComponent(new URL(src).pathname.split("/").slice(-2).join("/")); } catch { /* kept as it is */ }
+  return BANNER.test(file) || BANNER.test(label);
+}
+
 /** Site images no model has sorted yet. One the owner relabelled is still sorted; its label stays. */
 export const needsDescription = (asset: Asset) => asset.kind === "image" && asset.meta.source === "site" && !asset.meta.role;
 
@@ -26,7 +35,7 @@ export function visionPrompt(brand: Pick<Brand, "name" | "website" | "language">
     "For each image (M1, M2, ...) return:",
     `- description: at most 14 words in ${languageName(brand.language)}, naming the main subject literally: the objects, people, animals, place or product, and the brand name only if it is visible. For a graphic say what it draws and how ("scattered paw prints in flat grey", "flower made of thin white dashes"). No praise, no marketing words, no guesses about what it means.`,
     "- role: photo (people, animals, places), product (the thing the company sells or a render of it), screenshot (an app or website on screen or in a device), illustration (a drawn or rendered object or scene), graphic (a shape, letterform, light, backdrop or other piece of the brand's own look), pattern (a repeating or tiling ground), icon (one small simple sign).",
-    "- usable: false for what must stay off the brand's posts: a picture whose main subject is another company's logo, badge or payment mark, an advertisement for someone else, an advertising banner of the company itself (an offer, price, discount, sale, product launch or partner campaign, also when it is mostly picture), a decoration for a season or holiday (snow, garlands, hearts, pumpkins, a sale badge), a picture made of text, an empty or broken picture, a plain flat colour. Small foreign marks on clothing, on a screen or on a document of the company itself do not matter. A cropped letterform, backdrop, texture or pattern in the brand's own look is usable: it is what makes a post recognisable.",
+    "- usable: false for what must stay off the brand's posts: a picture whose main subject is another company's logo, badge or payment mark, an advertisement for someone else, an advertising banner of the company itself (an offer, price, discount, sale, product launch or partner campaign, also when it is mostly picture or shows a product of its own), a decoration for a season or holiday (snow, garlands, hearts, pumpkins, a sale badge), a picture made of text, an empty or broken picture, a plain flat colour. Small foreign marks on clothing, on a screen or on a document of the company itself do not matter. A cropped letterform, backdrop, texture or pattern in the brand's own look is usable: it is what makes a post recognisable.",
     "- reason: one short English sentence on why it is or is not usable.",
     "- same_as: the ID of an earlier image in this list that is the same picture, also when it is cropped, zoomed, resized or recompressed differently; an empty string otherwise. Two different photos of the same people, product or place are not the same picture.",
     "",

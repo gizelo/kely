@@ -1,8 +1,6 @@
-import type { z } from "zod";
 import type {
-  changeRequestSchema, ChangeResponse,
-  AnalyzeBrandRequest, Answer, Asset, AssetResponse, Brand, BrandIdeasResponse, BrandResponse, BrandListResponse, CreateBrandRequest, CreatePostRequest, ExportFormat,
-  IllustrationQuote, IllustrationRequest, PostListResponse, PostStyle, PostResponse, RenderRequest, UpdateAssetRequest, UpdateBrandRequest,
+  AnalyzeBrandRequest, Asset, AssetResponse, Brand, BrandIdeasResponse, BrandResponse, BrandListResponse, CreateBrandRequest, CreatePostRequest, ExportFormat,
+  Platform, PostListResponse, PostStyle, PostResponse, RenderRequest, SendMessageRequest, UpdateAssetRequest, UpdateBrandRequest,
 } from "../../shared/studio";
 
 /** GET/POST brands/:id/references and POST brands/:id/post-style. */
@@ -30,13 +28,28 @@ async function send<T>(method: "GET" | "POST" | "PATCH", path: string, body?: un
     body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
   }).catch(() => null);
   if (!response) throw new StudioRequestError(0, "unreachable", UNREACHABLE);
-  const value = await response.json().catch(() => null);
-  if (!response.ok) {
-    const error = value?.error;
+  return answer<T>(response.status, await response.json().catch(() => null));
+}
+
+function answer<T>(status: number, value: { error?: { code?: string; message?: string }; code?: string; message?: string } | null): T {
+  if (status < 200 || status > 299) {
     // Better Auth answers with { code, message } at the top level; the studio API nests it under `error`.
-    throw new StudioRequestError(response.status, error?.code ?? value?.code ?? "request_failed", error?.message ?? value?.message ?? UNREACHABLE);
+    throw new StudioRequestError(status, value?.error?.code ?? value?.code ?? "request_failed", value?.error?.message ?? value?.message ?? UNREACHABLE);
   }
   return value as T;
+}
+
+/** `fetch` cannot say how much of a file has been sent. */
+function upload<T>(path: string, form: FormData, onProgress: (share: number) => void): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open("POST", path);
+    request.responseType = "json";
+    request.upload.onprogress = event => { if (event.lengthComputable) onProgress(event.loaded / event.total); };
+    request.onerror = () => reject(new StudioRequestError(0, "unreachable", UNREACHABLE));
+    request.onload = () => { try { resolve(answer<T>(request.status, request.response)); } catch (failure) { reject(failure); } };
+    request.send(form);
+  });
 }
 
 function fileForm(file: File, fields: Record<string, string>): FormData {
@@ -73,22 +86,18 @@ export const api = {
   updateAsset: (assetId: string, input: UpdateAssetRequest) => send<AssetResponse>("PATCH", studio(`assets/${assetId}`), input),
 
   listPosts: (brandId: string) => send<PostListResponse>("GET", studio(`posts?${new URLSearchParams({ brandId })}`)),
-  createPost: (input: CreatePostRequest) => send<PostResponse>("POST", studio("posts"), input),
+  /** With `wait` Kely starts only when the first message arrives, so photos can be added before it. */
+  createPost: (input: CreatePostRequest & { url?: string; wait?: true }) => send<PostResponse>("POST", studio("posts"), input),
   getPost: (postId: string) => send<PostResponse>("GET", studio(`posts/${postId}`)),
-  prepareQuestions: (postId: string) => send<PostResponse>("POST", studio(`posts/${postId}/questions`), {}),
-  swapQuestion: (postId: string, questionId: string) => send<PostResponse>("POST", studio(`posts/${postId}/questions/${questionId}/swap`), {}),
-  saveAnswers: (postId: string, answers: Answer[]) => send<PostResponse>("POST", studio(`posts/${postId}/answers`), { answers }),
-  generate: (postId: string) => send<PostResponse>("POST", studio(`posts/${postId}/generate`), {}),
-  choose: (postId: string, variantId: string, withPictures: boolean) => send<PostResponse>("POST", studio(`posts/${postId}/choose`), { variantId, withPictures }),
+  updatePost: (postId: string, input: { platform: Platform }) => send<PostResponse>("PATCH", studio(`posts/${postId}`), input),
+  sendMessage: (postId: string, input: SendMessageRequest) => send<PostResponse>("POST", studio(`posts/${postId}/messages`), input),
+  /** The same post for another network: a new post, which the answer holds. */
+  makeVersion: (postId: string, platform: Platform) => send<PostResponse>("POST", studio(`posts/${postId}/version`), { platform }),
   updateText: (postId: string, text: string, was?: string) => send<PostResponse>("PATCH", studio(`posts/${postId}/text`), { text, was }),
   render: (postId: string, input: RenderRequest = {}) => send<PostResponse>("POST", studio(`posts/${postId}/render`), input),
-  illustrationQuote: (postId: string) => send<{ quote: IllustrationQuote }>("GET", studio(`posts/${postId}/illustration`)),
-  generateIllustration: (postId: string, input: IllustrationRequest) => send<PostResponse>("POST", studio(`posts/${postId}/illustration`), input),
-  undoChange: (postId: string) => send<PostResponse>("POST", studio(`posts/${postId}/undo`), {}),
-  /** One message about a finished post; a small paid call reads it, and a change is another one. */
-  changePost: (postId: string, input: z.input<typeof changeRequestSchema>) => send<ChangeResponse>("POST", studio(`posts/${postId}/change`), input),
-  /** `said` are the words sent with the picture; they tell what it is for. */
-  uploadPostImage: (postId: string, file: File, said = "") => send<PostResponse & {asset: Asset}>("POST", studio(`posts/${postId}/assets`), fileForm(file, { said })),
+  undoChange: (postId: string, changeId: string) => send<PostResponse>("POST", studio(`posts/${postId}/undo`), { changeId }),
+  /** `said` are the words sent with the picture; they tell what it is for. `onProgress` gets the share sent, 0 to 1. */
+  uploadPostImage: (postId: string, file: File, said: string, onProgress: (share: number) => void) => upload<PostResponse & { asset: Asset }>(studio(`posts/${postId}/assets`), fileForm(file, { said }), onProgress),
   hidePostImage: (postId: string, assetId: string) => send<PostResponse>("PATCH", studio(`posts/${postId}/assets`), { assetId, hidden: true }),
   exportUrl: (postId: string, format: ExportFormat, slide?: number) => studio(`posts/${postId}/export?format=${format}${slide === undefined ? "" : `&slide=${slide}`}`),
 };

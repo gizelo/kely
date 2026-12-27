@@ -8,29 +8,31 @@ import { api, messageOf } from "../client";
 import { SiteStep } from "../onboarding/site-step";
 import { postsPath } from "../paths";
 import { NewPost } from "../post/posts-home";
+import { SourceLink } from "../post/cards";
 import { StudioShell, type ShellUser } from "../shell";
 import { useTabSignal } from "../tab-signal";
 import { Icon, type IconName } from "../icons";
 import { Button, CannedStrip, Problem, Toast } from "../ui";
 import { usePolling } from "../use-polling";
-import { brandRef, errorDetail, toBrandVM, type AssetVM, type BrandVM } from "../view";
+import { brandRef, calendarDay, errorDetail, toBrandVM, type AssetVM, type BrandVM, type CurrentThingVM } from "../view";
 import { AddFact, BrandBoard, brandImages, BrandPictures, FactList, hostOf, LanguageSelect, styleOf, UploadButton, VoiceControls } from "./parts";
 import { PublishedPosts } from "./post-style";
 import { descriptionOf, suggestions } from "./profile-helpers";
 import { Highlights, Reading } from "./reading";
 import { BrandFields, changedWords, isComplete, wordsOf } from "./sentence";
 
-type Screen = { user: ShellUser; initial: BrandVM; initialAssets: AssetVM[] };
+type Screen = { user: ShellUser; initial: BrandVM; initialAssets: AssetVM[]; things: CurrentThingVM[] };
 type ProfileProps = {
   brand: BrandVM;
   assets: AssetVM[];
+  things: CurrentThingVM[];
   onBrand: (brand: BrandVM) => void;
   onAssets: Dispatch<SetStateAction<AssetVM[]>>;
   onBack?: () => void;
 };
 
 /** The first post can start while the site is being read. Reviewing the full profile is optional. */
-export function BrandScreen({ user, initial, initialAssets }: Screen) {
+export function BrandScreen({ user, initial, initialAssets, things }: Screen) {
   const router = useRouter();
   const [brand, setBrand] = useState(initial);
   const [assets, setAssets] = useState(initialAssets);
@@ -100,7 +102,7 @@ export function BrandScreen({ user, initial, initialAssets }: Screen) {
   return (
     <StudioShell user={user} brand={brandRef(brand)} at="brand">
       <main id="main" className={`k-main ob-main ${profile ? "ob-profile" : "butter-home ob-setup"}`} tabIndex={-1}>
-        {profile && <BrandPage brand={brand} assets={assets} onBrand={setBrand}
+        {profile && <BrandPage brand={brand} assets={assets} things={things} onBrand={setBrand}
           onAssets={setAssets} onBack={showStarter ? () => showProfile(false) : undefined} />}
         {failed && <ReadFailed brand={brand} onBrand={setBrand} />}
         {/* Leave the composer mounted through polling, inline retries and the optional business review. */}
@@ -147,7 +149,7 @@ function ReadFailed({ brand, onBrand }: { brand: BrandVM; onBrand: (brand: Brand
   return (
     <>
       <SiteStep brand={brand} onReading={onBrand} failed={failed} detail={errorDetail(brand.error)} />
-      {kept > 0 && <Facts facts={brand.facts} title="Kept so far" />}
+      {kept > 0 && <KeptFacts facts={brand.facts} />}
     </>
   );
 }
@@ -161,15 +163,38 @@ function Section({ title, icon, children }: { title: string; icon: IconName; chi
   );
 }
 
-function Facts({ facts, title, onRemove, disabled, children }: { facts: BrandFact[]; title?: string; onRemove?: (id: string) => void; disabled?: boolean; children?: ReactNode }) {
+function KeptFacts({ facts }: { facts: BrandFact[] }) {
+  return <Section title="Kept so far" icon="text"><FactList facts={facts} /></Section>;
+}
+
+const FACTS_SHOWN = 6;
+
+function LastingFacts({ facts, children, ...actions }: { facts: BrandFact[]; onRemove: (id: string) => void; onCorrect: (id: string, claim: string) => Promise<boolean>; disabled: boolean; children: ReactNode }) {
   const [all, setAll] = useState(false);
-  const limit = 6;
   return (
-    <Section title={title ?? `Business facts (${facts.length})`} icon="text">
-      <FactList facts={facts} limit={all ? undefined : limit} disabled={disabled} onRemove={onRemove} />
-      {facts.length > limit && <div><Button variant="plain" small aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${facts.length}`}</Button></div>}
+    <section aria-labelledby="facts-title">
+      <h2 id="facts-title">Always true</h2>
+      <p className="ob-intro">Not right? Click a line to correct it, or tell me in a conversation.</p>
+      <FactList facts={facts} limit={all ? undefined : FACTS_SHOWN} {...actions} />
+      {facts.length > FACTS_SHOWN && <Button variant="link" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${facts.length}`}</Button>}
       {children}
-    </Section>
+    </section>
+  );
+}
+
+const THINGS_SHOWN = 8;
+
+/** Offers, prices and news: they come from a page and stop being used when they end. */
+function ForNow({ things }: { things: CurrentThingVM[] }) {
+  if (!things.length) return null;
+  return (
+    <section className="ob-now" aria-labelledby="now-title">
+      <h2 id="now-title">True for now</h2>
+      <ul>{things.slice(0, THINGS_SHOWN).map((thing, index) => (
+        <li key={index}><b>{thing.claim}</b><p><span>{thing.ends ? `until ${calendarDay(thing.ends)}` : "no end date found"}</span><SourceLink url={thing.url} /></p></li>
+      ))}</ul>
+      <p className="ob-intro">I stop using these when they end.</p>
+    </section>
   );
 }
 
@@ -187,7 +212,7 @@ function ReadingNotes({ notes, host, concise }: { notes: string[]; host: string;
   );
 }
 
-function BrandPage({ brand, assets, onBrand, onAssets, onBack }: ProfileProps) {
+function BrandPage({ brand, assets, things, onBrand, onAssets, onBack }: ProfileProps) {
   const [toast, setToast] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -296,13 +321,22 @@ function BrandPage({ brand, assets, onBrand, onAssets, onBack }: ProfileProps) {
   return (
     <>
       <div className="ob-top">
-        <h1>Business profile</h1>
+        <h1>What I know about {brand.name}</h1>
         <Button variant="plain" icon="back" small disabled={locked || dirty}
           onClick={onBack ?? (() => window.location.assign(postsPath(brand.id)))}>{onBack ? "Back to my post" : "Back to posts"}</Button>
       </div>
       <p className="ob-intro" suppressHydrationWarning>Updated {updated} · Changes apply to new posts.</p>
       {brand.error?.step === "analyze" && <Problem small>I couldn’t read {host || "the site"} this time. {errorDetail(brand.error)} Your saved details are still here.</Problem>}
       <ReadingNotes notes={brand.readingNotes} host={host} concise />
+      <div className={`ob-known${things.length ? " has-now" : ""}`}>
+        <LastingFacts facts={brand.facts} disabled={locked} onRemove={id => void patch({ facts: brand.facts.filter(fact => fact.id !== id) }, "Fact removed from future posts.")}
+          onCorrect={(id, claim) => patch({ facts: brand.facts.map(fact => (fact.id === id ? { ...fact, claim, edited: true } : fact)) }, "Corrected. New posts will use it.")}>
+          <details className="ob-add"><summary><Icon name="plus" size={18} />Add a fact</summary><AddFact brand={brand} disabled={locked} onAdded={facts => patch({ facts }, "Fact added.")} /></details>
+        </LastingFacts>
+        <ForNow things={things} />
+      </div>
+
+      <h2>In short</h2>
       <BrandFields brand={brand} words={words} disabled={locked} onChange={setWords} />
 
       <Section title="Language and writing style" icon="answer">
@@ -315,10 +349,6 @@ function BrandPage({ brand, assets, onBrand, onAssets, onBack }: ProfileProps) {
         </div>}
         {(brand.voiceSample ?? brand.brief?.sample) && <blockquote className="k-quote">{brand.voiceSample ?? brand.brief?.sample}</blockquote>}
       </Section>
-
-      <Facts facts={brand.facts} disabled={locked} onRemove={id => void patch({ facts: brand.facts.filter(fact => fact.id !== id) }, "Fact removed from future posts.")}>
-        <AddFact brand={brand} disabled={locked} onAdded={facts => patch({ facts }, "Fact added.")} />
-      </Facts>
 
       <Section title="Photos and graphics" icon="picture">
         <BrandPictures assets={assets} busy={busyImage} onDelete={asset => hideImage(asset, true)}

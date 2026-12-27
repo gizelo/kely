@@ -306,6 +306,12 @@ export class SafeFetcher {
   }
 }
 
+/** Uses the caller's fetcher, or one of its own that is closed afterwards. */
+export async function withFetcher<T>(given: SafeFetcher | undefined, work: (fetcher: SafeFetcher) => Promise<T>): Promise<T> {
+  const fetcher = given ?? new SafeFetcher();
+  try { return await work(fetcher); } finally { if (!given) fetcher.close(); }
+}
+
 export function decodeText(fetched: Pick<Fetched, "bytes" | "charset">) {
   const sniffed = fetched.charset ?? fetched.bytes.subarray(0, 2048).toString("latin1").match(/<meta[^>]+charset=["']?([\w-]+)/iu)?.[1]?.toLowerCase() ?? "utf-8";
   try { return new TextDecoder(sniffed).decode(fetched.bytes); } catch { return new TextDecoder("utf-8").decode(fetched.bytes); }

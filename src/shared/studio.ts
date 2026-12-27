@@ -4,6 +4,8 @@ import { languageSchema, type Language } from "./languages";
 export * from "./languages";
 
 export const PLATFORMS = { linkedin: "LinkedIn", instagram: "Instagram" } as const;
+/** Preselected for an owner's first post; later ones start from the network of the last. */
+export const DEFAULT_PLATFORM = "instagram" as const;
 export const platformSchema = z.enum(["linkedin", "instagram"]);
 export type Platform = z.infer<typeof platformSchema>;
 
@@ -186,7 +188,7 @@ export type StepError = z.infer<typeof stepErrorSchema>;
 /** The stages each long step reports, in order; the interface words them. */
 export const STEP_STAGES = {
   analyze: ["pages", "pictures", "facts", "web", "brief"],
-  generate: ["write", "check"],
+  generate: ["write", "check", "pictures"],
   render: ["plan", "pictures", "render"],
 } as const;
 export type ProgressStep = keyof typeof STEP_STAGES;
@@ -273,8 +275,8 @@ export const angleCheckSchema = z.object({
 export type AngleCheck = z.infer<typeof angleCheckSchema>;
 
 export const angleIdSchema = z.string().regex(/^A[1-9][0-9]?$/u);
-/** I0 is the idea itself, I<n> the answer to Q<n>, F<n> a brand fact. */
-export const materialRefSchema = z.string().regex(/^(?:I0|[IF][1-9][0-9]?)$/u);
+/** I0 is the idea itself, I<n> an answer or message of the owner, F<n> a brand fact, P<n> something a page opened for the post says. */
+export const materialRefSchema = z.string().regex(/^(?:I0|[IFP][1-9][0-9]?)$/u);
 
 /** How a post is built, so three variants differ in structure and not only in their first line. */
 export const angleFormSchema = z.enum(["story", "steps", "result_first", "problem_solution", "detail_zoom", "opinion"]);
@@ -323,7 +325,7 @@ export const critiqueSpanSchema = z.object({
   type: z.enum(["cliche", "unsupported"]),
   category: spanCategorySchema,
   reason: line(400),
-  closest_ref: z.string().regex(/^(I0|[IF][1-9][0-9]?|none)?$/u),
+  closest_ref: z.string().regex(/^(I0|[IFP][1-9][0-9]?|none)?$/u),
   found_in_draft: z.boolean(),
   replacement: line(1000).nullable(),
   applied: z.boolean(),
@@ -447,7 +449,7 @@ export const slideSpecSchema = z.object({
 export type SlideSpec = z.infer<typeof slideSpecSchema>;
 
 export const slideCheckSchema = z.object({
-  kind: z.enum(["limit", "overflow", "min_size", "contrast", "margin", "font", "image"]),
+  kind: z.enum(["limit", "overflow", "min_size", "contrast", "margin", "font", "image", "text", "product"]),
   /** error: the slide should not be published as is; warning: worth a look; info: a substitution or fallback was applied. */
   severity: z.enum(["error", "warning", "info"]),
   slot: line(40),
@@ -509,16 +511,53 @@ export const slideDesignSchema = z.object({
 }).strict();
 export type SlideDesign = z.infer<typeof slideDesignSchema>;
 
-export const postSlidesSchema = z.union([slidePlanSchema, slideDesignSchema]);
+export const posterLineSchema = z.object({
+  role: z.enum(["headline", "support", "price", "detail", "action"]),
+  text: required(160),
+}).strict();
+export type PosterLine = z.infer<typeof posterLineSchema>;
+
+export const posterSlideSchema = z.object({
+  /** Every word on the slide, in reading order. The picture is checked against exactly these. */
+  lines: z.array(posterLineSchema).min(1).max(8),
+  /** What the picture shows, for the image model. */
+  scene: required(1500),
+  /** The real photo the picture is built around, and what must stay true to it. */
+  subject: z.object({ assetId: id, keep: z.enum(["product", "person", "place"]) }).strict().nullable(),
+}).strict();
+export type PosterSlide = z.infer<typeof posterSlideSchema>;
+
+/** Slides painted whole by the image model. Kely places the real logo itself, on top of the painting. */
+export const slidePosterSchema = z.object({
+  kind: z.literal("poster"),
+  /** The art direction all slides of the set share. */
+  look: required(2000),
+  slides: z.array(posterSlideSchema).min(1).max(6),
+  logo: z.object({ assetId: id }).strict().nullable(),
+  /** The paintings without the logo; an edit starts from these. */
+  paintingIds: z.array(id).max(6),
+  /** The finished PNGs on show, in slide order. */
+  assetIds: z.array(id).max(6),
+  checks: z.array(z.array(slideCheckSchema).max(60)).max(6).optional(),
+  stale: z.literal(true).optional(),
+  problem: slideProblemSchema.optional(),
+}).strict();
+export type SlidePoster = z.infer<typeof slidePosterSchema>;
+
+export const postSlidesSchema = z.union([slidePlanSchema, slideDesignSchema, slidePosterSchema]);
 export type PostSlides = z.infer<typeof postSlidesSchema>;
-export const isDesign = <T extends object>(slides: T | null | undefined): slides is Extract<T, { kind: "design" }> => Boolean(slides && "kind" in slides);
+/** Slides made before Kely designed or painted them: filled templates. */
+export const isPlan = <T extends object>(slides: T | null | undefined): slides is Exclude<T, { kind: string }> => Boolean(slides && !("kind" in slides));
+export const isPoster = <T extends object>(slides: T | null | undefined): slides is Extract<T, { kind: "poster" }> => Boolean(slides && "kind" in slides && slides.kind === "poster");
+export const isDesign = <T extends object>(slides: T | null | undefined): slides is Extract<T, { kind: "design" }> => Boolean(slides && "kind" in slides && slides.kind === "design");
 
 /**
  * `texts` holds the plain text pieces of each slide, for editing by hand; empty while the design waits to be drawn.
  * `pictures` is set when a slide shows a picture of the brand or the post, not counting the logo.
  */
 export type SlideDesignView = Omit<SlideDesign, "css" | "slides" | "images"> & { texts: string[][]; pictures?: true };
-export type PostSlidesView = SlidePlan | SlideDesignView;
+export type SlidePosterView = Pick<SlidePoster, "kind" | "assetIds" | "checks" | "stale" | "problem"> & { texts: string[][]; pictures?: true };
+export type PostSlidesView = SlidePlan | SlideDesignView | SlidePosterView;
 
 // ---------- Assets, events, spend ----------
 
@@ -574,6 +613,8 @@ export const assetMetaSchema = z.object({
   labelBy: z.enum(["site", "model", "owner"]).optional(),
   /** For a site image: the page text found next to it, kept when the label is replaced by a description of the picture. */
   context: line(200).optional(),
+  /** For a picture Kely found for one post: what it shows, checked against what the post is about. */
+  subject: line(200).optional(),
   /** For photos and screenshots added to a post: how the slide frames it. */
   treatment: imageTreatmentSchema.optional(),
 }).strict();
@@ -625,6 +666,93 @@ export type SpendSummary = z.infer<typeof spendSummarySchema>;
 /** What `GET spend` shows an owner: their own spend, and only whether the shared cap still has room. */
 export type OwnerSpend = Pick<SpendSummary, "live" | "capUsd" | "ownerUsd" | "recent"> & { capReached: boolean };
 
+// ---------- Conversation and sources ----------
+
+/** Something a page says that can change or end: a price, the terms of an offer, a piece of news. */
+export const currentThingSchema = z.object({
+  kind: z.enum(["price", "offer", "terms", "news"]),
+  /** In the words of the page, as short as it stays exact. */
+  claim: required(400),
+  quote: line(500),
+  /** The quote was found in the page's own text by code; false for a scan or a PDF that only the model read. */
+  quoted: z.boolean(),
+  /** ISO days; null when the page names none. */
+  starts: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u).nullable(),
+  ends: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u).nullable(),
+}).strict();
+export type CurrentThing = z.infer<typeof currentThingSchema>;
+
+export const pageSourceSchema = z.object({
+  id, brandId: id, postId: id.nullable(),
+  url: publicUrl,
+  title: line(300),
+  /** False when the page did not open: nothing it said before counts as checked. */
+  opened: z.boolean(),
+  things: z.array(currentThingSchema).max(20),
+  checkedAt: timestamp,
+}).strict();
+export type PageSource = z.infer<typeof pageSourceSchema>;
+
+const cardOption = z.object({ value: z.string().regex(/^[a-z0-9_-]{1,40}$/u), label: required(80) }).strict();
+/** What the owner can press under one of Kely's messages. `chosen` is set once it is settled; then nothing can be pressed. */
+export const messageCardSchema = z.discriminatedUnion("kind", [
+  /** One question with ready answers; the owner may also just write. */
+  z.object({ kind: z.literal("options"), options: z.array(cardOption).min(1).max(5), chosen: line(40).optional() }).strict(),
+  /** What the post will be made from; "make" starts it. */
+  z.object({
+    kind: z.literal("brief"),
+    title: required(80),
+    points: z.array(z.object({ text: required(300), url: publicUrl.nullable() }).strict()).min(1).max(8),
+    assetIds: z.array(id).max(6),
+    chosen: line(40).optional(),
+  }).strict(),
+  /** The owner and a page say different things about a price, date or term. The owner's choice holds for this post. */
+  z.object({
+    kind: z.literal("conflict"),
+    about: required(120),
+    owner: required(200), page: required(200), url: publicUrl,
+    chosen: z.enum(["owner", "page"]).optional(),
+  }).strict(),
+  /** May this fact be kept for the business and later posts? */
+  z.object({ kind: z.literal("remember"), was: line(400).nullable(), now: required(400), chosen: z.enum(["always", "post"]).optional() }).strict(),
+  /** A photo of a client may be published. */
+  z.object({ kind: z.literal("consent"), assetIds: z.array(id).min(1).max(MAX_SENT_PHOTOS), chosen: z.enum(["yes", "no"]).optional() }).strict(),
+  /** A change that was made; `changeId` is its event, `undone` once it was taken back. */
+  z.object({ kind: z.literal("change"), changeId: id, undone: z.literal(true).optional() }).strict(),
+  /** The post is finished. */
+  z.object({ kind: z.literal("ready") }).strict(),
+  /** Something failed; "retry" starts the same thing again. */
+  z.object({ kind: z.literal("failed"), code: line(60), chosen: line(40).optional() }).strict(),
+]);
+export type MessageCard = z.infer<typeof messageCardSchema>;
+
+export const postMessageSchema = z.object({
+  id,
+  author: z.enum(["owner", "kely"]),
+  text: line(4000),
+  assetIds: z.array(id).max(MAX_SENT_PHOTOS),
+  card: messageCardSchema.nullable(),
+  createdAt: timestamp,
+}).strict();
+export type PostMessage = z.infer<typeof postMessageSchema>;
+
+/**
+ * POST posts/:id/messages. `press` answers a card: "make" on a brief, "retry" on a failure, otherwise one of the
+ * card's values; `text` is then the label that was pressed. The answer arrives by polling the post.
+ */
+export const sendMessageRequestSchema = z.object({
+  text: line(2000),
+  assetIds: z.array(id).max(MAX_SENT_PHOTOS).default([]),
+  /** The slide on screen. */
+  slide: z.number().int().min(0).max(5).nullable().default(null),
+  press: z.object({ messageId: id, value: z.string().regex(/^[a-z0-9_-]{1,40}$/u) }).strict().optional(),
+}).strict().refine(input => input.text || input.assetIds.length || input.press, "Write a message or add a photo.");
+export type SendMessageRequest = z.input<typeof sendMessageRequestSchema>;
+
+/** POST posts/:id/version: a finished post made again for one other network, with its own text. It counts as another post. */
+export const versionRequestSchema = z.object({ platform: platformSchema }).strict();
+export type VersionRequest = z.infer<typeof versionRequestSchema>;
+
 // ---------- Views ----------
 
 export const postSchema = z.object({
@@ -649,6 +777,8 @@ export const postSchema = z.object({
   /** Kely chose `job` from the idea; the owner did not pick it. */
   jobInferred: z.boolean().default(false),
   progress: stepProgressSchema.nullable().default(null),
+  /** The post this one was made from for another network. */
+  versionOf: id.nullable().default(null),
   createdAt: timestamp,
   updatedAt: timestamp,
 }).strict();
@@ -660,6 +790,13 @@ export type ListedPost = Omit<Post, "slides"> & { slides: PostSlidesView | null 
 export type PostChange = { request: string; result: string; assetIds?: string[]; undone?: boolean };
 export type Trial = { postsLeft: number; editsLeft: number };
 export type PostView = ListedPost & {
+  messages: PostMessage[];
+  /** Kely is working on an answer; writing more is fine meanwhile. */
+  thinking: boolean;
+  /** The pages opened for this post, latest check of each. */
+  sources: PageSource[];
+  /** This post for the other networks, itself left out. */
+  versions: { id: string; platform: Platform }[];
   changes: PostChange[];
   /** The latest change can be taken back: what it changed is still as it left it. */
   canUndo: boolean;
@@ -730,6 +867,9 @@ export const illustrationRequestSchema = z.object({
 export type IllustrationRequest = z.infer<typeof illustrationRequestSchema>;
 export type IllustrationQuote = { model: string; live: boolean; worstCaseUsd: number; subject: string };
 
+/** The idea of a post started from a photo alone; Kely then asks what the photo is for. */
+export const PHOTO_ONLY_IDEA = "A photo, sent without words.";
+
 /** Without `platform` the post takes the owner's last post's platform; without `job` Kely infers it with the questions. */
 export const createPostRequestSchema = z.object({
   brandId: id,
@@ -737,11 +877,15 @@ export const createPostRequestSchema = z.object({
   job: postJobSchema.optional(),
   idea: required(2000),
   withPictures: z.boolean().optional(),
+  /** The page the idea came from; Kely opens it first. */
+  url: publicUrl.optional(),
+  /** Photos follow in a message, so Kely waits for it. */
+  wait: z.boolean().optional(),
 }).strict();
 export type CreatePostRequest = z.infer<typeof createPostRequestSchema>;
 
-/** PATCH posts/:id: the owner changes what Kely inferred. */
-export const updatePostRequestSchema = z.object({ job: postJobSchema }).strict();
+/** PATCH posts/:id: the owner changes what Kely inferred or, before the post is made, the network it is for. */
+export const updatePostRequestSchema = z.object({ job: postJobSchema.optional(), platform: platformSchema.optional() }).strict().refine(value => Object.keys(value).length > 0, "Send at least one field.");
 export type UpdatePostRequest = z.infer<typeof updatePostRequestSchema>;
 
 /** POST posts/:id/questions/:questionId/swap: the owner does not know; Kely asks the same thing another way, once. */
@@ -798,7 +942,10 @@ export const changeRequestSchema = z.object({
 }).strict().refine(input => input.request || input.assetIds.length, "Write what to change or add a photo.");
 export type ChangeRequest = z.infer<typeof changeRequestSchema>;
 
-/** POST posts/:id/undo and POST membership. */
+/** POST posts/:id/undo. With `changeId` only that change is taken back, and only while it is the latest. */
+export const undoRequestSchema = z.object({ changeId: id.optional() }).strict();
+
+/** POST membership. */
 export const emptyRequestSchema = z.object({}).strict();
 
 export const exportFormatSchema = z.enum(["png", "zip", "pdf", "caption"]);
@@ -817,7 +964,7 @@ export const listPostsQuerySchema = z.object({ brandId: id.optional() }).strict(
 export type BrandView = Brand & { readingNotes: string[] };
 export type BrandResponse = { brand: BrandView };
 /** News and offers found on request, each with the page that says so. They hold for a day. */
-export const brandIdeasSchema = z.object({ checkedAt: timestamp, items: z.array(z.object({ idea: z.string().max(400), url: z.string().url().max(2000) }).strict()).max(5) }).strict();
+export const brandIdeasSchema = z.object({ checkedAt: timestamp, items: z.array(z.object({ idea: z.string().max(400), url: z.string().url().max(2000), ends: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u).optional() }).strict()).max(5) }).strict();
 export type BrandIdeas = z.infer<typeof brandIdeasSchema>;
 export type BrandIdeasResponse = { ideas: BrandIdeas };
 export type BrandListResponse = { brands: Brand[] };

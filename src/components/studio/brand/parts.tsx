@@ -5,7 +5,7 @@ import { addressWords, brandStyle, IDENTITY_ROLES, languageOptions, type BrandFa
 import { api, LOGO_TYPES, messageOf, PHOTO_TYPES } from "../client";
 import { Icon } from "../icons";
 import { Select } from "../select";
-import { Button, IconButton, Modal, Problem, Segmented, SiteFrame } from "../ui";
+import { Button, GrowingText, IconButton, Modal, Problem, Segmented, SiteFrame } from "../ui";
 import { firstSentences, linesToFacts, MAX_FACTS, toBrandVM, type AssetVM, type BrandVM } from "../view";
 import { plain } from "./plain";
 
@@ -19,22 +19,45 @@ export function factSourceLabel(fact: BrandFact): string {
   return fact.edited ? `${place}, edited by you` : place;
 }
 
-/** Facts with where each came from; site facts open their page, the owner can remove any. */
-export function FactList({ facts, limit, onRemove, disabled }: { facts: BrandFact[]; limit?: number; onRemove?: (id: string) => void; disabled?: boolean }) {
-  const shown = limit ? facts.slice(0, limit) : facts;
+type FactActions = { onRemove?: (id: string) => void; onCorrect?: (id: string, claim: string) => Promise<boolean>; disabled?: boolean };
+
+function Fact({ fact, last, onRemove, onCorrect, disabled }: FactActions & { fact: BrandFact; last: boolean }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  if (draft !== null) {
+    const save = async () => {
+      const claim = draft.trim();
+      if (!claim || disabled) return;
+      if (claim === fact.claim || await onCorrect?.(fact.id, claim)) setDraft(null);
+    };
+    return (
+      <li>
+        <form className="k-fact-edit" onSubmit={event => { event.preventDefault(); void save(); }}>
+          <GrowingText className="k-textarea" autoFocus aria-label="What is right" maxLength={400} value={draft} onChange={event => setDraft(event.target.value.replace(/\n/gu, " "))}
+            onKeyDown={event => {
+              if (event.key === "Escape") setDraft(null);
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); void save(); }
+            }} />
+          <Button type="submit" small busy={disabled} disabled={!draft.trim()}>Save</Button>
+          <Button variant="link" onClick={() => setDraft(null)}>Cancel</Button>
+        </form>
+      </li>
+    );
+  }
   return (
-    <ul className="k-facts">
-      {shown.map(fact => (
-        <li key={fact.id}>
-          <span>{fact.claim}</span>
-          <span className="k-facts-side">
-            {fact.source === "user" ? <span><Icon name="user" size={16} />{factSourceLabel(fact)}</span> : <a href={fact.url} target="_blank" rel="noreferrer noopener" title={`“${fact.quote}”`}><Icon name="globe" size={16} />{factSourceLabel(fact)}</a>}
-            {onRemove && <IconButton icon="x" label={`Take out: ${fact.claim}`} disabled={disabled || facts.length === 1} onClick={() => onRemove(fact.id)} />}
-          </span>
-        </li>
-      ))}
-    </ul>
+    <li>
+      {onCorrect ? <button type="button" className="k-fact" title="Not right? Click to correct it" disabled={disabled} onClick={() => setDraft(fact.claim)}>
+        <span className="k-visually-hidden">Correct: </span>{fact.claim}</button> : <span>{fact.claim}</span>}
+      <span className="k-facts-side">
+        {fact.source === "user" ? <span><Icon name="user" size={16} />{factSourceLabel(fact)}</span> : <a href={fact.url} target="_blank" rel="noreferrer noopener" title={`“${fact.quote}”`}><Icon name="globe" size={16} />{factSourceLabel(fact)}</a>}
+        {onRemove && <IconButton icon="x" label={`Take out: ${fact.claim}`} disabled={disabled || last} onClick={() => onRemove(fact.id)} />}
+      </span>
+    </li>
   );
+}
+
+/** Facts with where each came from; site facts open their page, the owner can correct or remove any. */
+export function FactList({ facts, limit, ...actions }: FactActions & { facts: BrandFact[]; limit?: number }) {
+  return <ul className="k-facts">{(limit ? facts.slice(0, limit) : facts).map(fact => <Fact key={fact.id} fact={fact} last={facts.length === 1} {...actions} />)}</ul>;
 }
 
 export function AddFact({ brand, onAdded, disabled }: { brand: BrandVM; onAdded: (facts: BrandFact[]) => Promise<boolean>; disabled?: boolean }) {

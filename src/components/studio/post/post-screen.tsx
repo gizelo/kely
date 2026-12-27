@@ -1,97 +1,168 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { PostResponse } from "../../../shared/studio";
-import { api, messageOf } from "../client";
+import { MAX_SENT_PHOTOS, PHOTO_ONLY_IDEA, type Platform, type PostResponse } from "../../../shared/studio";
+import { api, messageOf, StudioRequestError } from "../client";
+import { GuestSignup } from "../onboarding/guest-signup";
+import { usePlan } from "../plan";
 import { StudioShell, type ShellUser } from "../shell";
 import { useTabSignal } from "../tab-signal";
+import { Button, Problem, Toast } from "../ui";
 import { usePolling } from "../use-polling";
 import { useStored } from "../use-stored";
-import { isSettled, titleOf, toPostVM, type BrandForPost, type PostVM } from "../view";
-import { Questions } from "./questions";
-import { Result } from "./edit";
-import { Creation } from "./variants";
+import { assetUrl, errorDetail, isMaking, isOpen, titleOf, toPostVM, type BrandRef, type PostVM } from "../view";
+import { Gathered, Making } from "./before";
+import { Composer } from "./composer";
+import { Conversation } from "./conversation";
+import { Preview, Versions, type Write } from "./preview";
 
-export type PostUpdate = {
-  busy: boolean;
-  error: string;
-  run: (work: () => Promise<PostResponse>, continuePost?: boolean) => Promise<boolean>;
+type Props = { user: ShellUser; initial: PostVM; brand: BrandRef };
+
+/** How long an owner's message may wait for the first sign of an answer before the screen stops asking for one. */
+const ANSWER_WITHIN_MS = 90_000;
+/** What Kely says about finished work can arrive just after the work itself. */
+const LAST_WORDS_MS = 6000;
+
+const answerDueIn = (post: PostVM) => {
+  const last = post.messages.at(-1);
+  return last?.author === "owner" ? Math.max(0, ANSWER_WITHIN_MS - (Date.now() - Date.parse(last.createdAt))) : 0;
 };
 
-export type PostStageProps = { post: PostVM; brand: BrandForPost; update: PostUpdate };
-
-export function PostScreen({ user, initial, brand }: { user: ShellUser; initial: PostVM; brand: BrandForPost }) {
+function usePost(initial: PostVM) {
   const [post, setPost] = useState(initial);
-  const [going, setGoing] = useStored(`kely:going:${initial.id}`);
-  const proceed = going === "1";
-  const setProceed = useCallback((on: boolean) => setGoing(on ? "1" : ""), [setGoing]);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const active = useRef(false);
-  const runs = useRef(0);
+  const [writing, setWriting] = useState(false);
+  const [listening, setListening] = useState(false);
+  const active = useRef(0);
+  const writes = useRef(0);
+  const openPlan = usePlan();
+  const working = post.thinking || isMaking(post);
 
-  // A history visit must not spend allowance. Only a request made in this tab goes on by itself, also after a reload.
   useEffect(() => {
-    let left = false;
-    const url = new URL(window.location.href);
-    const start = url.searchParams.get("start") === "1";
-    api.getPost(initial.id).then(({ post: stored }) => {
-      if (left || runs.current) return;
-      setPost(toPostVM(stored));
-      if (start && stored.status === "questions_ready" && !stored.questions.length) setProceed(true);
-    }).catch(() => { /* Keep the served post and offer a manual start. */ }).finally(() => {
-      if (left || !start) return;
-      url.searchParams.delete("start");
-      window.history.replaceState(window.history.state, "", url);
-    });
-    return () => { left = true; };
-  }, [initial.id, setProceed]);
+    const due = answerDueIn(post);
+    if (working || due) setListening(true);
+    if (working) return;
+    const timer = setTimeout(() => setListening(false), due || LAST_WORDS_MS);
+    return () => clearTimeout(timer);
+  }, [post, working]);
 
-  const working = post.status === "generating" || post.status === "rendering";
-  usePolling(working, () => api.getPost(post.id), value => {
-    setPost(toPostVM(value.post));
-    if (value.post.status === "failed") setProceed(false);
-  });
-  const creating = working || (proceed && post.status === "variants_ready");
-  useTabSignal(creating, "Working on your post…", post.status === "ready" ? "Post ready" : "Check your post",
-    post.status === "ready" ? "Your post is ready." : "Open your post to continue.");
+  // An answer that set out before a write came back would show the post as it was before it.
+  const read = useCallback(async () => {
+    const at = writes.current;
+    const { post: stored } = await api.getPost(initial.id);
+    return at === writes.current && !active.current ? toPostVM(stored) : null;
+  }, [initial.id]);
+  const show = useCallback((next: PostVM | null) => { if (next) setPost(now => (JSON.stringify(now) === JSON.stringify(next) ? now : next)); }, []);
+  usePolling(listening, read, show);
+  useEffect(() => {
+    const refresh = () => { if (document.visibilityState === "visible") void read().then(show, () => undefined); };
+    refresh();
+    document.addEventListener("visibilitychange", refresh);
+    return () => document.removeEventListener("visibilitychange", refresh);
+  }, [read, show]);
 
-  const run = useCallback(async (work: () => Promise<PostResponse>, continuePost = false) => {
-    if (active.current) return false;
-    active.current = true;
-    runs.current += 1;
-    setBusy(true);
-    setError("");
+  /** Throws what went wrong, after showing the post as it now is. */
+  const change = useCallback(async (work: () => Promise<PostResponse>) => {
+    active.current += 1;
+    setWriting(true);
     try {
-      const result = await work();
-      setPost(toPostVM(result.post));
-      setProceed(continuePost && result.post.status !== "failed");
-      return true;
+      const { post: next } = await work();
+      setPost(toPostVM(next));
     } catch (failure) {
-      // A compound action may have saved an answer or caption before failing. Read once, never repeat a write.
-      setProceed(false);
-      setError(messageOf(failure));
+      if (failure instanceof StudioRequestError && failure.code === "trial_exhausted") openPlan();
       const stored = await api.getPost(initial.id).catch(() => null);
       if (stored) setPost(toPostVM(stored.post));
-      return false;
+      throw failure;
     } finally {
-      active.current = false;
-      setBusy(false);
+      writes.current += 1;
+      active.current -= 1;
+      if (!active.current) setWriting(false);
     }
-  }, [initial.id, setProceed]);
-  useEffect(() => { if (proceed && post.status === "ready") setProceed(false); }, [proceed, post.status, setProceed]);
+  }, [initial.id, openPlan]);
+  return { post, writing, change };
+}
 
-  const props = { post, brand, update: { busy, run, error } };
-  const question = post.status === "questions_ready" ? post.questions.find(item => !isSettled(post, item)) : null;
-  const drawn = Boolean(post.slides?.assetIds.length) && (post.status === "ready" || post.status === "rendering");
+function PostWorkspace({ user, initial, brand }: Props) {
+  const { post, writing, change } = usePost(initial);
+  const openPlan = usePlan();
+  const [error, setError] = useState("");
+  const [position, setPosition] = useState(0);
+  const [toast, setToast] = useState("");
+  const [signup, setSignup] = useState(false);
+  const [offered, setOffered] = useStored("kely:offered");
+  const [leaving, setLeaving] = useState(false);
+  const clearToast = useCallback(() => setToast(""), []);
+  const making = isMaking(post);
+  useTabSignal(making, "Working on your post…", post.status === "ready" ? "Post ready" : "Check your post",
+    post.status === "ready" ? "Your post is ready." : "Open your post to continue.");
+
+  const count = post.slides?.assetIds.length ?? 0;
+  const drawn = count > 0 && (post.status === "ready" || post.status === "rendering");
+  const current = Math.min(position, Math.max(0, count - 1));
+  const slide = drawn ? current : null;
+  const write: Write = async work => {
+    setError("");
+    try { await change(work); return ""; }
+    catch (failure) { return messageOf(failure); }
+  };
+  const act = (work: () => Promise<PostResponse>) => { if (!writing) void write(work).then(setError); };
+  const send = async (text: string, assetIds: string[]) => {
+    setError("");
+    await change(() => api.sendMessage(post.id, { text, assetIds, slide }));
+  };
+
+  async function makeVersion(platform: Platform) {
+    if (post.trial && post.trial.postsLeft <= 0) return openPlan();
+    setLeaving(true);
+    setError("");
+    try { window.location.assign(`/studio/post/${(await api.makeVersion(post.id, platform)).post.id}`); }
+    catch (failure) {
+      setLeaving(false);
+      if (failure instanceof StudioRequestError && failure.code === "trial_exhausted") return openPlan();
+      setError(messageOf(failure));
+    }
+  }
+
+  // Work cut off without a word, and posts from before the conversation, have no card to go on from.
+  const idle = !making && !post.thinking && !writing && post.status !== "ready";
+  const last = post.messages.at(-1);
+  const photoOnly = !last && post.idea === PHOTO_ONLY_IDEA;
+  const unsent = post.assets.filter(asset => asset.kind === "photo" && !asset.meta.hidden && !asset.meta.from).slice(0, MAX_SENT_PHOTOS).map(asset => asset.id);
+  const goOn = !idle || post.messages.some(message => isOpen(post, message.id)) ? null
+    : post.status === "failed" ? { label: "Try again", text: "Try again", assetIds: [] }
+    : photoOnly ? (unsent.length ? { label: "Send the photo again", text: "", assetIds: unsent } : null)
+    : !last ? { label: "Make the post", text: "Make the post", assetIds: [] }
+    : last.author === "owner" ? { label: "Go on", text: last.text, assetIds: last.assetIds } : null;
+  const placeholder = drawn ? "Ask for a change" : making ? "Write any time" : "Answer or ask";
+  const composer = <>
+    {(goOn || (idle && photoOnly)) && <div className="post-stuck">
+      {post.status === "failed" ? <Problem small live={false}>{errorDetail(post.error) || "I couldn’t finish. Your work is saved."}</Problem>
+        : photoOnly && <p>The photo didn’t get through. {unsent.length ? "Send it again" : "Add it again below"}, or write what’s new.</p>}
+      {goOn && <Button variant="plain" small onClick={() => act(() => api.sendMessage(post.id, { text: goOn.text, assetIds: goOn.assetIds, slide }))}>{goOn.label}</Button>}
+    </div>}
+    <Composer postId={post.id} placeholder={placeholder} onSend={send} />
+  </>;
+  const cover = signup && <GuestSignup brandId={brand.id} brandName={brand.name} onBack={() => { setSignup(false); setOffered("1"); }} />;
+  const started = making || Boolean(post.finalText || post.draft);
   return (
-    <StudioShell user={user} brand={brand} pictures={brand.pictures?.map(picture => picture.url)}>
-      <main id="main" className="post-workspace" tabIndex={-1}>
-        <h1 className="k-visually-hidden">{titleOf(post)}</h1>
-        {question ? <Questions {...props} key={question.id} question={question} />
-          : drawn ? <Result {...props} user={user} />
-          : <Creation {...props} proceed={proceed} />}
-      </main>
-    </StudioShell>
+    <main id="main" className="post-workspace" data-stage={drawn ? "drawn" : started ? "making" : "talk"} tabIndex={-1}>
+      <h1 className="k-visually-hidden">{titleOf(post)}</h1>
+      <Conversation post={post} busy={writing || leaving} error={error} composer={composer} cover={cover}
+        press={(messageId, value, label) => act(() => api.sendMessage(post.id, { text: label, slide, press: { messageId, value } }))}
+        undo={changeId => act(() => api.undoChange(post.id, changeId))}
+        setPlatform={platform => act(() => api.updatePost(post.id, { platform }))} />
+      <section className="post-visual" aria-label="Your post">
+        {drawn ? <Preview post={post} brand={brand} busy={writing || leaving} write={write} notify={setToast} current={current} setCurrent={setPosition} makeVersion={platform => void makeVersion(platform)}
+          onDownload={() => { if (user.canRegister && !offered) setSignup(true); else setToast("Download started"); }} />
+          : <>
+            <Versions post={post} />
+            {started ? <Making post={post} brand={brand} /> : <Gathered post={post} brand={brand} />}
+          </>}
+      </section>
+      <Toast message={toast} onDone={clearToast} />
+    </main>
   );
+}
+
+export function PostScreen(props: Props) {
+  return <StudioShell user={props.user} brand={props.brand} pictures={props.initial.slides?.assetIds.map(assetUrl)}><PostWorkspace {...props} /></StudioShell>;
 }

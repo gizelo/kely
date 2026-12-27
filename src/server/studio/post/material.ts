@@ -1,9 +1,31 @@
-import { brandStyle, languageName, PLATFORMS, type Answer, type Brand, type BrandFact, type Post, type PostJob, type Question, type QuestionPurpose } from "../../../shared/studio";
+import { brandStyle, languageName, PLATFORMS, type Answer, type Brand, type BrandFact, type PageSource, type Platform, type Post, type PostJob, type Question, type QuestionPurpose } from "../../../shared/studio";
 import { comparable } from "../brand/quotes";
 import { speaker, styleLines } from "./style";
 
-/** One item the writer may rest a claim on: the idea (I0), an interview answer (I<n> answers Q<n>) or a brand fact (F<n>). */
-export type MaterialItem = { id: string; text: string; purpose: QuestionPurpose | "fact" | "idea"; question: string | null };
+/** One item the writer may rest a claim on: the idea (I0), what the owner said later (I<n>), what an opened page says (P<n>) or a brand fact (F<n>). */
+export type MaterialItem = { id: string; text: string; purpose: QuestionPurpose | "fact" | "idea" | "said" | "page"; question: string | null };
+
+/** What the conversation adds to a post's material. */
+export type Talk = {
+  /** The day the post is written, ISO. */
+  today: string;
+  /** The owner's messages after the idea, each with the question it answers. */
+  said: { text: string; asked: string | null }[];
+  brief: { title: string; points: { text: string; url: string | null }[] } | null;
+  /** The latest check of every page opened for this post. */
+  pages: PageSource[];
+  /** The same post, finished for another network. */
+  twin?: { platform: Platform; text: string };
+};
+
+export const isOver = (thing: { ends: string | null }, today: string) => thing.ends !== null && thing.ends < today;
+
+const MAX_REFS = 99;
+const saidItems = (post: Pick<Post, "questions">, talk?: Talk): MaterialItem[] => (talk?.said ?? []).slice(-(MAX_REFS - post.questions.length))
+  .map(({ text, asked }, index) => ({ id: `I${post.questions.length + index + 1}`, text, purpose: "said", question: asked }));
+const pageItems = (talk?: Talk): (MaterialItem & { url: string })[] => (talk?.pages ?? []).filter(page => page.opened)
+  .flatMap(page => page.things.filter(thing => !isOver(thing, talk!.today)).map(thing => ({ text: `${thing.claim}${thing.starts ? ` (from ${thing.starts})` : ""}${thing.ends ? ` (until ${thing.ends})` : ""}`, url: page.url })))
+  .slice(0, MAX_REFS).map((item, index) => ({ ...item, id: `P${index + 1}`, purpose: "page", question: null }));
 
 export function answered(answer: Answer | undefined): answer is Answer {
   return Boolean(answer && !answer.skipped && answer.answer.trim());
@@ -21,8 +43,8 @@ function interviewItems(post: Pick<Post, "questions" | "answers">): MaterialItem
 }
 
 /** In the order an angle falls back to them: what the owner said for this post comes before what the site says. */
-export function materialItems(post: Pick<Post, "idea" | "questions" | "answers">, brand: Pick<Brand, "facts">): MaterialItem[] {
-  return [...interviewItems(post), { id: "I0", text: post.idea, purpose: "idea", question: null }, ...brand.facts.map(fact => ({ id: fact.id, text: fact.quote, purpose: "fact" as const, question: null }))];
+export function materialItems(post: Pick<Post, "idea" | "questions" | "answers">, brand: Pick<Brand, "facts">, talk?: Talk): MaterialItem[] {
+  return [...interviewItems(post), ...saidItems(post, talk), { id: "I0", text: post.idea, purpose: "idea", question: null }, ...pageItems(talk), ...brand.facts.map(fact => ({ id: fact.id, text: fact.quote, purpose: "fact" as const, question: null }))];
 }
 
 /**
@@ -60,11 +82,29 @@ const JOB_MEANING = {
 } as const;
 
 /** `job` null: the kind of post is not decided yet, so the material names none and cannot sway the step that decides it. */
-export type ContextInput = { brand: Brand; post: Pick<Post, "platform" | "idea" | "questions" | "answers"> & { job: PostJob | null }; withInterview: boolean };
+export type ContextInput = { brand: Brand; post: Pick<Post, "platform" | "idea" | "questions" | "answers"> & { job: PostJob | null }; withInterview: boolean; talk?: Talk };
+
+function talkLines(post: Pick<Post, "questions">, talk: Talk): string[] {
+  const lines = ["", "## The conversation about this post", `Today is ${talk.today}.`];
+  const said = saidItems(post, talk);
+  if (said.length) lines.push("The owner's own words after the idea, oldest first. They are as reliable as the idea; a later message corrects an earlier one. What only steers the work (\"make it\", \"another photo\") is not something to write about.");
+  for (const item of said) lines.push(`[${item.id}]${item.question ? ` Asked: ${item.question}` : ""}`, `  Owner: ${item.text}`);
+  if (talk.brief) {
+    lines.push("", "The owner agreed to a post made from this:", `Subject: ${talk.brief.title}`, ...talk.brief.points.map(point => `- ${point.text}${point.url ? ` (${point.url})` : ""}`));
+  }
+  const things = pageItems(talk);
+  if (things.length) lines.push("", "What the pages opened for this post say today. Where an older fact says something else about a price, date or term, these are right, unless the owner's words decide it.", ...things.map(item => `[${item.id}] ${item.text}\n  Source: ${item.url}`));
+  const over = talk.pages.flatMap(page => page.things.filter(thing => isOver(thing, talk.today)));
+  if (over.length) lines.push("", "Already over. Never present these as something one can still get:", ...over.map(thing => `- ${thing.claim} (ended ${thing.ends})`));
+  const shut = talk.pages.filter(page => !page.opened);
+  if (shut.length) lines.push("", "These pages did not open today, so nothing is known to be true of them now. Leave out prices, dates and terms that rest only on them:", ...shut.map(page => `- ${page.url}`));
+  if (talk.twin) lines.push("", `The same post, already finished for ${PLATFORMS[talk.twin.platform]}. Its facts are agreed. Write this one on the terms of the platform named above, with its own first line and shape, not a copy cut to length:`, "<<<POST", talk.twin.text, "POST>>>");
+  return lines;
+}
 
 // Identical for every call of one generation and placed first in every request, so the
 // calls on the same model share one cacheable prefix.
-export function sharedContext({ brand, post, withInterview }: ContextInput): string {
+export function sharedContext({ brand, post, withInterview, talk }: ContextInput): string {
   const style = brandStyle(brand);
   const who = speaker(style);
   const lines: string[] = [
@@ -98,6 +138,8 @@ export function sharedContext({ brand, post, withInterview }: ContextInput): str
       for (const question of skipped) lines.push(`- ${question.question}`);
     }
   }
+
+  if (talk) lines.push(...talkLines(post, talk));
 
   lines.push("", "## Brand brief");
   const brief = brand.brief;

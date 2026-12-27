@@ -1,20 +1,19 @@
-import sharp from "sharp";
-import { gapsIn, isDesign, MAX_SLIDE_REDESIGNS, MAX_SLIDE_WORD_EDITS, type Asset, type Brand, type Post, type PostResponse, type PostSlides, type RenderRequest, type SlideCheck, type SlideDesign } from "../../../shared/studio";
+import { gapsIn, isDesign, isPlan, isPoster, MAX_SLIDE_REDESIGNS, MAX_SLIDE_WORD_EDITS, type Asset, type Post, type PostResponse, type PostSlides, type RenderRequest, type SlidePoster } from "../../../shared/studio";
+import { transaction } from "../../db";
 import { AppError } from "../../errors";
-import { heartbeat, logFailure, newRunId, reportStage, runPostStepInBackground, startableFrom, startProgress, type StudioUser } from "../background";
-import { sitePage } from "../brand/look";
-import { kitFonts } from "../brand/site-fonts";
-import { studioLive, studioNewPictures } from "../env";
-import { appendEvent, applyChange, assertAssetRoom, assertTrialEdit, createAssets, lastDrawnSlides, listAssets, postView, readAssetBytes, refuseTrialRedo, requireBrand, requirePost, slideChangesLeft, StaleRun, updatePost } from "../store";
-import { changeSlides, chooseDesignImages, EXTENSIONS, designSlides, reviseSlides, type BrandLook, type Designed, type DesignBrief, type DesignImage, type DesignImageChoice } from "./design";
+import { afterWordEdit } from "../assistant/offer";
+import { languageOf } from "../assistant/state";
+import { tell } from "../assistant/tell";
+import { logFailure, newRunId, runPostStepInBackground, startableFrom, startProgress, type StudioUser } from "../background";
+import { listMessages } from "../conversation-store";
+import { studioNewPictures } from "../env";
+import { appendEvent, applyChange, assertTrialEdit, postView, refuseTrialRedo, requireBrand, requirePost, slideChangesLeft, StaleRun, updatePost } from "../store";
+import { changeDesign, drawnDesign, errorsIn, resumeDesign, undrawable, withTexts, type DesignRun } from "./design-set";
+import { changeSlidesFor, drawSet, ownPhotos, type Drawn, type DrawNote } from "./draw";
 import { pictureFor, type PhotoUse } from "./photo";
-import { renderDesign, SLIDE_HEIGHT, SLIDE_WIDTH, type DesignRender } from "./renderer";
-import { withSlideTexts } from "./sanitize";
+import { withLines } from "./poster-run";
 
-// Measured sets of three to four slides weigh 0.3 to 1.3 MB, most of it photographs. Checked before a paid call.
-const DESIGN_ROOM_BYTES = 3 * 1024 * 1024;
-
-type Run = { ownerId: string; post: Post; brand: Brand; runId: string };
+type Run = DesignRun & { runId: string };
 
 export const redesignLimit = () => new AppError("redesign_limit_reached", `This post has used its ${MAX_SLIDE_REDESIGNS} redesigns. Its slides stay as they are; you can still edit their text and the caption.`, 409);
 
@@ -23,198 +22,126 @@ export async function assertRedesignLeft(ownerId: string, postId: string) {
   if ((await slideChangesLeft(ownerId, postId)).redesigns === 0) throw redesignLimit();
 }
 
-const errorsIn = (render: DesignRender) => render.checks.flat().filter(check => check.severity === "error").length;
-const findingsOf = (checks: SlideCheck[][]) => checks.flatMap((list, index) => list.map(check => `slide ${index + 1}, ${check.message.replace(/\.$/u, "")}`));
-
-async function loadImages(ownerId: string, choices: DesignImageChoice[]): Promise<DesignImage[]> {
-  const loaded: DesignImage[] = [];
-  for (const choice of choices) {
-    const stored = await readAssetBytes(ownerId, choice.assetId).catch(error => { if (error instanceof AppError && error.code === "not_found") return null; throw error; });
-    if (!stored || !(await sharp(stored.bytes).metadata().catch(() => null))) continue;
-    loaded.push({ ...choice, resource: { body: stored.bytes, contentType: stored.asset.contentType } });
-  }
-  return loaded;
+async function assertWordEditLeft(ownerId: string, postId: string) {
+  await assertTrialEdit(ownerId);
+  if ((await slideChangesLeft(ownerId, postId)).wordEdits === 0) throw new AppError("word_edit_limit_reached", `This post has used its ${MAX_SLIDE_WORD_EDITS} slide changes. You can still change the caption.`, 409);
 }
-
-async function briefFor({ ownerId, post, brand }: Run, images: DesignImage[]): Promise<DesignBrief> {
-  const current = await requirePost(ownerId, post.id);
-  return { brand, post: current, caption: current.finalText, images };
-}
-
-/** The images a stored design names, with what the brand and post say about them today. */
-async function storedImages({ ownerId, post, brand }: Run, design: SlideDesign): Promise<DesignImage[]> {
-  const assets = [...await listAssets(ownerId, { brandId: brand.id }), ...await listAssets(ownerId, { postId: post.id })];
-  return loadImages(ownerId, design.images.map(({ name, assetId }) => {
-    const asset = assets.find(item => item.id === assetId);
-    return { name, assetId, own: Boolean(asset?.postId), label: name.startsWith("logo.") ? `${brand.name} logo` : `${asset?.meta.label?.trim() || "no description"}${asset?.meta.cutout ? " (cut out)" : ""}` };
-  }));
-}
-
-// A call that brings no slides is not counted: a post whose last redesign failed would be left with nothing to show.
-async function counted(run: Run, type: "slide_design_used" | "slide_words_used", call: () => Promise<Designed>): Promise<Designed> {
-  const designed = await call();
-  await appendEvent(run.ownerId, { postId: run.post.id, type });
-  return designed;
-}
-
-const undrawable = (error: unknown) => error instanceof AppError && error.code === "design_undrawable";
 
 /** What a post keeps when its new markup cannot be drawn at all: the slides from before, or a request to design again. */
-async function dropUndrawable({ ownerId, post, runId }: Run, designed: boolean) {
+async function dropUndrawable({ ownerId, post, runId }: Run, resumed: boolean) {
   const before = post.slides;
   const unfinished = isDesign(before) && Boolean(before.todo);
-  if (designed || unfinished) await appendEvent(ownerId, { postId: post.id, type: "slide_design_void" });
+  if (resumed && unfinished) await appendEvent(ownerId, { postId: post.id, type: "slide_design_void" });
   const slides: PostSlides | null = !before?.assetIds.length ? null : unfinished ? { ...before, stale: true } : before;
   await updatePost(ownerId, post.id, { slides }, ["rendering"], runId);
 }
 
-async function draw({ ownerId, brand }: Run, design: SlideDesign, images: DesignImage[]): Promise<DesignRender> {
-  reportStage("render", { slides: design.slides.length });
-  await heartbeat();
-  const fonts = await Promise.all(kitFonts(brand.kit, await listAssets(ownerId, { brandId: brand.id })).map(async ({ id, meta }) => ({ family: meta.family!, weight: meta.weight ?? 400, bytes: (await readAssetBytes(ownerId, id)).bytes })));
-  const render = await renderDesign({ css: design.css, slides: design.slides, images: new Map(images.map(image => [image.name, image.resource])), fonts });
-  await heartbeat();
-  return render;
-}
+type Change = { request: string; result: string; assetIds?: string[]; joins?: true; before: { slides: PostSlides }; /** Costs no model call, so it does not use up the free allowance. */ free?: true };
 
-const keep = (run: Run, slides: SlideDesign, canned: boolean) => updatePost(run.ownerId, run.post.id, { slides, ...(canned ? { canned } : {}) }, ["rendering"], run.runId);
-
-async function finish(run: Run, design: SlideDesign, render: DesignRender, reason: string, canned: boolean, revised?: boolean, change?: { request: string; result: string; assetIds?: string[]; joins?: true; before: { slides: SlideDesign } }) {
-  const { ownerId, post, runId } = run;
-  const label = run.post.canned || canned ? { canned: true } : {};
-  const stored = await createAssets(ownerId, render.pngs.map((bytes, index) => ({ postId: post.id, kind: "slide" as const, contentType: "image/png" as const, bytes, meta: { index, width: SLIDE_WIDTH, height: SLIDE_HEIGHT, ...label } })));
-  const { todo: _todo, stale: _stale, problem: _problem, ...finished } = design;
-  const assetIds = stored.map(asset => asset.id);
-  const patch = { slides: { ...finished, assetIds, checks: render.checks }, canned: post.canned || canned, status: "ready" as const, progress: null };
-  if (change) await applyChange(ownerId, post.id, patch, { ...change, after: { assetIds } }, ["rendering"], runId);
+/** Puts finished slides on the post and records them, as a change that can be undone when there is one. */
+async function finish({ ownerId, post, runId }: Run, { slides, canned, milliseconds, revised }: Pick<Drawn, "slides" | "canned" | "milliseconds"> & { revised?: boolean }, reason: string, change?: Change): Promise<string | undefined> {
+  const patch = { slides, canned: post.canned || canned, status: "ready" as const, progress: null };
+  let changeId: string | undefined;
+  if (change?.free) {
+    const { free: _free, ...made } = change;
+    changeId = await transaction(async client => {
+      await updatePost(ownerId, post.id, patch, ["rendering"], runId, client);
+      return (await appendEvent(ownerId, { postId: post.id, type: "post_changed", payload: { ...made, part: true, after: { assetIds: slides.assetIds } } }, client)).id;
+    });
+  } else if (change) changeId = await applyChange(ownerId, post.id, patch, { ...change, after: { assetIds: slides.assetIds } }, ["rendering"], runId);
   else await updatePost(ownerId, post.id, patch, ["rendering"], runId);
-  await appendEvent(ownerId, { postId: post.id, type: "slides_rendered", payload: { reason, count: design.slides.length, milliseconds: render.milliseconds, errors: errorsIn(render), canned: post.canned || canned, ...(revised === undefined ? {} : { revised }) } });
-}
-
-/**
- * Draws a design, lets the model look at it once and draws the corrected one. Each paid answer is stored before it is
- * drawn. Without a usable revision the first render stands if its checks found no error, or if this is already the
- * second attempt at the revision.
- */
-async function drawAndRevise(run: Run, design: SlideDesign, images: DesignImage[], options: { removed: string[]; canned: boolean; secondAttempt: boolean }) {
-  const first = await draw(run, design, images);
-  let best = { design, render: first, revised: false };
-  let canned = options.canned;
-  try {
-    const revised = await reviseSlides({ ownerId: run.ownerId, postId: run.post.id }, await briefFor(run, images), { ...design, caption: null }, first.pngs, [...findingsOf(first.checks), ...options.removed]);
-    canned ||= revised.canned;
-    const next: SlideDesign = { ...design, css: revised.css, slides: revised.slides, todo: "draw" };
-    await keep(run, next, canned);
-    const second = await draw(run, next, images);
-    if (errorsIn(second) <= errorsIn(first)) best = { design: next, render: second, revised: true };
-  } catch (error) {
-    if (error instanceof StaleRun) throw error;
-    if (errorsIn(first) > 0 && !options.secondAttempt && !undrawable(error)) throw error;
-    logFailure("slide revision (the first render is kept)", { step: "render", postId: run.post.id, runId: run.runId }, error);
-  }
-  await finish(run, best.design, best.render, "design", canned, best.revised);
-}
-
-async function lookOf({ ownerId, post, brand }: Run, brandAssets: Asset[], postAssets: Asset[]): Promise<BrandLook> {
-  const bytes = async (assetId: string) => (await readAssetBytes(ownerId, assetId).catch(() => null))?.bytes ?? null;
-  const page = sitePage(brandAssets);
-  const previous = await Promise.all((await lastDrawnSlides(ownerId, brand.id, post.id)).map(bytes));
-  const examples = await Promise.all(postAssets.filter(asset => asset.meta.use === "example" && !asset.meta.hidden).slice(0, 2).map(asset => bytes(asset.id)));
-  return { site: page ? await bytes(page.id) : null, previous: previous.filter(png => png !== null), examples: examples.filter(example => example !== null) };
-}
-
-async function designAgain(run: Run) {
-  const { ownerId, post, brand } = run;
-  await assertAssetRoom(ownerId, DESIGN_ROOM_BYTES);
-  const postAssets = (await listAssets(ownerId, { postId: post.id })).filter(asset => !(studioLive() && asset.kind === "illustration" && asset.meta.canned));
-  const brandAssets = await listAssets(ownerId, { brandId: brand.id });
-  const choices = chooseDesignImages(brand, brandAssets, postAssets, post.finalText ?? "", post.withPictures);
-  const images = await loadImages(ownerId, choices);
-  const brief = await briefFor(run, images);
-  const look = await lookOf(run, brandAssets, postAssets);
-  const designed = await counted(run, "slide_design_used", () => designSlides({ ownerId, postId: post.id }, brief, look));
-  const design: SlideDesign = { kind: "design", css: designed.css, slides: designed.slides, images: images.map(({ name, assetId }) => ({ name, assetId })), assetIds: post.slides?.assetIds ?? [], todo: "revise" };
-  await keep(run, design, designed.canned);
-  await drawAndRevise(run, design, images, { removed: designed.removed, canned: designed.canned, secondAttempt: false });
+  await appendEvent(ownerId, { postId: post.id, type: "slides_rendered", payload: { reason, kind: isPoster(slides) ? "poster" : "design", count: slides.assetIds.length, errors: errorsIn(slides.checks), canned: patch.canned, ...(milliseconds === undefined ? {} : { milliseconds }), ...(revised === undefined ? {} : { revised }) } });
+  return changeId;
 }
 
 /**
  * Starts a run that ends with drawn slides. If it fails while an earlier set is still on show, the post returns to
  * ready with that set and the reason in `slides.problem`; with nothing on show it fails like any other step.
  */
-async function startRun(user: StudioUser, post: Post, options: { reuse: boolean }, work: (run: Run) => Promise<void>): Promise<PostResponse> {
+async function startRun(user: StudioUser, post: Post, options: { reuse: boolean; byHand?: true }, work: (run: Run) => Promise<void>): Promise<PostResponse> {
   const from = startableFrom(post, ["text_final", "ready"], "render");
   const runId = newRunId();
   const progress = startProgress("render", options.reuse ? { stage: "render", counts: { reuse: 1 } } : {});
   await updatePost(user.id, post.id, { status: "rendering", runId, error: null, progress }, from);
   void runPostStepInBackground(user.id, post.id, runId, "render", async () => {
-    const run: Run = { ownerId: user.id, post, brand: await requireBrand(user.id, post.brandId), runId };
+    const run: Run = {
+      ownerId: user.id, post, brand: await requireBrand(user.id, post.brandId), runId,
+      keep: (slides, canned) => updatePost(user.id, post.id, { slides, ...(canned ? { canned } : {}) }, ["rendering"], runId),
+    };
     try {
       await work(run);
     } catch (error) {
       if (error instanceof StaleRun) throw error;
-      if (undrawable(error)) await dropUndrawable(run, !options.reuse);
+      if (undrawable(error)) await dropUndrawable(run, options.reuse);
       const { slides } = await requirePost(user.id, post.id);
       if (!slides?.assetIds.length) throw error;
       logFailure("changing the slides", { step: "render", postId: post.id, runId }, error);
       const known = error instanceof AppError && /^[a-z][a-z_]{0,59}$/u.test(error.code);
       const problem = { code: known ? error.code : "step_failed", message: `${known ? error.message.slice(0, 500) : "The change did not work."} The slides shown are the ones from before.` };
       await updatePost(user.id, post.id, { slides: { ...slides, problem }, status: "ready", progress: null }, ["rendering"], runId);
+      if (options.byHand) await answered(run, async () => tell({ ownerId: user.id, postId: post.id, language: languageOf(await listMessages(user.id, post.id)) }, problem.message));
     }
   }, progress);
   return { post: await postView(user.id, post.id) };
 }
 
-/** A design whose markup is what the PNGs on show were drawn from. */
-function drawnDesign(slides: PostSlides | null): SlideDesign {
-  if (!isDesign(slides) || slides.todo || slides.assetIds.length !== slides.slides.length) throw new AppError("invalid_state", "Draw the slides before changing them.", 409);
-  return slides;
+/** A message about work that is already stored: when it cannot be written, the work stands. */
+const answered = (run: Run, write: () => Promise<unknown>) => write().catch(error => logFailure("telling about a word edit", { step: "render", postId: run.post.id, runId: run.runId }, error));
+
+/** Stores words edited by hand and says so in the conversation. */
+async function finishWords(user: StudioUser, run: Run, drawn: Drawn, change: Change) {
+  const changeId = await finish(run, drawn, "text", change);
+  await answered(run, () => afterWordEdit(user, run.post.id, changeId!, drawn.notes));
 }
 
-/** The `render` endpoint for everything but posts still on the old templates: design, resume, hand-edited text or a plain redraw. */
-export async function renderDesignSlides(user: StudioUser, post: Post, input: RenderRequest): Promise<PostResponse> {
-  if (input.look || input.slides) throw new AppError("invalid_input", "These slides have no templates to choose from.", 400);
-  if (input.texts && input.replan) throw new AppError("invalid_input", "Edit the text or design again, not both at once.", 400);
-  if (input.texts) {
-    const design = drawnDesign(post.slides);
-    const names = design.images.map(image => image.name);
-    const slides = input.texts.length === design.slides.length ? design.slides.map((html, index) => withSlideTexts(html, input.texts![index], names)) : [];
-    if (!slides.length || slides.some(html => !html || html.length > 40_000)) throw new AppError("invalid_input", "The text does not match these slides. Reload the page and try again.", 400);
-    return startRun(user, post, { reuse: true }, async run => {
-      const next: SlideDesign = { ...design, slides: slides as string[], todo: "draw" };
-      await keep(run, next, false);
-      await finish(run, next, await draw(run, next, await storedImages(run, next)), "text", false);
-    });
-  }
-  const current = post.slides;
-  if (input.replan || !isDesign(current) || current.stale) {
-    if (gapsIn(post.finalText ?? "").length) throw new AppError("gaps_left", "Fill in or leave out the gaps in the text first, then Kely draws the slides.", 409);
-    refuseTrialRedo(Boolean(current?.assetIds.length));
-    await assertRedesignLeft(user.id, post.id);
-    return startRun(user, post, { reuse: false }, designAgain);
-  }
-  return startRun(user, post, { reuse: true }, async run => {
-    const images = await storedImages(run, current);
-    if (current.todo === "revise") await drawAndRevise(run, current, images, { removed: [], canned: false, secondAttempt: true });
-    else await finish(run, current, await draw(run, current, images), "again", false);
+/** A set as undo puts it back: without the note about an attempt that failed. */
+function clean<T extends PostSlides>(slides: T): T {
+  const { problem: _problem, ...rest } = slides;
+  return rest as T;
+}
+
+/** A poster whose pictures are those on show. */
+function drawnPoster(poster: SlidePoster): SlidePoster {
+  if (poster.stale || poster.assetIds.length !== poster.slides.length) throw new AppError("invalid_state", "Draw the slides before changing them.", 409);
+  return poster;
+}
+
+async function rewordPoster(user: StudioUser, post: Post, poster: SlidePoster, lines: string[][]): Promise<PostResponse> {
+  drawnPoster(poster);
+  const changed = withLines(poster, lines).flatMap((slide, index) => (slide.lines.some((line, at) => line.text !== poster.slides[index].lines[at].text) ? [index] : []));
+  if (!changed.length) throw new AppError("nothing_changed", "The words on the slides are the same as before.", 422);
+  await assertWordEditLeft(user.id, post.id);
+  return startRun(user, post, { reuse: true, byHand: true }, async run => {
+    const drawn = await changeSlidesFor(run.ownerId, post, run.brand, [], { lines });
+    await finishWords(user, run, drawn, { request: `Change the words on ${slideNames(changed)}.`, result: told(`I changed the words on ${slideNames(changed)}.`, drawn.notes), before: { slides: clean(poster) } });
   });
 }
 
-const MAX_STORED_IMAGES = 12;
-
-/** Adds a photo sent with a request to the pictures a design may name, dropping an unused one when the list is full. */
-function withPhoto(design: SlideDesign, photo: Asset): { design: SlideDesign; name: string } {
-  const known = design.images.find(image => image.assetId === photo.id);
-  if (known) return { design, name: known.name };
-  const markup = [design.css, ...design.slides].join("\n");
-  const images = [...design.images];
-  while (images.length >= MAX_STORED_IMAGES) {
-    const spare = images.findLastIndex(image => !markup.includes(`assets/${image.name}`));
-    if (spare < 0) throw new AppError("too_many_assets", "These slides already use as many pictures as they can hold.", 409);
-    images.splice(spare, 1);
+/** The `render` endpoint for everything but posts still on the old templates: a new set, resume, hand-edited text or a plain redraw. */
+export async function renderDrawnSlides(user: StudioUser, post: Post, input: RenderRequest): Promise<PostResponse> {
+  if (input.look || input.slides) throw new AppError("invalid_input", "These slides have no templates to choose from.", 400);
+  if (input.texts && input.replan) throw new AppError("invalid_input", "Edit the text or design again, not both at once.", 400);
+  const current = post.slides;
+  if (input.texts) {
+    if (isPoster(current)) return rewordPoster(user, post, current, input.texts);
+    if (!isDesign(current)) throw new AppError("invalid_state", "Draw the slides before changing them.", 409);
+    const next = withTexts(current, input.texts);
+    return startRun(user, post, { reuse: true, byHand: true }, async run => {
+      await run.keep!(next, false);
+      await finishWords(user, run, { ...await resumeDesign(run, next), notes: [] }, { request: "Change the words on the slides.", result: "I changed the words on the slides.", before: { slides: clean(current) }, free: true });
+    });
   }
-  const name = `picture-${photo.id.slice(0, 8)}.${EXTENSIONS[photo.contentType]}`;
-  return { design: { ...design, images: [...images, { name, assetId: photo.id }] }, name };
+  if (input.replan || !current || isPlan(current) || current.stale) {
+    if (gapsIn(post.finalText ?? "").length) throw new AppError("gaps_left", "Fill in or leave out the gaps in the text first, then Kely draws the slides.", 409);
+    refuseTrialRedo(Boolean(current?.assetIds.length));
+    await assertRedesignLeft(user.id, post.id);
+    return startRun(user, post, { reuse: false }, async run => { await finish(run, await drawSet(run, await ownPhotos(user.id, post.id)), "design"); });
+  }
+  return startRun(user, post, { reuse: true }, async run => {
+    // Painted slides are stored whole, so there is nothing to draw again.
+    if (isPoster(current)) await updatePost(user.id, post.id, { slides: clean(current), status: "ready", progress: null }, ["rendering"], run.runId);
+    else await finish(run, await resumeDesign(run, current), current.todo === "revise" ? "design" : "again");
+  });
 }
 
 /** `slides` (zero-based) may be changed and no other; without it all may. `said` is what the conversation shows as the request. */
@@ -222,46 +149,39 @@ export type SlideRequest = { request: string; said?: string; assetIds?: string[]
 
 const slideNames = (slides?: number[]) => (!slides ? "the slides" : slides.length === 1 ? `slide ${slides[0] + 1}` : `slides ${slides.slice(0, -1).map(index => index + 1).join(", ")} and ${slides.at(-1)! + 1}`);
 
-/** ready → rendering → ready: one model call changes the slides as the owner asked. A picture to place has to end up on them. */
+const NOTES: Record<DrawNote, string> = {
+  product_differs: "It differs a little from your photo, please compare them.",
+  product_unchecked: "I couldn’t compare it with your photo, please take a look.",
+  words_unchecked: "I couldn’t check the words on it, please read them once.",
+  fell_back: "I couldn’t paint it well enough, so I set it in plain type around your photo.",
+};
+const told = (did: string, notes: DrawNote[], ...more: (string | undefined)[]) => [did, ...notes.map(note => NOTES[note]), ...more].filter(Boolean).join(" ");
+
+/** ready → rendering → ready: the slides change as the owner asked. A picture to place has to end up on them. */
 export async function reviseSlidesInWords(user: StudioUser, postId: string, input: SlideRequest): Promise<PostResponse> {
   const post = await requirePost(user.id, postId);
-  if (post.slides && !isDesign(post.slides)) throw new AppError("invalid_state", "This older post only supports caption changes.", 409);
-  const before = drawnDesign(post.slides);
+  const before = post.slides;
+  if (isPlan(before)) throw new AppError("invalid_state", "This older post only supports caption changes.", 409);
+  if (!before) throw new AppError("invalid_state", "Draw the slides before changing them.", 409);
+  if (isDesign(before)) drawnDesign(before); else drawnPoster(before);
   const { slides, request, photos = [], use, read } = input;
   if (slides?.some(index => !before.slides[index])) throw new AppError("invalid_input", "This slide does not exist.", 400);
-  await assertTrialEdit(user.id);
-  if ((await slideChangesLeft(user.id, postId)).wordEdits === 0) throw new AppError("word_edit_limit_reached", `This post has used its ${MAX_SLIDE_WORD_EDITS} slide changes. You can still change the caption.`, 409);
+  await assertWordEditLeft(user.id, postId);
   if (use?.as === "illustrate" && !studioNewPictures()) throw new AppError("illustration_off", "I can’t draw new illustrations here yet. I can place your photo or take it as an example.", 409);
+  const change = (result: string): Change => ({ request: input.said ?? request, result, ...(input.assetIds?.length ? { assetIds: input.assetIds } : {}), ...(input.joins ? { joins: true } : {}), before: { slides: clean(before) } });
+  const where = slideNames(slides);
+  const placing = use?.as === "place" || use?.as === "illustrate";
+
+  if (isPoster(before)) return startRun(user, post, { reuse: true }, async run => {
+    const asked = [request, read && `From the photo: ${read}`, slides && slides.length > 1 && `Change only ${where}.`].filter(Boolean).join("\n");
+    const drawn = await changeSlidesFor(user.id, post, run.brand, [], { slide: slides?.length === 1 ? slides[0] : null, request: asked, ...(placing ? { place: photos } : {}), ...(use?.as === "example" ? { examples: photos } : {}) });
+    await finish(run, drawn, "words", change(told(placing ? `I made ${where} again around ${photos.length > 1 ? "your photos" : "your photo"}.` : `I changed ${where}.`, drawn.notes, input.note)));
+  });
+
   return startRun(user, post, { reuse: true }, async run => {
-    await assertAssetRoom(user.id, DESIGN_ROOM_BYTES);
     const placed: Awaited<ReturnType<typeof pictureFor>>[] = [];
     if (use?.as === "place" || use?.as === "illustrate") for (const photo of use.as === "illustrate" ? photos.slice(0, 1) : photos) placed.push(await pictureFor(user.id, run.brand, photo, use));
-    let design = before;
-    const names = placed.map(({ asset }) => {
-      const added = withPhoto(design, asset);
-      design = added.design;
-      return added.name;
-    });
-    const images = await storedImages(run, design);
-    const pngs = await Promise.all(before.assetIds.map(async id => (await readAssetBytes(user.id, id)).bytes));
-    const brief = await briefFor(run, images);
-    const pictures = await Promise.all((placed.length ? placed.map(item => item.asset) : photos).map(async (asset, index) => ({ name: names[index], resource: { body: (await readAssetBytes(user.id, asset.id)).bytes, contentType: asset.contentType } })));
-    const sent = use && pictures.length ? { as: use.as, pictures } : undefined;
-    const changed = await counted(run, "slide_words_used", () => changeSlides({ ownerId: user.id, postId }, brief, design, pngs, request, { slides, sent, read }));
-    if (changed.css.trim() === design.css.trim() && changed.slides.every((html, index) => html === design.slides[index])) throw new AppError("nothing_changed", "I found nothing to change for this request. Try saying it another way.", 422);
-    const markup = [changed.css, ...changed.slides].join("\n");
-    if (names.some(name => !markup.includes(`assets/${name}`))) throw new AppError("photo_not_used", "I couldn't place your photo. Tell me which slide it belongs on.", 422);
-    const next: SlideDesign = { ...design, css: changed.css, slides: changed.slides, todo: "draw" };
-    // Shared CSS can change other slides even when their markup is the same, so the drawn slides are compared before
-    // any of it is stored.
-    const render = await draw(run, next, images);
-    const spills = (drawn: Buffer[]) => slides !== undefined && render.pngs.some((png, index) => !slides.includes(index) && !png.equals(drawn[index]));
-    // A newer browser or font draws the same markup differently, so a difference counts only against a fresh drawing.
-    const baseline = spills(pngs) ? (await draw(run, design, images)).pngs : pngs;
-    if (spills(baseline)) throw new AppError("scope_mismatch", "The change affected other slides. Try a more specific request.", 422);
-    if (render.pngs.length === baseline.length && render.pngs.every((png, index) => png.equals(baseline[index]))) throw new AppError("nothing_changed", "Nothing on the slides looks different after that. Try saying it another way.", 422);
-    const { problem: _problem, ...clean } = before;
-    const where = slideNames(slides);
+    const made = await changeDesign(run, before, { request, slides, read, place: placed.map(item => item.asset), ...(use && !placed.length ? { shown: { as: use.as, photos } } : {}) });
     const [first] = placed;
     const [what, it] = placed.length > 1 ? ["your photos", "them"] : ["your photo", "it"];
     const did = use?.as === "illustrate" ? `I drew an illustration after your photo and put it on ${where}.`
@@ -271,8 +191,6 @@ export async function reviseSlidesInWords(user: StudioUser, postId: string, inpu
       : placed.every(item => item.asset.meta.cutout) ? `I cut out ${what} and put ${it} on ${where}.`
       : placed.every(item => item.asset.meta.lightened) ? `I lightened ${what} and put ${it} on ${where}.`
       : `I put ${what} on ${where}.`;
-    await finish(run, next, render, "words", changed.canned, undefined, {
-      request: input.said ?? request, result: [did, placed.find(item => item.note)?.note, input.note].filter(Boolean).join(" "), ...(input.assetIds?.length ? { assetIds: input.assetIds } : {}), ...(input.joins ? { joins: true as const } : {}), before: { slides: clean },
-    });
+    await finish(run, made, "words", change(told(did, [], placed.find(item => item.note)?.note, input.note)));
   });
 }

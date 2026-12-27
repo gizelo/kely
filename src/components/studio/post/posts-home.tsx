@@ -2,114 +2,111 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { MAX_SENT_PHOTOS, PLATFORMS, type BrandIdeas, type Platform } from "../../../shared/studio";
-import { api, isReadablePhoto, messageOf, StudioRequestError, PHOTO_TYPES, UPLOAD_LIMIT_BYTES } from "../client";
+import { DEFAULT_PLATFORM, PHOTO_ONLY_IDEA, PLATFORMS, type BrandIdeas, type Platform } from "../../../shared/studio";
+import { api, messageOf, StudioRequestError } from "../client";
 import { Icon, PLATFORM_ICON, type IconName } from "../icons";
-import { channelFor } from "../platform";
 import { usePlan } from "../plan";
+import { PLATFORM_OPTIONS } from "../platform";
+import { Select } from "../select";
 import { StudioShell, type ShellUser } from "../shell";
 import { Button, IconButton, Problem } from "../ui";
 import { usePolling } from "../use-polling";
-import { FilePicture } from "./file-picture";
-import { dayOf, postStatus, siteHost, titleOf, toPostRowVM, type BrandRef, type PostRowVM } from "../view";
+import { calendarDay, dayOf, isMaking, POST_STATUS_WORD, titleOf, toPostRowVM, type BrandRef, type PostRowVM } from "../view";
+import { SourceLink } from "./cards";
+import { PhotoInput, PhotoStrip, usePhotos } from "./photos";
 
-const IN_PROGRESS = new Set(["generating", "rendering"]);
 const MAX_IDEA = 2000;
+const MAX_IDEAS = 5;
+
+type Idea = { idea: string; url?: string; ends?: string | null };
 
 export function NewPost({ brand, topics, withPictures, lastPlatform, posts, empty, heading, pending, fresh, canLook }: {
   fresh?: BrandIdeas | null; canLook?: boolean; heading?: ReactNode; pending?: boolean; brand: BrandRef; topics: string[]; withPictures: boolean; lastPlatform: Platform | null; posts: PostRowVM[]; empty: boolean }) {
-  const used = new Set(posts.map(post => post.idea));
-  const open = topics.filter(topic => !used.has(topic));
-  const [idea, setIdea] = useState("");
   const openPlan = usePlan();
+  const [text, setText] = useState("");
+  const [platform, setPlatform] = useState<Platform>(lastPlatform ?? DEFAULT_PLATFORM);
+  const [picked, setPicked] = useState<Idea | null>(null);
   const [queued, setQueued] = useState(false);
-  const started = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  /** The post exists, but not every photo or the message has reached it. */
+  const [waiting, setWaiting] = useState<string | null>(null);
   const [found, setFound] = useState(fresh ?? null);
   const [looking, setLooking] = useState(false);
   const [lookError, setLookError] = useState("");
-  const key = `kely:brief:${brand.id}`;
-  const [files, setFiles] = useState<File[]>([]);
-  const [error, setError] = useState("");
-  const [fileError, setFileError] = useState("");
-  const [busy, setBusy] = useState("");
-  const [stranded, setStranded] = useState<string | null>(null);
+  const photos = usePhotos();
   const picker = useRef<HTMLInputElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const started = useRef(false);
+  const key = `kely:brief:${brand.id}`;
 
-  useEffect(() => { if (empty) document.getElementById("idea")?.focus(); }, [empty]);
+  useEffect(() => { if (empty) field.current?.focus(); }, [empty]);
   useEffect(() => {
-    try { setIdea(sessionStorage.getItem(key) ?? ""); } catch { /* Storage is optional. */ }
+    try { setText(sessionStorage.getItem(key) ?? ""); } catch { /* Storage is optional. */ }
   }, [key]);
   useEffect(() => {
-    if (!pending && queued && !started.current) {
+    if (!pending && queued) {
       setQueued(false);
       void start();
     }
   }, [queued, pending]);
-  function saveDraft(text: string) {
-    try { if (text) sessionStorage.setItem(key, text); else sessionStorage.removeItem(key); } catch { /* In-memory only. */ }
-  }
 
-  async function pick(chosen: FileList | null) {
-    setFileError("");
-    const next = [...chosen ?? []];
-    if (!next.length) return;
-    // After a failed upload the first one left is the photo to replace.
-    const kept = stranded ? files.slice(1) : files;
-    if (kept.length + next.length > MAX_SENT_PHOTOS) return setFileError(`Add up to ${MAX_SENT_PHOTOS} photos at a time.`);
-    for (const file of next) {
-      if (!PHOTO_TYPES.split(",").includes(file.type)) return setFileError(`${file.name} isn't a picture Kely can use. Add a PNG, JPEG or WebP file up to 10 MB.`);
-      if (file.size > UPLOAD_LIMIT_BYTES) return setFileError(`${file.name} is larger than 10 MB.`);
-      if (!await isReadablePhoto(file)) return setFileError(`${file.name} is damaged or isn’t really a picture. Try another file.`);
-    }
-    setFiles(stranded ? [...next, ...kept] : [...kept, ...next]);
+  function say(next: string) {
+    setText(next);
+    setError("");
+    try { if (next) sessionStorage.setItem(key, next); else sessionStorage.removeItem(key); } catch { /* In-memory only. */ }
   }
-
-  async function askQuestions(postId: string) {
-    setBusy("Reading your idea…");
-    // A failure here is stored on the post, and its screen offers to ask again.
-    const prepared = await api.prepareQuestions(postId).catch(() => null);
-    window.location.assign(`/studio/post/${postId}${prepared ? "?start=1" : ""}`);
-  }
-
-  async function upload(postId: string, photos: File[]) {
-    setBusy(photos.length > 1 ? "Adding your pictures…" : "Adding your picture…");
-    setFileError("");
-    for (const [index, photo] of photos.entries()) {
-      try {
-        await api.uploadPostImage(postId, photo);
-      } catch (failure) {
-        setBusy("");
-        setStranded(postId);
-        setFiles(photos.slice(index));
-        setFileError(`The post is saved, but ${photo.name} wasn't added: ${messageOf(failure)}`);
-        return;
-      }
-    }
-    await askQuestions(postId);
-  }
+  const open = (postId: string) => window.location.assign(`/studio/post/${postId}`);
 
   async function start() {
-    const brief = idea.trim() || (files.length ? "Create a post about the attached photo. Ask me about any details you need." : "");
-    const problem = brief ? "" : "Tell me what’s new or add a photo.";
-    setError(problem);
-    if (problem || busy || started.current) return;
+    const said = text.trim();
+    if (!said && !photos.photos.length) return setError("Tell me what’s new or add a photo.");
+    if (busy || started.current) return;
     if (pending) return setQueued(true);
     started.current = true;
-    setBusy("Saving…");
-    let postId: string;
+    setBusy(true);
+    setError("");
+    const withPhotos = photos.photos.length > 0;
+    // The page belongs to the idea, not to other words typed over it.
+    const url = picked && said.includes(picked.idea) ? picked.url : undefined;
     try {
-      const platform = channelFor(brief, lastPlatform);
-      postId = (await api.createPost({ brandId: brand.id, idea: brief, platform, withPictures: files.length > 0 || withPictures })).post.id;
-      saveDraft("");
+      const { post } = await api.createPost({ brandId: brand.id, idea: said || PHOTO_ONLY_IDEA, platform, withPictures: withPhotos || withPictures, ...(url ? { url } : {}), ...(withPhotos ? { wait: true as const } : {}) });
+      say("");
+      setText(said);
+      if (!withPhotos) return open(post.id);
+      setWaiting(post.id);
+      await sendPhotos(post.id, said);
     } catch (failure) {
-      setBusy("");
+      setBusy(false);
       started.current = false;
       if (failure instanceof StudioRequestError && failure.code === "trial_exhausted") return openPlan();
       setError(messageOf(failure));
-      return;
     }
-    if (files.length) return upload(postId, files);
-    await askQuestions(postId);
+  }
+
+  async function sendPhotos(postId: string, said: string) {
+    setBusy(true);
+    setError("");
+    try {
+      await api.sendMessage(postId, { text: "", assetIds: await photos.upload(postId, said) });
+      open(postId);
+    } catch (failure) {
+      setBusy(false);
+      setError(`Your post is saved, but the photo didn’t get through. ${messageOf(failure)}`);
+    }
+  }
+
+  async function goOn(postId: string) {
+    setBusy(true);
+    const assetIds = photos.uploaded();
+    try {
+      // The idea already waits in the post; the server takes the same words as a sign to start on it.
+      await api.sendMessage(postId, { text: assetIds.length ? "" : text.trim(), assetIds });
+      open(postId);
+    } catch (failure) {
+      setBusy(false);
+      setError(messageOf(failure));
+    }
   }
 
   async function look() {
@@ -124,55 +121,54 @@ export function NewPost({ brand, topics, withPictures, lastPlatform, posts, empt
     }
   }
 
-  const say = (text: string) => { setIdea(text); saveDraft(text); setError(""); };
-  const locked = queued || Boolean(busy) || Boolean(stranded);
-  // Once the post exists its words are saved, but a photo that failed can still be replaced.
-  const fixed = queued || Boolean(busy);
-  const ideas = [...new Set(open)].slice(0, 3);
-  const news = found?.items.filter(item => !used.has(item.idea)) ?? [];
-  const choose = (text: string) => { say(text); document.getElementById("idea")?.focus(); };
+  const locked = queued || busy || Boolean(waiting);
+  const used = new Set(posts.map(post => post.idea));
+  const news: Idea[] = found?.items ?? [];
+  const ideas = [...news, ...topics.map((idea): Idea => ({ idea }))].filter((item, index, all) => !used.has(item.idea) && all.findIndex(other => other.idea === item.idea) === index).slice(0, MAX_IDEAS);
   return (
-    <>
-      <section aria-label="New post">
-        {heading === undefined ? <h1>What’s new at {brand.name}?</h1> : heading}
-        <div className="butter-input" onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); if (!fixed) void pick(event.dataTransfer.files); }}>
-          <textarea id="idea" aria-label="What the post says" value={idea} placeholder="Tell me what’s happening, or drop a photo here…"
-            disabled={locked} maxLength={MAX_IDEA} onChange={event => say(event.target.value)}
-            onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void start(); } }} />
-          <div className="k-tools">
-            <IconButton icon="plus" label={stranded ? "Choose another photo" : "Add a photo"} disabled={fixed} onClick={() => picker.current?.click()} />
-            <input ref={picker} type="file" hidden multiple accept={PHOTO_TYPES} onChange={event => { void pick(event.target.files).finally(() => { event.target.value = ""; }); }} />
-            {files.map((file, index) => <span className="k-chip k-file" key={index}><FilePicture file={file} alt="" /><span>{file.name}</span>
-              <IconButton icon="x" label="Remove photo" disabled={locked} onClick={() => setFiles(files.filter(item => item !== file))} /></span>)}
-            <span className="k-space" />
-            {queued ? <Button small variant="plain" onClick={() => setQueued(false)}>Cancel</Button> : stranded && files.length ? <>
-              <Button disabled={Boolean(busy)} onClick={() => void upload(stranded, files)}>Retry upload</Button>
-              {idea.trim() && <Button busy={Boolean(busy)} busyLabel={busy} onClick={() => void askQuestions(stranded)}>Go on without the picture</Button>}</>
-              : <Button aria-label="Start the post" className="butter-send" busy={Boolean(busy)} busyLabel={busy} onClick={() => void start()}><Icon name="back" /></Button>}
-          </div>
+    <section aria-label="New post">
+      {heading === undefined ? <h1>What’s new at {brand.name}?</h1> : heading}
+      <form className="butter-input" onSubmit={event => { event.preventDefault(); void start(); }}
+        onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); if (!busy && !queued) void photos.pick(event.dataTransfer.files); }}>
+        <textarea ref={field} aria-label="What’s new" value={text} placeholder="Tell me, send a photo, or ask me anything about your posts"
+          disabled={locked} maxLength={MAX_IDEA} onChange={event => say(event.target.value)}
+          onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); void photos.pick(event.clipboardData.files); } }}
+          onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void start(); } }} />
+        <PhotoStrip photos={photos} postId={waiting ?? undefined} disabled={busy || queued} />
+        <div className="k-tools">
+          <IconButton icon="plus" label="Add a photo" disabled={busy || queued} onClick={() => picker.current?.click()} />
+          <PhotoInput photos={photos} input={picker} />
+          <Select label="Post for" value={platform} options={PLATFORM_OPTIONS} disabled={locked} onChange={value => setPlatform(value as Platform)} />
+          <span className="k-space" />
+          {queued ? <Button small variant="plain" onClick={() => setQueued(false)}>Cancel</Button>
+            : waiting && !busy ? <>
+              {text.trim() && <Button small variant="plain" onClick={() => void goOn(waiting)}>Go on without it</Button>}
+              {photos.photos.length > 0 && <Button small onClick={() => void sendPhotos(waiting, text.trim())}>Send again</Button>}
+            </> : <Button type="submit" aria-label="Send" className="butter-send" busy={busy}><Icon name="back" /></Button>}
         </div>
-        {queued && <p className="k-small" role="status">I’ll start your post once I finish reading.</p>}
-        {error && <Problem>{error}</Problem>}
-        {fileError && <Problem small>{fileError}</Problem>}
-        {!locked && news.length > 0 && <ul className="butter-ideas">{news.map(({ idea: text, url }) => <li key={text}>
-          <button onClick={() => choose(text)}>{text}<Icon name="back" /></button>
-          <a href={url} target="_blank" rel="noreferrer noopener"><Icon name="globe" size={15} />{siteHost(url)}, checked {dayOf(found!.checkedAt)}</a></li>)}</ul>}
-        {!locked && !news.length && ideas.length > 0 && <ul className="butter-ideas">{ideas.map(topic =>
-          <li key={topic}><button onClick={() => choose(topic)}>{topic}<Icon name="back" /></button></li>)}</ul>}
-        {canLook && !locked && !pending && <div className="butter-look">
-          {!found ? <Button variant="link" icon="globe" busy={looking} busyLabel="Looking at your site and the news…" onClick={() => void look()}>Suggest ideas from my news and offers</Button>
-            : !news.length && <p className="k-small" role="status">I found nothing new on your site or in the news today.</p>}
-          {lookError && <Problem small>{lookError}</Problem>}
-        </div>}
-      </section>
-    </>
+      </form>
+      {queued && <p className="k-small" role="status">I’ll start your post once I finish reading.</p>}
+      {(error || photos.error) && <Problem small>{error || photos.error}</Problem>}
+      {!locked && ideas.length > 0 && <div className="butter-ideas">
+        <h2>{news.length ? "On your site and in the news" : "Ideas from your site"}</h2>
+        <ul>{ideas.map(item => <li key={item.idea}>
+          <button type="button" onClick={() => { setPicked(item); say(item.idea); field.current?.focus(); }}>{item.idea}</button>
+          {item.url && <p>{item.ends && <span>Until {calendarDay(item.ends)}</span>}<SourceLink url={item.url} /><span suppressHydrationWarning>checked {dayOf(found!.checkedAt)}</span></p>}
+        </li>)}</ul>
+      </div>}
+      {canLook && !locked && !pending && <div className="butter-look">
+        {!found ? <Button variant="link" icon="globe" busy={looking} busyLabel="Looking at your site and the news…" onClick={() => void look()}>Look for news and offers</Button>
+          : !news.length && <p className="k-small" role="status">I found nothing new on your site or in the news today.</p>}
+        {lookError && <Problem small>{lookError}</Problem>}
+      </div>}
+    </section>
   );
 }
 
-const STATUS_ICON: Record<PostRowVM["status"], IconName> = { draft: "answer", questions_ready: "answer", generating: "pen", variants_ready: "text", text_final: "slides", rendering: "slides", ready: "check", failed: "again" };
+const STATUS_ICON: Record<PostRowVM["status"], IconName> = { draft: "answer", questions_ready: "answer", variants_ready: "answer", text_final: "answer", generating: "pen", rendering: "slides", ready: "check", failed: "again" };
 
 function PostCard({ post }: { post: PostRowVM }) {
-  const working = IN_PROGRESS.has(post.status);
+  const working = isMaking(post);
   return (
     <Link className="k-post" href={`/studio/post/${post.id}`}>
       <span className="k-post-cover">
@@ -180,7 +176,7 @@ function PostCard({ post }: { post: PostRowVM }) {
         {post.cover ? <img src={post.cover} alt="" width={1080} height={1350} loading="lazy" /> : <span>{working ? <i className="k-spin" /> : <Icon name={STATUS_ICON[post.status]} size={34} />}</span>}
       </span>
       <b>{titleOf(post)}</b>
-      <span className="k-post-state">{working ? <i className="k-spin" /> : <Icon name={STATUS_ICON[post.status]} size={18} />}{postStatus(post)}</span>
+      <span className="k-post-state">{working ? <i className="k-spin" /> : <Icon name={STATUS_ICON[post.status]} size={18} />}{POST_STATUS_WORD[post.status]}</span>
       <span className="k-visually-hidden">, for {PLATFORMS[post.platform]}</span>
     </Link>
   );
@@ -197,7 +193,7 @@ export function PostsHome({ user, brand, topics, fresh, canLook, withPictures, i
     return () => clearTimeout(timer);
   }, [saved]);
   const [posts, setPosts] = useState(initialPosts);
-  usePolling(posts.some(post => IN_PROGRESS.has(post.status)), () => api.listPosts(brand.id), value => setPosts(value.posts.map(toPostRowVM)), 4000);
+  usePolling(posts.some(post => isMaking(post)), () => api.listPosts(brand.id), value => setPosts(value.posts.map(toPostRowVM)), 4000);
   return (
     <StudioShell user={user} brand={brand} at="posts" pictures={posts.flatMap(post => post.cover ?? [])}>
       <main id="main" className="k-main butter-home" tabIndex={-1}>
@@ -205,7 +201,7 @@ export function PostsHome({ user, brand, topics, fresh, canLook, withPictures, i
         <NewPost brand={brand} topics={topics} fresh={fresh} canLook={canLook} withPictures={withPictures} lastPlatform={posts[0]?.platform ?? null} posts={posts} empty={empty} />
         {posts.length > 0 && (
           <nav className="k-sec" aria-label="Your posts">
-            <div className="k-sec-head"><h2>Recent posts</h2></div>
+            <div className="k-sec-head"><h2>Your posts</h2></div>
             <ul className="k-posts">{posts.map(post => <li key={post.id}><PostCard post={post} /></li>)}</ul>
           </nav>
         )}

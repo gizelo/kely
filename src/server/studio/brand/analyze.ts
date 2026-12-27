@@ -11,10 +11,11 @@ import { cleanLabel, differenceHash, hashDistance, prepareImage } from "../media
 import { identityOrigin, resolveIdentity } from "./identity";
 import { refreshPostStyle } from "./post-style";
 import { readIdentity, storeSitePage } from "./look";
-import { describeSiteImages } from "./vision";
+import { describeSiteImages, looksLikeBanner } from "./vision";
 import { buildKit } from "./kit";
 import { SafeFetcher } from "./net";
 import { briefMessages, briefOutputSchema, factsMessages, factsOutputSchema, promptPages, type BriefOutput } from "./prompts";
+import { notePages } from "./pages";
 import { webFacts } from "./web";
 import { useSiteFonts } from "./site-fonts";
 import { phrasesFoundIn, verifyFacts, type CandidateFact } from "./quotes";
@@ -167,6 +168,7 @@ export async function collectSiteImages(ownerId: string, brand: Pick<Brand, "id"
         await heartbeat();
         stored.push(await createAsset(ownerId, { brandId: brand.id, kind: "image", contentType: prepared.contentType, bytes: prepared.bytes, meta: {
           width: prepared.width, height: prepared.height, label: context || fallbackLabel(brand.name, home), labelBy: "site", ...(context ? { context } : {}), source: "site", ...(inline || url.href.length > 2000 ? {} : { url: url.href }),
+          ...(!candidate.graphic && looksLikeBanner(src, context) ? { hidden: true, hiddenBy: "model" as const, hiddenReason: "It looks like a banner for an offer or a season." } : {}),
         } }));
         room -= 1;
         break;
@@ -322,8 +324,17 @@ export async function runAnalysis(ownerId: string, brandId: string, options: { r
     });
   }
 
+  let dated = 0;
+  if (reading && siteFacts.length) {
+    dated = await notePages({ ownerId, brand }, pages).catch(error => {
+      if (error instanceof StaleRun || isBudgetStop(error)) throw error;
+      logFailure("noting prices and offers", { step: "analyze", brandId }, error);
+      return 0;
+    });
+  }
+
   const facts = numberFacts([...siteFacts, ...publicFacts], userFacts);
-  const summary = { canned, siteImages: siteImages.length, imagesDescribed: described, imageCandidates: reading?.images.length ?? 0, pages: pages.length, rendered: pages.filter(page => page.via === "rendered").length, proposed, verified: siteFacts.length, webFacts: publicFacts.length, userFacts: userFacts.length, notes: reading?.notes ?? [], ownerNotes };
+  const summary = { canned, siteImages: siteImages.length, imagesDescribed: described, imageCandidates: reading?.images.length ?? 0, pages: pages.length, rendered: pages.filter(page => page.via === "rendered").length, proposed, verified: siteFacts.length, webFacts: publicFacts.length, dated, userFacts: userFacts.length, notes: reading?.notes ?? [], ownerNotes };
   if (facts.length < MIN_FACTS) {
     // A brand an earlier reading finished keeps what it had when a re-read finds too little.
     if (!options.keepOnShortfall) {
