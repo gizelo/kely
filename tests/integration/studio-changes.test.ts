@@ -75,15 +75,19 @@ test("changes by request can be taken back one by one, and an edit by hand is ne
   const start = await readyPost(viewer);
   assert.deepEqual([start.changes, start.canUndo, start.trial], [[], false, null]);
 
-  const caption = (await changes.reviseCaption(viewer, start.id, { request: "mention Fridays first" })).post;
+  const ask = (request: string) => changes.changePost(viewer, start.id, { request, slide: 0, assetIds: [] });
+  const unclear = await ask("make it shorter");
+  assert.deepEqual([unclear.ask, unclear.post.changes], ["target", []]);
+
+  const caption = (await ask("mention Fridays first in the caption")).post;
   assert.ok(caption.finalText !== TEXT && caption.finalText?.includes("mention Fridays first"));
   assert.deepEqual(caption.slides?.assetIds, start.slides?.assetIds);
 
-  await design.reviseSlidesInWords(viewer, start.id, { request: "On slide 1 only: a bigger title", slide: 0 });
+  await ask("a bigger title");
   await background.stepsIdle();
   const reworded = await store.postView(viewer.id, start.id);
   assert.notDeepEqual(reworded.slides?.assetIds, start.slides?.assetIds);
-  assert.deepEqual(reworded.changes.map(change => change.request), ["mention Fridays first", "a bigger title"]);
+  assert.deepEqual(reworded.changes.map(change => change.request), ["mention Fridays first in the caption", "a bigger title"]);
 
   await assert.rejects(async () => changes.undoChange(await owner(), start.id), codeIs("not_found"));
   const first = (await changes.undoChange(viewer, start.id)).post;
@@ -96,21 +100,39 @@ test("changes by request can be taken back one by one, and an edit by hand is ne
   assert.deepEqual([second.finalText, second.canUndo, second.changes.map(change => change.undone)], [TEXT, false, [true, true]]);
 });
 
-test("a photo sent with a request ends up on the slide; another post's photo is refused", async () => {
+test("a photo is used the way the message means it, and a request about both places is taken back as one", async () => {
   const viewer = await owner();
   const post = await readyPost(viewer);
   const other = await readyPost(viewer);
-  const bytes = await sharp({ create: { width: 900, height: 700, channels: 3, background: "#3a7" } }).jpeg().toBuffer();
-  const photoFor = (postId: string) => store.createAsset(viewer.id, { postId, kind: "photo", contentType: "image/jpeg", bytes, meta: { source: "upload", label: "Green" } });
-  await assert.rejects(photoFor(other.id).then(photo => design.reviseSlidesInWords(viewer, post.id, { request: "Use it", assetId: photo.id })), codeIs("not_found"));
-
+  const cup = await sharp({ create: { width: 300, height: 300, channels: 3, background: "#b33" } }).png().toBuffer();
+  const bytes = await sharp({ create: { width: 900, height: 700, channels: 3, background: "#fff" } }).composite([{ input: cup, left: 300, top: 200 }]).jpeg().toBuffer();
+  const photoFor = async (postId: string) => (await store.createAsset(viewer.id, { postId, kind: "photo", contentType: "image/jpeg", bytes, meta: { source: "upload", label: "Cup" } })).id;
+  const send = async (request: string, assetIds: string[]) => {
+    const answer = await changes.changePost(viewer, post.id, { request, slide: 0, assetIds });
+    await background.stepsIdle();
+    return { ask: answer.ask, view: await store.postView(viewer.id, post.id), slides: (await store.requirePost(viewer.id, post.id)).slides as SlideDesign };
+  };
   const photo = await photoFor(post.id);
-  await design.reviseSlidesInWords(viewer, post.id, { request: "Use it", assetId: photo.id, slide: 0 });
-  await background.stepsIdle();
-  const stored = (await store.requirePost(viewer.id, post.id)).slides as SlideDesign;
-  const name = stored.images.find(image => image.assetId === photo.id)?.name;
-  assert.ok(name && stored.slides[0].includes(`assets/${name}`));
-  assert.equal((await store.postView(viewer.id, post.id)).changes[0].assetId, photo.id);
+  await assert.rejects(photoFor(other.id).then(id => send("our new cup", [id])), codeIs("not_found"));
+
+  const wordless = await send("", [photo]);
+  assert.deepEqual([wordless.ask, wordless.view.changes], ["photo", []]);
+
+  const placed = await send("our new cup, before and after", [photo, await photoFor(post.id)]);
+  assert.equal(placed.slides.images.filter(image => placed.slides.slides[0].includes(`assets/${image.name}`)).length, 2);
+  assert.match(placed.view.changes[0].result, /^I put your photos on slide 1\./u);
+
+  const cut = await send("cut the cup out", [photo]);
+  const made = cut.view.assets.find(asset => asset.meta.from === photo);
+  assert.ok(made?.meta.cutout && cut.slides.images.some(image => image.assetId === made.id && cut.slides.slides[0].includes(image.name)));
+
+  const example = await send("a style like this", [photo]);
+  assert.deepEqual(example.slides.images, cut.slides.images);
+
+  const both = await send("new prices from the menu", [photo]);
+  assert.ok(both.view.finalText !== TEXT && both.view.changes.length === 5);
+  const { post: back } = await changes.undoChange(viewer, post.id);
+  assert.deepEqual([back.finalText, back.slides?.assetIds, back.canUndo], [TEXT, example.slides.assetIds, true]);
 });
 
 test("the free allowance is one post and two changes; the waitlist takes a registered account once", async () => {
@@ -120,9 +142,9 @@ test("the free allowance is one post and two changes; the waitlist takes a regis
     const post = await readyPost(viewer);
     assert.deepEqual(post.trial, { postsLeft: 0, editsLeft: 2 });
     await assert.rejects(posts.startPost(viewer, { brandId: post.brandId, idea: "One more" }), codeIs("trial_exhausted"));
-    await changes.reviseCaption(viewer, post.id, { request: "first" });
-    await changes.reviseCaption(viewer, post.id, { request: "second" });
-    await assert.rejects(changes.reviseCaption(viewer, post.id, { request: "third" }), codeIs("trial_exhausted"));
+    await changes.reviseCaption(viewer, post.id, { said: "first", request: "first" });
+    await changes.reviseCaption(viewer, post.id, { said: "second", request: "second" });
+    await assert.rejects(changes.reviseCaption(viewer, post.id, { said: "third", request: "third" }), codeIs("trial_exhausted"));
     await assert.rejects(design.reviseSlidesInWords(viewer, post.id, { request: "third" }), codeIs("trial_exhausted"));
     await assert.rejects(slides.renderSlides(viewer, post.id, { replan: true }), codeIs("trial_exhausted"));
     await assert.rejects(posts.generateVariants(viewer, post.id, {}), codeIs("trial_exhausted"));

@@ -112,6 +112,12 @@ try {
     };
     await ask("make the caption shorter", "I changed the caption. The slides are as they were.");
     await ask("make the headline on slide 1 shorter", "I changed slide 1.");
+    await page.locator('.post-field input[type="file"]').setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: await page.screenshot() });
+    await button("Change it").click();
+    await button("Put it on slide 1").click();
+    await page.getByText("I put your photo on slide 1.", { exact: true }).waitFor();
+    await undo.waitFor();
+    log("photo placed after a question");
     await shot("changed");
     await undo.click();
     await page.getByText("Undone. I put back what was there before.").waitFor();

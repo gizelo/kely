@@ -1,11 +1,12 @@
 import sharp from "sharp";
-import { gapsIn, isDesign, MAX_SLIDE_REDESIGNS, MAX_SLIDE_WORD_EDITS, type Asset, type Brand, type Post, type PostResponse, type PostSlides, type RenderRequest, type ReviseSlidesRequest, type SlideCheck, type SlideDesign } from "../../../shared/studio";
+import { gapsIn, isDesign, MAX_SLIDE_REDESIGNS, MAX_SLIDE_WORD_EDITS, type Asset, type Brand, type Post, type PostResponse, type PostSlides, type RenderRequest, type SlideCheck, type SlideDesign } from "../../../shared/studio";
 import { AppError } from "../../errors";
 import { heartbeat, logFailure, newRunId, reportStage, runPostStepInBackground, startableFrom, startProgress, type StudioUser } from "../background";
 import { sitePage } from "../brand/look";
-import { studioLive } from "../env";
-import { appendEvent, applyChange, assertAssetRoom, assertTrialEdit, createAssets, getAsset, lastDrawnSlides, listAssets, postView, readAssetBytes, refuseTrialRedo, requireBrand, requirePost, slideChangesLeft, StaleRun, updatePost } from "../store";
+import { studioLive, studioNewPictures } from "../env";
+import { appendEvent, applyChange, assertAssetRoom, assertTrialEdit, createAssets, lastDrawnSlides, listAssets, postView, readAssetBytes, refuseTrialRedo, requireBrand, requirePost, slideChangesLeft, StaleRun, updatePost } from "../store";
 import { changeSlides, chooseDesignImages, EXTENSIONS, designSlides, reviseSlides, type BrandLook, type Designed, type DesignBrief, type DesignImage, type DesignImageChoice } from "./design";
+import { pictureFor, type PhotoUse } from "./photo";
 import { renderDesign, SLIDE_HEIGHT, SLIDE_WIDTH, type DesignRender } from "./renderer";
 import { withSlideTexts } from "./sanitize";
 
@@ -44,7 +45,7 @@ async function storedImages({ ownerId, post, brand }: Run, design: SlideDesign):
   const assets = [...await listAssets(ownerId, { brandId: brand.id }), ...await listAssets(ownerId, { postId: post.id })];
   return loadImages(ownerId, design.images.map(({ name, assetId }) => {
     const asset = assets.find(item => item.id === assetId);
-    return { name, assetId, own: Boolean(asset?.postId), label: name.startsWith("logo.") ? `${brand.name} logo` : asset?.meta.label?.trim() || "no description" };
+    return { name, assetId, own: Boolean(asset?.postId), label: name.startsWith("logo.") ? `${brand.name} logo` : `${asset?.meta.label?.trim() || "no description"}${asset?.meta.cutout ? " (cut out)" : ""}` };
   }));
 }
 
@@ -76,7 +77,7 @@ async function draw(design: SlideDesign, images: DesignImage[]): Promise<DesignR
 
 const keep = (run: Run, slides: SlideDesign, canned: boolean) => updatePost(run.ownerId, run.post.id, { slides, ...(canned ? { canned } : {}) }, ["rendering"], run.runId);
 
-async function finish(run: Run, design: SlideDesign, render: DesignRender, reason: string, canned: boolean, revised?: boolean, change?: { request: string; result: string; assetId?: string; before: { slides: SlideDesign } }) {
+async function finish(run: Run, design: SlideDesign, render: DesignRender, reason: string, canned: boolean, revised?: boolean, change?: { request: string; result: string; assetIds?: string[]; joins?: true; before: { slides: SlideDesign } }) {
   const { ownerId, post, runId } = run;
   const label = run.post.canned || canned ? { canned: true } : {};
   const stored = await createAssets(ownerId, render.pngs.map((bytes, index) => ({ postId: post.id, kind: "slide" as const, contentType: "image/png" as const, bytes, meta: { index, width: SLIDE_WIDTH, height: SLIDE_HEIGHT, ...label } })));
@@ -112,11 +113,12 @@ async function drawAndRevise(run: Run, design: SlideDesign, images: DesignImage[
   await finish(run, best.design, best.render, "design", canned, best.revised);
 }
 
-async function lookOf({ ownerId, post, brand }: Run, brandAssets: Asset[]): Promise<BrandLook> {
+async function lookOf({ ownerId, post, brand }: Run, brandAssets: Asset[], postAssets: Asset[]): Promise<BrandLook> {
   const bytes = async (assetId: string) => (await readAssetBytes(ownerId, assetId).catch(() => null))?.bytes ?? null;
   const page = sitePage(brandAssets);
   const previous = await Promise.all((await lastDrawnSlides(ownerId, brand.id, post.id)).map(bytes));
-  return { site: page ? await bytes(page.id) : null, previous: previous.filter(png => png !== null) };
+  const examples = await Promise.all(postAssets.filter(asset => asset.meta.use === "example" && !asset.meta.hidden).slice(0, 2).map(asset => bytes(asset.id)));
+  return { site: page ? await bytes(page.id) : null, previous: previous.filter(png => png !== null), examples: examples.filter(example => example !== null) };
 }
 
 async function designAgain(run: Run) {
@@ -127,7 +129,7 @@ async function designAgain(run: Run) {
   const choices = chooseDesignImages(brand, brandAssets, postAssets, post.finalText ?? "", post.withPictures);
   const images = await loadImages(ownerId, choices);
   const brief = await briefFor(run, images);
-  const look = await lookOf(run, brandAssets);
+  const look = await lookOf(run, brandAssets, postAssets);
   const designed = await counted(run, "slide_design_used", () => designSlides({ ownerId, postId: post.id }, brief, look));
   const design: SlideDesign = { kind: "design", css: designed.css, slides: designed.slides, images: images.map(({ name, assetId }) => ({ name, assetId })), assetIds: post.slides?.assetIds ?? [], todo: "revise" };
   await keep(run, design, designed.canned);
@@ -213,42 +215,61 @@ function withPhoto(design: SlideDesign, photo: Asset): { design: SlideDesign; na
   return { design: { ...design, images: [...images, { name, assetId: photo.id }] }, name };
 }
 
-/**
- * POST /api/studio/posts/:id/revise-slides. ready → rendering → ready: one model call changes the slides as the owner
- * asked. With `slide` only that one may look different; with `assetId` the photo sent along has to end up on the slides.
- */
-export async function reviseSlidesInWords(user: StudioUser, postId: string, input: ReviseSlidesRequest): Promise<PostResponse> {
+/** `slides` (zero-based) may be changed and no other; without it all may. `said` is what the conversation shows as the request. */
+export type SlideRequest = { request: string; said?: string; assetIds?: string[]; joins?: true; slides?: number[]; photos?: Asset[]; use?: PhotoUse; read?: string; note?: string };
+
+const slideNames = (slides?: number[]) => (!slides ? "the slides" : slides.length === 1 ? `slide ${slides[0] + 1}` : `slides ${slides.slice(0, -1).map(index => index + 1).join(", ")} and ${slides.at(-1)! + 1}`);
+
+/** ready → rendering → ready: one model call changes the slides as the owner asked. A picture to place has to end up on them. */
+export async function reviseSlidesInWords(user: StudioUser, postId: string, input: SlideRequest): Promise<PostResponse> {
   const post = await requirePost(user.id, postId);
+  if (post.slides && !isDesign(post.slides)) throw new AppError("invalid_state", "This older post only supports caption changes.", 409);
   const before = drawnDesign(post.slides);
-  const { slide, request } = input;
-  if (slide !== undefined && !before.slides[slide]) throw new AppError("invalid_input", "This slide does not exist.", 400);
-  const photo = input.assetId ? await getAsset(user.id, input.assetId) : null;
-  if (input.assetId && (photo?.postId !== postId || photo.kind !== "photo" || photo.meta.hidden)) throw new AppError("not_found", "That photo is not part of this post.", 404);
+  const { slides, request, photos = [], use, read } = input;
+  if (slides?.some(index => !before.slides[index])) throw new AppError("invalid_input", "This slide does not exist.", 400);
   await assertTrialEdit(user.id);
   if ((await slideChangesLeft(user.id, postId)).wordEdits === 0) throw new AppError("word_edit_limit_reached", `This post has used its ${MAX_SLIDE_WORD_EDITS} slide changes. You can still change the caption.`, 409);
-  const { design, name } = photo ? withPhoto(before, photo) : { design: before, name: null };
+  if (use?.as === "illustrate" && !studioNewPictures()) throw new AppError("illustration_off", "I can’t draw new illustrations here yet. I can place your photo or take it as an example.", 409);
   return startRun(user, post, { reuse: true }, async run => {
     await assertAssetRoom(user.id, DESIGN_ROOM_BYTES);
+    const placed: Awaited<ReturnType<typeof pictureFor>>[] = [];
+    if (use?.as === "place" || use?.as === "illustrate") for (const photo of use.as === "illustrate" ? photos.slice(0, 1) : photos) placed.push(await pictureFor(user.id, run.brand, photo, use));
+    let design = before;
+    const names = placed.map(({ asset }) => {
+      const added = withPhoto(design, asset);
+      design = added.design;
+      return added.name;
+    });
     const images = await storedImages(run, design);
     const pngs = await Promise.all(before.assetIds.map(async id => (await readAssetBytes(user.id, id)).bytes));
     const brief = await briefFor(run, images);
-    const changed = await counted(run, "slide_words_used", () => changeSlides({ ownerId: user.id, postId }, brief, design, pngs, request, { slide, photo: images.find(image => image.name === name) }));
+    const pictures = await Promise.all((placed.length ? placed.map(item => item.asset) : photos).map(async (asset, index) => ({ name: names[index], resource: { body: (await readAssetBytes(user.id, asset.id)).bytes, contentType: asset.contentType } })));
+    const sent = use && pictures.length ? { as: use.as, pictures } : undefined;
+    const changed = await counted(run, "slide_words_used", () => changeSlides({ ownerId: user.id, postId }, brief, design, pngs, request, { slides, sent, read }));
     if (changed.css.trim() === design.css.trim() && changed.slides.every((html, index) => html === design.slides[index])) throw new AppError("nothing_changed", "I found nothing to change for this request. Try saying it another way.", 422);
-    if (name && ![changed.css, ...changed.slides].some(markup => markup.includes(`assets/${name}`))) throw new AppError("photo_not_used", "I couldn't place your photo. Tell me which slide it belongs on.", 422);
+    const markup = [changed.css, ...changed.slides].join("\n");
+    if (names.some(name => !markup.includes(`assets/${name}`))) throw new AppError("photo_not_used", "I couldn't place your photo. Tell me which slide it belongs on.", 422);
     const next: SlideDesign = { ...design, css: changed.css, slides: changed.slides, todo: "draw" };
     // Shared CSS can change other slides even when their markup is the same, so the drawn slides are compared before
     // any of it is stored.
     const render = await draw(next, images);
-    const spills = (drawn: Buffer[]) => slide !== undefined && render.pngs.some((png, index) => index !== slide && !png.equals(drawn[index]));
+    const spills = (drawn: Buffer[]) => slides !== undefined && render.pngs.some((png, index) => !slides.includes(index) && !png.equals(drawn[index]));
     // A newer browser or font draws the same markup differently, so a difference counts only against a fresh drawing.
     const baseline = spills(pngs) ? (await draw(design, images)).pngs : pngs;
     if (spills(baseline)) throw new AppError("scope_mismatch", "The change affected other slides. Try a more specific request.", 422);
     if (render.pngs.length === baseline.length && render.pngs.every((png, index) => png.equals(baseline[index]))) throw new AppError("nothing_changed", "Nothing on the slides looks different after that. Try saying it another way.", 422);
     const { problem: _problem, ...clean } = before;
-    const where = slide === undefined ? "the slides" : `slide ${slide + 1}`;
+    const where = slideNames(slides);
+    const [first] = placed;
+    const [what, it] = placed.length > 1 ? ["your photos", "them"] : ["your photo", "it"];
+    const did = use?.as === "illustrate" ? `I drew an illustration after your photo and put it on ${where}.`
+      : use?.as === "example" ? `I changed ${where} in the spirit of your example.`
+      : !first ? `I changed ${where}.`
+      : placed.every(item => item.asset.meta.cutout) ? `I cut out ${what} and put ${it} on ${where}.`
+      : placed.every(item => item.asset.meta.lightened) ? `I lightened ${what} and put ${it} on ${where}.`
+      : `I put ${what} on ${where}.`;
     await finish(run, next, render, "words", changed.canned, undefined, {
-      request: request.replace(/^On slide [1-6] only: |^On every slide: /u, ""), result: photo ? `I put your photo on ${where}.` : `I changed ${where}.`,
-      ...(photo ? { assetId: photo.id } : {}), before: { slides: clean },
+      request: input.said ?? request, result: [did, placed.find(item => item.note)?.note, input.note].filter(Boolean).join(" "), ...(input.assetIds?.length ? { assetIds: input.assetIds } : {}), ...(input.joins ? { joins: true as const } : {}), before: { slides: clean },
     });
   });
 }

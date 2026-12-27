@@ -5,16 +5,18 @@ import { Problem } from "../ui";
 import { finishedSentence, type PostVM } from "../view";
 import type { PostStageProps } from "./post-screen";
 
-/** A request on its way: its words come from the field, its photo from the post once it is uploaded. */
-export type PendingRequest = { text: string; photo: boolean };
+/** A request on its way: its words come from the field, its photos from the post once they are uploaded. */
+export type PendingRequest = { text: string; photos: number };
 
 function History({ post, pending }: { post: PostVM; pending?: PendingRequest | null }) {
   const { changes } = post;
   const written = post.variants[0]?.createdAt;
-  const loose = post.assets.filter(asset => asset.kind === "photo" && !asset.meta.hidden && !changes.some(change => change.assetId === asset.id));
+  const loose = post.assets.filter(asset => asset.kind === "photo" && !asset.meta.hidden && !asset.meta.from && !changes.some(change => change.assetIds?.includes(asset.id)));
   const early = loose.filter(asset => !written || asset.createdAt < written);
   const photos = early.filter(asset => !asset.meta.replyTo);
-  const sent = pending?.photo ? loose.findLast(asset => !early.includes(asset)) : null;
+  const sent = pending?.photos ? loose.filter(asset => !early.includes(asset)).slice(-pending.photos) : [];
+  const noted = (asset: PostVM["assets"][number]) => asset.meta.reads ? `I read this in your photo, please check it: ${asset.meta.reads}`
+    : asset.meta.use === "example" ? "I’ll take your picture as an example of the look and won’t put it on a slide." : null;
   const photoOnly = photos.length && post.idea === "Create a post about the attached photo. Ask me about any details you need.";
   return (
     <>
@@ -22,6 +24,7 @@ function History({ post, pending }: { post: PostVM; pending?: PendingRequest | n
         {photos.map(photo => <img src={photo.url} key={photo.id} alt={photo.meta.label || "Your photo"} />)}
         {!photoOnly && post.idea}
       </div>
+      {photos.map(photo => noted(photo) && <p key={photo.id}>{noted(photo)}</p>)}
       {post.questions.map(question => {
         const answer = post.answers.find(item => item.questionId === question.id);
         const said = answer && !answer.skipped ? answer.answer : "";
@@ -33,19 +36,20 @@ function History({ post, pending }: { post: PostVM; pending?: PendingRequest | n
               {replies.map(photo => <img src={photo.url} key={photo.id} alt={photo.meta.label || "Your photo"} />)}
               {said && finishedSentence(question, said)}
             </div>
+            {replies.map(photo => noted(photo) && <p key={photo.id}>{noted(photo)}</p>)}
           </Fragment>
         ) : null;
       })}
-      {changes.map(({ request, result, assetId, undone }, index) => {
-        const image = assetId && post.assets.find(asset => asset.id === assetId && !asset.meta.hidden);
+      {changes.map(({ request, result, assetIds, undone }, index) => {
+        const images = post.assets.filter(asset => assetIds?.includes(asset.id) && !asset.meta.hidden);
         return (
           <Fragment key={index}>
-            {(request || image) && <div className="post-bubble">{image && <img src={image.url} alt={image.meta.label || "Your photo"} />}{request}</div>}
+            {(request || images.length > 0) && <div className="post-bubble">{images.map(image => <img src={image.url} key={image.id} alt={image.meta.label || "Your photo"} />)}{request}</div>}
             {undone ? <p className="post-undone">Undone. I put back what was there before.</p> : <p>{result}</p>}
           </Fragment>
         );
       })}
-      {pending && <div className="post-bubble">{sent && <img src={sent.url} alt={sent.meta.label || "Your photo"} />}{pending.text}</div>}
+      {pending && <div className="post-bubble">{sent.map(photo => <img src={photo.url} key={photo.id} alt={photo.meta.label || "Your photo"} />)}{pending.text}</div>}
     </>
   );
 }

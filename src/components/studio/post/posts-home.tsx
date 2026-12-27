@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { PLATFORMS, type Platform } from "../../../shared/studio";
+import { MAX_SENT_PHOTOS, PLATFORMS, type Platform } from "../../../shared/studio";
 import { api, isReadablePhoto, messageOf, StudioRequestError, PHOTO_TYPES, UPLOAD_LIMIT_BYTES } from "../client";
 import { Icon, PLATFORM_ICON, type IconName } from "../icons";
 import { channelFor } from "../platform";
@@ -10,6 +10,7 @@ import { usePlan } from "../plan";
 import { StudioShell, type ShellUser } from "../shell";
 import { Button, IconButton, Problem } from "../ui";
 import { usePolling } from "../use-polling";
+import { FilePicture } from "./file-picture";
 import { postStatus, titleOf, toPostRowVM, type BrandRef, type PostRowVM } from "../view";
 
 const IN_PROGRESS = new Set(["generating", "rendering"]);
@@ -25,20 +26,13 @@ export function NewPost({ brand, topics, withPictures, lastPlatform, posts, empt
   const started = useRef(false);
   const confirmed = useRef(false);
   const key = `kely:brief:${brand.id}`;
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
   const [error, setError] = useState("");
   const [fileError, setFileError] = useState("");
   const [busy, setBusy] = useState("");
   const [stranded, setStranded] = useState<string | null>(null);
-  const [preview, setPreview] = useState("");
   const picker = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    if (!file) return setPreview("");
-    const url = URL.createObjectURL(file);
-    setPreview(url);
-    return () => URL.revokeObjectURL(url);
-  }, [file]);
   useEffect(() => { if (empty) document.getElementById("idea")?.focus(); }, [empty]);
   useEffect(() => {
     try { setIdea(sessionStorage.getItem(key) ?? ""); } catch { /* Storage is optional. */ }
@@ -53,13 +47,19 @@ export function NewPost({ brand, topics, withPictures, lastPlatform, posts, empt
     try { if (text) sessionStorage.setItem(key, text); else sessionStorage.removeItem(key); } catch { /* In-memory only. */ }
   }
 
-  async function pick(next: File | undefined) {
+  async function pick(chosen: FileList | null) {
     setFileError("");
-    if (!next) return;
-    if (!PHOTO_TYPES.split(",").includes(next.type)) return setFileError(`${next.name} isn't a picture Kely can use. Add a PNG, JPEG or WebP file up to 10 MB.`);
-    if (next.size > UPLOAD_LIMIT_BYTES) return setFileError(`${next.name} is larger than 10 MB.`);
-    if (!await isReadablePhoto(next)) return setFileError(`${next.name} is damaged or isn’t really a picture. Try another file.`);
-    setFile(next);
+    const next = [...chosen ?? []];
+    if (!next.length) return;
+    // After a failed upload the first one left is the photo to replace.
+    const kept = stranded ? files.slice(1) : files;
+    if (kept.length + next.length > MAX_SENT_PHOTOS) return setFileError(`Add up to ${MAX_SENT_PHOTOS} photos at a time.`);
+    for (const file of next) {
+      if (!PHOTO_TYPES.split(",").includes(file.type)) return setFileError(`${file.name} isn't a picture Kely can use. Add a PNG, JPEG or WebP file up to 10 MB.`);
+      if (file.size > UPLOAD_LIMIT_BYTES) return setFileError(`${file.name} is larger than 10 MB.`);
+      if (!await isReadablePhoto(file)) return setFileError(`${file.name} is damaged or isn’t really a picture. Try another file.`);
+    }
+    setFiles(stranded ? [...next, ...kept] : [...kept, ...next]);
   }
 
   async function askQuestions(postId: string) {
@@ -69,22 +69,25 @@ export function NewPost({ brand, topics, withPictures, lastPlatform, posts, empt
     window.location.assign(`/studio/post/${postId}${prepared ? "?start=1" : ""}`);
   }
 
-  async function upload(postId: string, photo: File) {
-    setBusy("Adding your picture…");
+  async function upload(postId: string, photos: File[]) {
+    setBusy(photos.length > 1 ? "Adding your pictures…" : "Adding your picture…");
     setFileError("");
-    try {
-      await api.uploadPostImage(postId, photo);
-    } catch (failure) {
-      setBusy("");
-      setStranded(postId);
-      setFileError(`The post is saved, but ${photo.name} wasn't added: ${messageOf(failure)}`);
-      return;
+    for (const [index, photo] of photos.entries()) {
+      try {
+        await api.uploadPostImage(postId, photo);
+      } catch (failure) {
+        setBusy("");
+        setStranded(postId);
+        setFiles(photos.slice(index));
+        setFileError(`The post is saved, but ${photo.name} wasn't added: ${messageOf(failure)}`);
+        return;
+      }
     }
     await askQuestions(postId);
   }
 
   async function start() {
-    const brief = idea.trim() || (file ? "Create a post about the attached photo. Ask me about any details you need." : "");
+    const brief = idea.trim() || (files.length ? "Create a post about the attached photo. Ask me about any details you need." : "");
     const problem = brief ? "" : "Tell me what’s new or add a photo.";
     setError(problem);
     if (problem || busy || started.current) return;
@@ -98,7 +101,7 @@ export function NewPost({ brand, topics, withPictures, lastPlatform, posts, empt
         if (!confirmed.current) { setBusy(""); started.current = false; return; }
       }
       const platform = channelFor(brief, lastPlatform);
-      postId = (await api.createPost({ brandId: brand.id, idea: brief, platform, withPictures: Boolean(file) || withPictures })).post.id;
+      postId = (await api.createPost({ brandId: brand.id, idea: brief, platform, withPictures: files.length > 0 || withPictures })).post.id;
       saveDraft("");
     } catch (failure) {
       setBusy("");
@@ -107,7 +110,7 @@ export function NewPost({ brand, topics, withPictures, lastPlatform, posts, empt
       setError(messageOf(failure));
       return;
     }
-    if (file) return upload(postId, file);
+    if (files.length) return upload(postId, files);
     await askQuestions(postId);
   }
 
@@ -120,18 +123,18 @@ export function NewPost({ brand, topics, withPictures, lastPlatform, posts, empt
     <>
       <section aria-label="New post">
         {heading === undefined ? <h1>What’s new at {brand.name}?</h1> : heading}
-        <div className="butter-input" onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); if (!fixed) void pick(event.dataTransfer.files[0]); }}>
+        <div className="butter-input" onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); if (!fixed) void pick(event.dataTransfer.files); }}>
           <textarea id="idea" aria-label="What the post says" value={idea} placeholder="Tell me what’s happening, or drop a photo here…"
             disabled={locked} maxLength={MAX_IDEA} onChange={event => say(event.target.value)}
             onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void start(); } }} />
           <div className="k-tools">
             <IconButton icon="plus" label={stranded ? "Choose another photo" : "Add a photo"} disabled={fixed} onClick={() => picker.current?.click()} />
-            <input ref={picker} type="file" hidden accept={PHOTO_TYPES} onChange={event => { void pick(event.target.files?.[0]); event.target.value = ""; }} />
-            {file && <span className="k-chip k-file">{preview && <img src={preview} alt="" />}<span>{file.name}</span>
-              <IconButton icon="x" label="Remove photo" disabled={locked} onClick={() => setFile(null)} /></span>}
+            <input ref={picker} type="file" hidden multiple accept={PHOTO_TYPES} onChange={event => { void pick(event.target.files).finally(() => { event.target.value = ""; }); }} />
+            {files.map((file, index) => <span className="k-chip k-file" key={index}><FilePicture file={file} alt="" /><span>{file.name}</span>
+              <IconButton icon="x" label="Remove photo" disabled={locked} onClick={() => setFiles(files.filter(item => item !== file))} /></span>)}
             <span className="k-space" />
-            {queued ? <Button small variant="plain" onClick={() => setQueued(false)}>Cancel</Button> : stranded && file ? <>
-              <Button disabled={Boolean(busy)} onClick={() => void upload(stranded, file)}>Retry upload</Button>
+            {queued ? <Button small variant="plain" onClick={() => setQueued(false)}>Cancel</Button> : stranded && files.length ? <>
+              <Button disabled={Boolean(busy)} onClick={() => void upload(stranded, files)}>Retry upload</Button>
               {idea.trim() && <Button busy={Boolean(busy)} busyLabel={busy} onClick={() => void askQuestions(stranded)}>Go on without the picture</Button>}</>
               : <Button aria-label="Start the post" className="butter-send" busy={Boolean(busy)} busyLabel={busy} onClick={() => void start()}><Icon name="back" /></Button>}
           </div>

@@ -5,7 +5,7 @@ import { api } from "../client";
 import { Button } from "../ui";
 import { useStored } from "../use-stored";
 import { isSettled } from "../view";
-import { Composer, type SendMessage } from "./composer";
+import { Composer, type SendMessage, type SentPhotos } from "./composer";
 import { Workspace } from "./post-head";
 import type { PostStageProps } from "./post-screen";
 import { Materials } from "./variants";
@@ -17,14 +17,14 @@ export function Questions({ post, brand, update, question }: PostStageProps & { 
   const open = post.questions.filter(item => !isSettled(post, item));
   const last = open.length === 1;
 
-  function submit(answers: Answer[], upload?: () => Promise<string>) {
+  function submit(answers: Answer[], photos?: SentPhotos) {
     return update.run(async () => {
-      if (upload) await upload();
+      await photos?.upload();
       const saved = await api.saveAnswers(post.id, answers);
       return saved.post.questions.every(item => isSettled(saved.post, item)) ? api.generate(post.id) : saved;
     }, true);
   }
-  const reply: SendMessage = (text, upload) => submit([{ questionId: question.id, answer: text, ...(text ? {} : { skipped: true }) }], upload);
+  const reply: SendMessage = (text, photos) => submit([{ questionId: question.id, answer: text, ...(text ? {} : { skipped: true }) }], photos);
   const skip = (items: Question[]) => submit(items.map(item => ({ questionId: item.id, answer: "", skipped: true })));
   const composer = <Composer postId={post.id} busy={update.busy} label="Reply to Kely" action={last ? "Write the post" : "Next"}
     limit={3000} onSend={reply} lead={question.opening} draft={draft} setDraft={setDraft} allowPhoto={post.withPictures && !question.required} />;

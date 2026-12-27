@@ -503,11 +503,15 @@ export async function slideChangesLeft(ownerId: string, postId: string): Promise
 // ---------- Changes asked for in the conversation ----------
 
 type Surface = { finalText: string } | { slides: SlideDesign };
-/** `before` and `after` are absent when Kely only answered, for example with a question. */
-type StoredChange = { request: string; result: string; assetId?: string; before?: Surface; after?: { finalText: string } | { assetIds: string[] } };
+/**
+ * `before` and `after` are absent when Kely only answered, for example with a question. `part`: the caption half of a
+ * request that also changes the slides; the allowance counts such a request once. `joins`: the slide half, taken back
+ * together with the caption half.
+ */
+type StoredChange = { request: string; result: string; assetIds?: string[]; part?: true; joins?: true; before?: Surface; after?: { finalText: string } | { assetIds: string[] } };
 
 /** Records a request and a reply that changed nothing. */
-export const recordReply = (ownerId: string, postId: string, change: Pick<StoredChange, "request" | "result">) => appendEvent(ownerId, { postId, type: "post_changed", payload: change });
+export const recordReply = (ownerId: string, postId: string, change: Pick<StoredChange, "request" | "result" | "assetIds">) => appendEvent(ownerId, { postId, type: "post_changed", payload: change });
 
 async function lockPost(client: PoolClient, ownerId: string, postId: string): Promise<Post> {
   const { rows: [row] } = await client.query("SELECT * FROM studio_post WHERE id=$1 AND owner_id=$2 FOR UPDATE", [postId, ownerId]);
@@ -530,34 +534,41 @@ export async function applyChange(ownerId: string, postId: string, patch: PostPa
 export async function undoLatestChange(ownerId: string, postId: string): Promise<void> {
   await transaction(async client => {
     const { undo } = await postChanges(ownerId, await lockPost(client, ownerId, postId), client);
-    if (!undo) throw new AppError("nothing_to_undo", "There is no change to take back.", 409);
-    const { rows: [{ before }] } = await client.query<{ before: Surface }>("SELECT payload->'before' AS before FROM studio_event WHERE id=$1 AND owner_id=$2", [undo, ownerId]);
-    await updatePost(ownerId, postId, before, ["ready"], undefined, client);
-    await appendEvent(ownerId, { postId, type: "post_change_undone", payload: { changeId: undo } }, client);
+    if (!undo.length) throw new AppError("nothing_to_undo", "There is no change to take back.", 409);
+    for (const changeId of undo) {
+      const { rows: [{ before }] } = await client.query<{ before: Surface }>("SELECT payload->'before' AS before FROM studio_event WHERE id=$1 AND owner_id=$2", [changeId, ownerId]);
+      await updatePost(ownerId, postId, before, ["ready"], undefined, client);
+      await appendEvent(ownerId, { postId, type: "post_change_undone", payload: { changeId } }, client);
+    }
   });
 }
 
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((value, index) => value === b[index]);
 
-/** The post's changes in order, and the event of the latest one that can be taken back: nothing later has touched what it changed. */
-export async function postChanges(ownerId: string, post: Pick<Post, "id" | "status" | "finalText" | "slides">, client: Queryable = pool): Promise<{ changes: PostChange[]; undo: string | null }> {
+/** The post's changes in order, and the events of the latest one that can be taken back: nothing later has touched what it changed. */
+export async function postChanges(ownerId: string, post: Pick<Post, "id" | "status" | "finalText" | "slides">, client: Queryable = pool): Promise<{ changes: PostChange[]; undo: string[] }> {
   // `before` holds whole designs, and this runs on every poll.
-  const { rows } = await client.query<{ id: string; type: string; payload: Omit<StoredChange, "before"> & { changeId?: string } }>(
+  const { rows } = await client.query<{ id: string; type: string; payload: Omit<StoredChange, "before"> & { changeId?: string; assetId?: string } }>(
     "SELECT id, type, payload - 'before' AS payload FROM studio_event WHERE owner_id=$1 AND post_id=$2 AND type IN ('post_changed','post_change_undone') ORDER BY created_at, id", [ownerId, post.id]);
   const undone = new Set(rows.flatMap(row => row.payload.changeId ?? []));
   const made = rows.filter(row => row.type === "post_changed");
-  const last = made.findLast(row => row.payload.after && !undone.has(row.id));
-  const after = last?.payload.after;
-  const untouched = post.status === "ready" && after !== undefined && ("finalText" in after ? after.finalText === post.finalText : sameList(after.assetIds, post.slides?.assetIds ?? []));
+  const open = made.filter(row => row.payload.after && !undone.has(row.id));
+  const untouched = ({ payload: { after } }: (typeof made)[number]) => post.status === "ready" && after !== undefined && ("finalText" in after ? after.finalText === post.finalText : sameList(after.assetIds, post.slides?.assetIds ?? []));
+  const last = open.slice(open.at(-1)?.payload.joins ? -2 : -1).reverse();
   return {
-    changes: made.map(({ id, payload: { request, result, assetId } }) => ({ request, result, ...(assetId ? { assetId } : {}), ...(undone.has(id) ? { undone: true } : {}) })),
-    undo: last && untouched ? last.id : null,
+    changes: made.map(({ id, payload: { request, result, assetId, assetIds = assetId ? [assetId] : [] } }) => ({ request, result, ...(assetIds.length ? { assetIds } : {}), ...(undone.has(id) ? { undone: true } : {}) })),
+    undo: last.length && untouched(last[0]) ? last.filter(untouched).map(row => row.id) : [],
   };
 }
 
 export async function captionEditsLeft(ownerId: string, postId: string): Promise<number> {
   const { rows: [row] } = await pool.query<{ used: number }>("SELECT count(*)::int AS used FROM studio_event WHERE owner_id=$1 AND post_id=$2 AND type='caption_words_used'", [ownerId, postId]);
   return Math.max(0, MAX_CAPTION_WORD_EDITS - row.used);
+}
+
+export async function changeReads(ownerId: string, postId: string): Promise<number> {
+  const { rows: [row] } = await pool.query<{ used: number }>("SELECT count(*)::int AS used FROM studio_event WHERE owner_id=$1 AND post_id=$2 AND type='change_read'", [ownerId, postId]);
+  return row.used;
 }
 
 // ---------- Free allowance ----------
@@ -568,7 +579,7 @@ export const trialExhausted = () => new AppError("trial_exhausted", "You've used
 export async function trialLeft(ownerId: string, client: Queryable = pool): Promise<Trial | null> {
   if (!studioTrialEnabled()) return null;
   const { rows: [used] } = await client.query<{ posts: number; edits: number }>(
-    "SELECT (SELECT count(*) FROM studio_post WHERE owner_id=$1)::int AS posts, (SELECT count(*) FROM studio_event WHERE owner_id=$1 AND type='post_changed' AND payload ? 'before')::int AS edits", [ownerId]);
+    "SELECT (SELECT count(*) FROM studio_post WHERE owner_id=$1)::int AS posts, (SELECT count(*) FROM studio_event WHERE owner_id=$1 AND type='post_changed' AND payload ? 'before' AND NOT payload ? 'part')::int AS edits", [ownerId]);
   return { postsLeft: Math.max(0, TRIAL_POSTS - used.posts), editsLeft: Math.max(0, TRIAL_EDITS - used.edits) };
 }
 
@@ -598,7 +609,7 @@ export async function postView(ownerId: string, postId: string): Promise<PostVie
   await failInterruptedPosts(ownerId, postId);
   const post = await requirePost(ownerId, postId);
   const [variants, assets, { redesigns, wordEdits }, { changes, undo }, trial] = await Promise.all([listVariants(ownerId, postId), listAssets(ownerId, { postId }), slideChangesLeft(ownerId, postId), postChanges(ownerId, post), trialLeft(ownerId)]);
-  return { ...listedPost(post), variants, assets, slideChanges: { redesigns, wordEdits }, changes, canUndo: Boolean(undo), trial };
+  return { ...listedPost(post), variants, assets, slideChanges: { redesigns, wordEdits }, changes, canUndo: undo.length > 0, trial };
 }
 
 export async function brandView(ownerId: string, brandId: string): Promise<BrandView> {

@@ -1,17 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { isDesign } from "../../../shared/studio";
+import { isDesign, type ChangeRequest } from "../../../shared/studio";
 import { api } from "../client";
 import { GuestSignup } from "../onboarding/guest-signup";
 import { usePlan } from "../plan";
 import type { ShellUser } from "../shell";
 import { Button, Problem, Toast } from "../ui";
 import { useStored } from "../use-stored";
-import { Composer } from "./composer";
+import { Composer, type SentPhotos } from "./composer";
 import { Workspace, type PendingRequest } from "./post-head";
 import type { PostStageProps } from "./post-screen";
-import { revisionScope, revisionTarget } from "./revision-scope";
 import { Preview } from "./slides";
 
 export function Result({ post, brand, user, update }: PostStageProps & { user: ShellUser }) {
@@ -19,9 +18,8 @@ export function Result({ post, brand, user, update }: PostStageProps & { user: S
   const [position, setPosition] = useState(0);
   const [draft, setDraft] = useStored(`kely:change:${post.id}`);
   const [offered, setOffered] = useStored("kely:offered");
-  const [error, setError] = useState("");
-  const [clarify, setClarify] = useState<number | null>(null);
-  const [asked, setAsked] = useState<PendingRequest & { target: "caption" | "slides" } | null>(null);
+  const [unclear, setUnclear] = useState<{ about: "target" | "photo"; slide: number; many: boolean; answer: (choice: ChangeRequest["choice"]) => void } | null>(null);
+  const [asked, setAsked] = useState<PendingRequest & { slides?: true } | null>(null);
   const [round, setRound] = useState(0);
   const [toast, setToast] = useState("");
   const clearToast = useCallback(() => setToast(""), []);
@@ -34,9 +32,9 @@ export function Result({ post, brand, user, update }: PostStageProps & { user: S
   const issues = plan.checks?.flatMap((checks, index) => checks.filter(check => check.severity === "error")
     .map(check => `Slide ${index + 1}: ${check.message}`)) ?? [];
 
-  // A slide change is only started by the request, so the words and the photo stay in the field until it has worked.
+  // A slide change is only started by the request, so the words and the photos stay in the field until it has worked.
   const settled = asked !== null && ready;
-  const failed = settled && Boolean(update.error || (asked.target === "slides" && plan.problem));
+  const failed = settled && Boolean(update.error || (asked.slides && plan.problem));
   useEffect(() => {
     if (!settled) return;
     if (!failed) {
@@ -46,46 +44,39 @@ export function Result({ post, brand, user, update }: PostStageProps & { user: S
     setAsked(null);
   }, [settled, failed]);
 
-  async function send(text: string, upload?: () => Promise<string>, chosen?: "caption" | "slides") {
-    const target = upload ? "slides" : chosen ?? revisionTarget(text);
-    const index = clarify ?? current;
-    setError("");
-    if (target === "ask") {
-      setClarify(index);
-      return false;
-    }
-    const scope = revisionScope(text || "Use the photo I just sent.", String(index), count);
-    if (!scope && target === "slides") {
-      setError(`This post has ${count} ${count === 1 ? "slide" : "slides"}. Check the slide number.`);
-      return false;
-    }
+  async function send(text: string, photos: SentPhotos, slide = current, choice?: ChangeRequest["choice"]) {
+    setUnclear(null);
     if (post.trial && post.trial.editsLeft <= 0) {
       openPlan();
       return false;
     }
-    if (target === "slides" && (!isDesign(plan) || pending || !post.slideChanges.wordEdits)) {
-      setError(!isDesign(plan) ? "This older post only supports caption changes." : pending
-        ? "Finish drawing the slides before changing them." : "This post has used its slide changes. You can still edit the caption.");
-      return false;
-    }
-    setClarify(null);
-    setAsked({ text, photo: Boolean(upload), target });
-    const done = await update.run(async () => target === "caption"
-      ? api.reviseCaption(post.id, text)
-      : api.reviseSlides(post.id, scope!.request, scope!.index, await upload?.()));
-    if (done && target === "slides" && scope?.index != null) setPosition(scope.index);
+    setAsked({ text, photos: photos.count });
+    await update.run(async () => {
+      const answer = await api.changePost(post.id, { request: text, slide, assetIds: await photos.upload(), choice });
+      if (answer.ask) {
+        setAsked(null);
+        setUnclear({ about: answer.ask, answer: choice => void send(text, photos, slide, choice), slide, many: photos.count > 1 });
+      } else if (answer.slide !== undefined) {
+        setAsked({ text, photos: photos.count, slides: true });
+        setPosition(answer.slide);
+      }
+      return answer;
+    });
     return false;
   }
 
-  const hint = error ? <Problem small>{error}</Problem> : clarify !== null && <div className="post-clarify">
-    <p role="status">What should I change?</p>
+  const option = (choice: ChangeRequest["choice"], label: string) =>
+    <Button variant="plain" small disabled={!ready} onClick={() => unclear?.answer(choice)}>{label}</Button>;
+  const hint = unclear && <div className="post-clarify">
+    <p role="status">{unclear.about === "photo" ? unclear.many ? "What are these photos for?" : "What is this photo for?" : "What should I change?"}</p>
     <div className="post-options">
-      <Button variant="plain" small disabled={!ready} onClick={() => void send(draft.trim(), undefined, "caption")}>Caption</Button>
-      <Button variant="plain" small disabled={!ready} onClick={() => void send(draft.trim(), undefined, "slides")}>Slide {clarify + 1}</Button>
+      {unclear.about === "photo"
+        ? <>{option("place", `Put ${unclear.many ? "them" : "it"} on slide ${unclear.slide + 1}`)}{option("example", `Use ${unclear.many ? "them" : "it"} as an example`)}{option("shown", "Just showing you")}</>
+        : <>{option("caption", "Caption")}{option("slides", `Slide ${unclear.slide + 1}`)}</>}
     </div>
   </div>;
-  const composer = <Composer key={round} postId={post.id} busy={!ready} sent={asked !== null} label="Ask for a change" action="Change it" limit={460}
-    draft={draft} setDraft={value => { setError(""); setDraft(value); setClarify(null); }}
+  const composer = <Composer key={round} postId={post.id} busy={!ready} sent={asked !== null} label="Ask for a change" action="Change it" limit={500}
+    draft={draft} setDraft={value => { setDraft(value); setUnclear(null); }}
     allowPhoto={isDesign(plan) && !pending} onSend={send} hint={hint} />;
   const offer = signup && <GuestSignup brandId={brand.id} brandName={brand.name} onBack={() => { setSignup(false); setOffered("1"); }} />;
   const preview = <Preview post={post} brand={brand} update={update} current={current} setPosition={setPosition} notify={setToast}

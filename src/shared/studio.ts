@@ -472,6 +472,10 @@ export const MAX_SLIDE_REDESIGNS = 3;
 export const MAX_SLIDE_WORD_EDITS = 10;
 /** Caption changes asked for in the owner's words, per post. Each is a paid model call. */
 export const MAX_CAPTION_WORD_EDITS = 10;
+/** Photos in one message, enough for a before and after. */
+export const MAX_SENT_PHOTOS = 3;
+/** Messages about a finished post that Kely reads, per post. Each is a small paid call, also when nothing changes. */
+export const MAX_CHANGE_READS = 40;
 
 /** What an account gets before the waitlist while KELY_STUDIO_TRIAL is on. */
 export const TRIAL_POSTS = 1;
@@ -538,6 +542,14 @@ export const assetMetaSchema = z.object({
   role: assetRoleSchema.optional(),
   /** The subject stands on a transparent ground. */
   cutout: z.literal(true).optional(),
+  /** The mid-tones were lifted; nothing in the picture was drawn anew. */
+  lightened: z.literal(true).optional(),
+  /** The photo this one was cut out of or lightened from; it takes that photo's place on slides. */
+  from: id.optional(),
+  /** Why the owner sent a photo that is not meant for a slide: as a look they like, or for the text in it. */
+  use: z.enum(["example", "read"]).optional(),
+  /** Text copied from a photo the owner sent as a source, such as the prices on a menu. */
+  reads: line(600).optional(),
   /** Where a site image was found. */
   url: publicUrl.optional(),
   /** The question this photo was sent in reply to, so the conversation can show it there. */
@@ -634,7 +646,7 @@ export type Post = z.infer<typeof postSchema>;
 /** A post as it leaves the server. */
 export type ListedPost = Omit<Post, "slides"> & { slides: PostSlidesView | null };
 /** One change asked for in the conversation, and what Kely answered. */
-export type PostChange = { request: string; result: string; assetId?: string; undone?: boolean };
+export type PostChange = { request: string; result: string; assetIds?: string[]; undone?: boolean };
 export type Trial = { postsLeft: number; editsLeft: number };
 export type PostView = ListedPost & {
   changes: PostChange[];
@@ -766,16 +778,18 @@ export const renderRequestSchema = z.object({
 }).strict();
 export type RenderRequest = z.infer<typeof renderRequestSchema>;
 
-/** POST posts/:id/revise-caption: what to change in the caption, in the owner's words. */
-export const reviseCaptionRequestSchema = z.object({ request: required(500) }).strict();
-export type ReviseCaptionRequest = z.infer<typeof reviseCaptionRequestSchema>;
+/**
+ * POST posts/:id/change: one message to Kely beside a finished post. `slide` is the one on screen, `assetIds` the photos
+ * sent along, and `choice` the owner's answer when the last response had `ask`.
+ */
+export const changeRequestSchema = z.object({
+  request: line(500), slide: z.number().int().min(0).max(5), assetIds: z.array(id).max(MAX_SENT_PHOTOS).default([]),
+  choice: z.enum(["caption", "slides", "place", "example", "shown"]).optional(),
+}).strict().refine(input => input.request || input.assetIds.length, "Write what to change or add a photo.");
+export type ChangeRequest = z.infer<typeof changeRequestSchema>;
 
 /** POST posts/:id/undo and POST membership. */
 export const emptyRequestSchema = z.object({}).strict();
-
-/** POST posts/:id/revise-slides: what to change on the slides, in the owner's words. `assetId` is a photo sent with the request. */
-export const reviseSlidesRequestSchema = z.object({ request: required(500), assetId: id.optional(), slide: z.number().int().min(0).max(5).optional() }).strict();
-export type ReviseSlidesRequest = z.infer<typeof reviseSlidesRequestSchema>;
 
 export const exportFormatSchema = z.enum(["png", "zip", "pdf", "caption"]);
 export type ExportFormat = z.infer<typeof exportFormatSchema>;
@@ -794,6 +808,8 @@ export type BrandView = Brand & { readingNotes: string[] };
 export type BrandResponse = { brand: BrandView };
 export type BrandListResponse = { brands: Brand[] };
 export type PostResponse = { post: PostView };
+/** With `ask` nothing was changed: the owner has to say whether the caption or a slide is meant, or what the photo is for. */
+export type ChangeResponse = PostResponse & { ask?: "target" | "photo"; slide?: number };
 export type PostListResponse = { posts: ListedPost[] };
 export type AssetResponse = { asset: Asset };
 

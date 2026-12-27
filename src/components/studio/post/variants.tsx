@@ -23,7 +23,7 @@ function progress(post: PostVM): Stage[] {
 
 /** Pictures here are available to the designer, not a promise that an image will appear in the final post. */
 export function Materials({ post, brand, working = false, caption }: { post: PostVM; brand: BrandForPost; working?: boolean; caption?: string }) {
-  const pictures = post.withPictures ? [...post.assets.filter(item => (item.kind === "photo" || item.kind === "illustration") && !item.meta.hidden), ...brand.pictures ?? []].slice(0, 3) : [];
+  const pictures = post.withPictures ? [...post.assets.filter(item => (item.kind === "photo" || item.kind === "illustration") && !item.meta.hidden && !item.meta.from && !item.meta.use), ...brand.pictures ?? []].slice(0, 3) : [];
   return (
     <div className="post-materials">
       <h2>{working ? "Creating your post" : caption ? "Your caption" : pictures.length ? "Photos for your post" : "Your post"}</h2>

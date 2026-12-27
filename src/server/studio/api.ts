@@ -1,8 +1,8 @@
 import { z } from "zod";
 import {
   analyzeBrandRequestSchema, answersRequestSchema, chooseRequestSchema, createBrandRequestSchema, createPostRequestSchema, exportQuerySchema,
-  generateRequestSchema, illustrationRequestSchema, listPostsQuerySchema, postImageUpdateSchema, questionIdSchema, questionsRequestSchema, renderRequestSchema, reviseSlidesRequestSchema,
-  anotherVersionRequestSchema, emptyRequestSchema, reviseCaptionRequestSchema, swapQuestionRequestSchema, textRequestSchema, updateAssetRequestSchema, updateBrandRequestSchema, updatePostRequestSchema,
+  generateRequestSchema, illustrationRequestSchema, listPostsQuerySchema, postImageUpdateSchema, questionIdSchema, questionsRequestSchema, renderRequestSchema,
+  anotherVersionRequestSchema, emptyRequestSchema, changeRequestSchema, swapQuestionRequestSchema, textRequestSchema, updateAssetRequestSchema, updateBrandRequestSchema, updatePostRequestSchema,
 } from "../../shared/studio";
 import { auth } from "../auth";
 import { enforceRateLimit } from "../rate-limit";
@@ -14,11 +14,10 @@ import { analyzeBrand, updateBrandAsset, updateBrandDetails, uploadBrandAsset } 
 import { listReferences, rerunPostStyle, uploadReference } from "./brand/post-style";
 import { addVersion, chooseVariant, generateVariants, prepareQuestions, saveAnswers, startPost, swapRequiredQuestion, updateFinalText, updatePostDetails } from "./post/handlers";
 import { requestMembership } from "./membership";
-import { reviseCaption, undoChange } from "./post/changes";
+import { changePost, undoChange } from "./post/changes";
 import { ownerSpend } from "./spend";
 import { parseRequest, readJson } from "./request";
 import { brandView, createBrand, failStepsInterruptedBefore, listBrands, listPosts, postView, readAssetBytes } from "./store";
-import { reviseSlidesInWords } from "./visual/design-run";
 import { exportPost, renderSlides } from "./visual/handlers";
 import { generateIllustration, illustrationQuote } from "./visual/illustration";
 import { updatePostImage, uploadPostImage } from "./visual/uploads";
@@ -106,8 +105,7 @@ export async function handleStudioApi(request: Request, path: string[]): Promise
         else if (action === "choose" && method === "POST") result = await chooseVariant(user, id, await bodyOf(chooseRequestSchema));
         else if (action === "text" && method === "PATCH") result = await updateFinalText(user, id, await bodyOf(textRequestSchema));
         else if (action === "render" && method === "POST") result = await renderSlides(user, id, await bodyOf(renderRequestSchema));
-        else if (action === "revise-slides" && method === "POST") result = await reviseSlidesInWords(user, id, await bodyOf(reviseSlidesRequestSchema));
-        else if (action === "revise-caption" && method === "POST") result = await reviseCaption(user, id, await bodyOf(reviseCaptionRequestSchema));
+        else if (action === "change" && method === "POST") result = await changePost(user, id, await bodyOf(changeRequestSchema));
         else if (action === "undo" && method === "POST") {
           await bodyOf(emptyRequestSchema);
           result = await undoChange(user, id);

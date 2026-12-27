@@ -99,7 +99,7 @@ test("slides are designed, changed by hand and by request, and exported, and the
   assert.ok(reworded.slides.texts[0].some(text => text.includes("make the headline shorter")));
   assert.deepEqual(reworded.slideChanges, { redesigns: 3, wordEdits: 9 });
 
-  await design.reviseSlidesInWords(viewer, postId, { request: "Second only", slide: 1 });
+  await design.reviseSlidesInWords(viewer, postId, { request: "Second only", slides: [1] });
   const scoped = await settled(viewer, postId);
   assert.deepEqual(scoped.slides.texts[0], reworded.slides.texts[0]);
   assert.ok(scoped.slides.texts[1].some(text => text.includes("Second only")));

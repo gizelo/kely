@@ -1,4 +1,6 @@
+import type { z } from "zod";
 import type {
+  changeRequestSchema, ChangeResponse,
   AnalyzeBrandRequest, Answer, Asset, AssetResponse, Brand, BrandResponse, BrandListResponse, CreateBrandRequest, CreatePostRequest, ExportFormat,
   IllustrationQuote, IllustrationRequest, PostListResponse, PostStyle, PostResponse, RenderRequest, UpdateAssetRequest, UpdateBrandRequest,
 } from "../../shared/studio";
@@ -81,11 +83,11 @@ export const api = {
   render: (postId: string, input: RenderRequest = {}) => send<PostResponse>("POST", studio(`posts/${postId}/render`), input),
   illustrationQuote: (postId: string) => send<{ quote: IllustrationQuote }>("GET", studio(`posts/${postId}/illustration`)),
   generateIllustration: (postId: string, input: IllustrationRequest) => send<PostResponse>("POST", studio(`posts/${postId}/illustration`), input),
-  /** Changes the drawn slides as asked in the owner's words; one paid call, a limited number per post. */
   undoChange: (postId: string) => send<PostResponse>("POST", studio(`posts/${postId}/undo`), {}),
-  reviseCaption: (postId: string, request: string) => send<PostResponse>("POST", studio(`posts/${postId}/revise-caption`), { request }),
-  reviseSlides: (postId: string, request: string, slide: number | null, assetId?: string) => send<PostResponse>("POST", studio(`posts/${postId}/revise-slides`), { request, slide: slide ?? undefined, assetId }),
-  uploadPostImage: (postId: string, file: File) => send<PostResponse & {asset: Asset}>("POST", studio(`posts/${postId}/assets`), fileForm(file, {})),
+  /** One message about a finished post; a small paid call reads it, and a change is another one. */
+  changePost: (postId: string, input: z.input<typeof changeRequestSchema>) => send<ChangeResponse>("POST", studio(`posts/${postId}/change`), input),
+  /** `said` are the words sent with the picture; they tell what it is for. */
+  uploadPostImage: (postId: string, file: File, said = "") => send<PostResponse & {asset: Asset}>("POST", studio(`posts/${postId}/assets`), fileForm(file, { said })),
   hidePostImage: (postId: string, assetId: string) => send<PostResponse>("PATCH", studio(`posts/${postId}/assets`), { assetId, hidden: true }),
   exportUrl: (postId: string, format: ExportFormat, slide?: number) => studio(`posts/${postId}/export?format=${format}${slide === undefined ? "" : `&slide=${slide}`}`),
 };

@@ -28,6 +28,7 @@ export const STUDIO_MODELS = {
   slideRevision: { model: "gpt-6.3-astra", effort: "medium", maxOutputTokens: 6_000, stream: true },
   siteImages: { model: "gpt-6-luna", effort: "low", maxOutputTokens: 4_000, fallback: "gpt-6.1-terra" },
   identity: { model: "gpt-6.1-terra", effort: "medium", maxOutputTokens: 2_500 },
+  intent: { model: "gpt-6-luna", effort: "low", maxOutputTokens: 1_500, fallback: "gpt-6.1-terra" },
   vision: { model: "gpt-6-luna", effort: "low", maxOutputTokens: 1_000, fallback: "gpt-6.1-terra" },
 } satisfies Record<string, StepConfig>;
 

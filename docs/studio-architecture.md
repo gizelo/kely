@@ -92,12 +92,27 @@ When the revision fails, a first render without errors is kept. With errors the 
 Drawn slides change in three ways. The interface offers the second; the others serve a failed or older post and direct callers:
 
 - `render { replan: true }`, or saving the text with `redraw`: a new design. No design starts while the text has `[NEEDS: …]` gaps (`gaps_left`, 409); saving such a text only saves it. `MAX_SLIDE_REDESIGNS` (3) per post, not counting the first design; then `redesign_limit_reached` (409). Choosing another variant and writing the variants again need a redesign too, so they are refused at the limit instead of leaving the post without slides.
-- `revise-slides { request, slide?, assetId? }`: one `slide_words` call changes the slides as asked, without a second look. `MAX_SLIDE_WORD_EDITS` (10) per post, then `word_edit_limit_reached` (409). An optional zero-based slide index restricts markup replacement to that slide. Before storing a scoped change, the renderer checks all other PNGs against the previous bytes and rejects changes outside that scope (`scope_mismatch`); when they differ, the design from before is drawn again first, because a newer browser or font changes the bytes too. `assetId` names a photo of this post sent with the request; it has to end up on the slides, otherwise the change fails with `photo_not_used`. A request that changes nothing ends with `nothing_changed` in `slides.problem`.
+- A slide change asked for in the conversation (`reviseSlidesInWords`): one `slide_words` call changes the slides as asked, without a second look. `MAX_SLIDE_WORD_EDITS` (10) per post, then `word_edit_limit_reached` (409). It names the slides that may change; markup for any other is dropped. Before storing a scoped change, the renderer checks all other PNGs against the previous bytes and rejects changes outside that scope (`scope_mismatch`); when they differ, the design from before is drawn again first, because a newer browser or font changes the bytes too. Photos the request places have to end up on the slides, otherwise the change fails with `photo_not_used`. A request that changes nothing ends with `nothing_changed` in `slides.problem`.
 - `render { texts }`: text edited by hand, drawn without a model and without a limit.
 
 ### Changes in the conversation
 
-`revise-caption { request }` changes the caption of a `ready` post in one call and leaves the slides alone. It answers with a question instead when a fact is missing. `MAX_CAPTION_WORD_EDITS` (10) per post; the use is booked before the call. `revise-slides` is above. The interface decides from the words of a request whether it is about the caption or a slide, and asks when it cannot tell (`revision-scope.ts`).
+`POST posts/:id/change { request, slide, assetIds?, choice? }` takes one message about a `ready` post; `slide` is the one on screen. `readIntent` (`post/intent.ts`) reads it together with the caption, the words on the slides, the last four exchanges and the photos, and returns closed choices: whether the caption, slides, both or nothing has to change, which slides, and what the photos are for. Without a named slide the one on screen is meant. When it cannot tell, nothing changes and the response has `ask` (`target` or `photo`); the interface shows the choice as buttons and sends the same message with `choice`, which needs no second reading. `MAX_CHANGE_READS` (40) per post.
+
+A photo is used the way the message means it (`visual/photo.ts`):
+
+| Use | What happens |
+|---|---|
+| place | The real photo goes on the slide. It may be cropped and, when asked for or plainly too dark, lightened (`media/light.ts`); never redrawn |
+| cut out | The background goes when it is one flat colour (`media/cutout.ts`). Any other stays, and the reply says so |
+| example | The designer sees it for mood and composition and cannot place it |
+| illustrate | An illustration is drawn after it, only where generated pictures are on (`illustration_off` otherwise) |
+| read | The text the request needs is copied from it and used exactly; the reply shows it to the owner to check. Nothing readable, nothing changed |
+| shown | It points something out, such as a mistake on a slide |
+
+A cut-out or lightened copy is an asset of its own with `meta.from`; the original stays. A photo added before the post exists gets its use from `post_image_describe`, which sees the idea or the answer sent with it: an example goes to the designer as a look (`meta.use`), a source is kept out of the pictures and its text (`meta.reads`) goes to the writing steps and is shown to the owner.
+
+The caption is changed in one call and answers with a question instead when a fact is missing. `MAX_CAPTION_WORD_EDITS` (10) per post; the use is booked before the call. A request about both places changes the caption first; it counts once against the free allowance and one `undo` takes both back (`part`, `joins`).
 
 Every request and reply is a `post_changed` event. One that changed something also holds the caption or the slide design from before and what it became, and is written in the same transaction as the post (`applyChange`), after checking that the post still shows what the change was made from. `undo` takes back the latest change that is still in place and writes `post_change_undone`; a caption edited by hand afterwards is never overwritten. `PostView` carries `changes` and `canUndo`, without the stored designs.
 
@@ -119,6 +134,8 @@ A post made with the templates redraws from its stored plan (`render` with `look
 | Post, another version | `gpt-6.3-astra` | One call returns the reader, the point, the finished post and two other directions; streamed. Another version sees the posts already written |
 | Critique | `gpt-6.2-sol` | Returns spans only: cliché, unsupported claim, off style, or the sentence that has to carry a condition the post needs and leaves out (`missing_caveat`). A filler flag is ignored when the cut would take the post below its length setting |
 | Span rewrite | `gpt-6.3-astra` | Flagged spans only; same developer message as the post. The first fix on a post was measured with no cache hit, later ones hit |
+| Photo sent for a post | `gpt-6-luna` (fallback `gpt-6.1-terra`) | What it shows, what it is for, text copied from a source, whether it is too dark; 512 px, `detail: low` |
+| Message about a finished post | `gpt-6-luna` (fallback `gpt-6.1-terra`) | What it is about and what its photos are for, as closed choices; photos at 512 px, `detail: low` |
 | Caption change by request | `gpt-6.3-astra` | The whole caption with only the requested change, or a question to the owner |
 | Slide design | `gpt-6.3-astra` | Slides as HTML and CSS; streamed, at most 10,000 output tokens |
 | Slide revision, slide change by request | `gpt-6.3-astra` | Sees the rendered slides, returns only those that change; streamed, at most 6,000 output tokens |
@@ -138,7 +155,7 @@ Live calls require `KELY_STUDIO_LIVE=true`. Without it every step returns clearl
 All under `/api/studio`, JSON, session required, same origin and host checks as the auth route (`request-boundary.ts`).
 
 - `GET/POST brands`, `GET/PATCH brands/:id`, `POST brands/:id/analyze`. Every response for one brand (`GET`, `PATCH`, `analyze`, `POST brands/:id/assets`) is a `BrandView`: the brand plus `readingNotes`, what its latest analysis could not do, in the owner's words. They live in `payload.ownerNotes` of the latest `brand_analyzed` or `brand_analysis_short` event (no column); `payload.notes` keeps the raw notes for diagnosis, and notes about single pages reach the owner as one sentence (`siteNotesForOwner`). The brand check and the brand page show them when there are any.
-- `GET/POST posts`, `GET/PATCH posts/:id`, `POST posts/:id/questions`, `POST posts/:id/questions/:questionId/swap`, `POST posts/:id/variants`, `POST posts/:id/answers`, `POST posts/:id/generate`, `POST posts/:id/choose`, `PATCH posts/:id/text`, `POST posts/:id/render`, `POST posts/:id/revise-slides`, `POST posts/:id/revise-caption`, `POST posts/:id/undo`, `GET posts/:id/export`, `POST membership` (the waitlist, once per registered account)
+- `GET/POST posts`, `GET/PATCH posts/:id`, `POST posts/:id/questions`, `POST posts/:id/questions/:questionId/swap`, `POST posts/:id/variants`, `POST posts/:id/answers`, `POST posts/:id/generate`, `POST posts/:id/choose`, `PATCH posts/:id/text`, `POST posts/:id/render`, `POST posts/:id/change`, `POST posts/:id/undo`, `GET posts/:id/export`, `POST membership` (the waitlist, once per registered account)
 - `POST/PATCH posts/:id/assets` (photos and screenshots for one post), `GET/POST posts/:id/illustration` (quote, then one generated image)
 - `POST brands/:id/assets` (logo and brand photos)
 - `GET/POST brands/:id/references` (images of the company's published posts: list with the style read from them and whether it is out of date; multipart upload), `POST brands/:id/post-style` (read the style again)
