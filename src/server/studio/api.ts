@@ -1,3 +1,4 @@
+import { suggestIdeas } from "./brand/ideas";
 import { z } from "zod";
 import {
   analyzeBrandRequestSchema, answersRequestSchema, chooseRequestSchema, createBrandRequestSchema, createPostRequestSchema, exportQuerySchema,
@@ -81,6 +82,7 @@ export async function handleStudioApi(request: Request, path: string[]): Promise
         if (!action && method === "GET") result = { brand: await brandView(user.id, id) };
         else if (!action && method === "PATCH") result = await updateBrandDetails(user, id, await bodyOf(updateBrandRequestSchema));
         else if (action === "analyze" && method === "POST") result = await analyzeBrand(user, id, await bodyOf(analyzeBrandRequestSchema));
+        else if (action === "ideas" && method === "POST") result = await suggestIdeas(user, id);
         else if (action === "assets" && method === "POST") result = await uploadBrandAsset(user, id, request);
         else if (action === "references" && method === "GET") result = await listReferences(user, id);
         else if (action === "references" && method === "POST") result = await uploadReference(user, id, request);

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { LANGUAGES, PLATFORMS, postJobSchema, questionPurposeSchema, spanCategorySchema, type Angle, type BrandStyle, type Language, type Platform, type PostJob, type VersionWish } from "../../../shared/studio";
+import { INTERFACE_LANGUAGE, languageName, PLATFORMS, postJobSchema, questionPurposeSchema, spanCategorySchema, type Angle, type BrandStyle, type Language, type Platform, type PostJob, type VersionWish } from "../../../shared/studio";
 import type { ModelMessage } from "../openai";
 import { speaker } from "./style";
 
@@ -64,8 +64,7 @@ const PLATFORM_FORMAT: Record<Platform, string[]> = {
   ],
 };
 
-const NATIVE_HINT: Record<Language, string> = {
-  en: "",
+const NATIVE_HINT: Partial<Record<string, string>> = {
   de: " German quotation marks „…“; German word order and compound nouns, not English sentence shapes with German words.",
   uk: " Ukrainian quotation marks «…» and the apostrophe ’; living Ukrainian word order and vocabulary, not sentences translated from English and no Russian calques. Names of products and courses stay as the material spells them.",
 };
@@ -83,14 +82,14 @@ const JOB_WORDS: Record<PostJob, string> = {
 
 const WHY_RULE = "- why: one short sentence to the owner, in the questions' language, on why you ask, in plain words (\"A real number is the line people remember.\"). Never mention the writer, the model, angles or material.";
 
-const OPENING_RULE = "- opening: the first three to nine words of a sentence that the owner finishes to answer this question, in the questions' language, from the owner's side and with no full stop (question \"What was harder for customers before the card?\", opening \"Before the card, customers had to\"). Any natural answer must fit by simply writing on after the last word, so in German end before the verb only when the rest of the clause can follow in order (\"Vorher mussten unsere Kunden\"). It must not suggest an answer. When a yes, a number or a name alone would answer the question, build the opening so that it still reads as one sentence. Return an empty string when no opening works.";
+const OPENING_RULE = "- opening: the first three to nine words of a sentence that the owner finishes to answer this question, in the questions' language, from the owner's side and with no full stop (question \"What was harder for customers before the card?\", opening \"Before the card, customers had to\"). Any natural answer must fit by simply writing on after the last word. It must not suggest an answer. When a yes, a number or a name alone would answer the question, build the opening so that it still reads as one sentence. Return an empty string when no opening works, and whenever the idea is not written in the questions' language: the owner will answer in their own, and half a sentence in each reads as a mistake.";
 
 /** `job` null: Kely decides the kind of post from the idea in the same call. */
-export function questionsPrompt(language: Language, style: BrandStyle, job: PostJob | null): Prompt {
+export function questionsPrompt(style: BrandStyle, job: PostJob | null): Prompt {
   const addressee = style.person === "founder"
     ? "addressed to the founder"
     : "addressed to the person answering for the company. They may be the owner or someone on the team: do not call them the founder and do not assume they founded the company; ask about \"you\", \"your team\" or the company by name";
-  const name = LANGUAGES[language];
+  const name = languageName(INTERFACE_LANGUAGE);
   return {
     developer: [
       `# Your task: decide what, if anything, to ask ${speaker(style)} before this post is written`,
@@ -125,7 +124,7 @@ export function questionsPrompt(language: Language, style: BrandStyle, job: Post
       WHY_RULE,
       "- options: two to four tappable answers when the plausible answers are few and named in the facts or the idea, in the same form as subject_candidates (label, source, source_text). When the question has an opening, each label must finish it. Never options that guess at numbers, dates, events, reasons or results; then an empty list. The owner can always type a free answer too.",
       "",
-      `Write the questions and the labels in ${name}, the language the owner used for the idea, ${addressee}. Use the form of address natural for a business conversation in that language.`,
+      `Write the questions and the labels in ${name}, whatever language the idea and the facts are in, ${addressee}. The owner may answer in any language. Names of products and offers stay as the business spells them.`,
       "For each question also give, in one English sentence, what the writer will do with the answer.",
     ].join("\n"),
     user: "List the candidates, then decide what to ask for this post, if anything.",
@@ -133,8 +132,8 @@ export function questionsPrompt(language: Language, style: BrandStyle, job: Post
 }
 
 /** The owner said they do not know the answer: ask for the same kind of material another way, once. */
-export function swapPrompt(language: Language, style: BrandStyle, job: PostJob, asked: { question: string; purpose: string }, others: string[]): Prompt {
-  const name = LANGUAGES[language];
+export function swapPrompt(style: BrandStyle, job: PostJob, asked: { question: string; purpose: string }, others: string[]): Prompt {
+  const name = languageName(INTERFACE_LANGUAGE);
   return {
     developer: [
       `# Your task: ask ${speaker(style)} one question in place of one they could not answer`,
@@ -183,7 +182,7 @@ const formatLines = (platform: Platform) => [
 
 /** The same for every post of one generation, another version and its fixes included, so the calls share a cached prefix. */
 export function composeDeveloper(platform: Platform, language: Language, hasExamples: boolean): string {
-  const name = LANGUAGES[language];
+  const name = languageName(language);
   return [
     `# Your task: write the one ${PLATFORMS[platform]} post in ${name} this company would be glad to publish today`,
     "",
@@ -202,7 +201,7 @@ export function composeDeveloper(platform: Platform, language: Language, hasExam
     "- A required caveat sits in the paragraph it belongs to, in words a person would use.",
     "- The last line is either what the point comes down to, in concrete words, or one simple next step. Never a caveat, a summary of the post, a slogan or a wish.",
     `- A next step tells the reader where to go: the address, link, place or contact from the material. When the post invites the reader to do something and the material does not say where, write [NEEDS: ...] for exactly that, in ${name}. Do not add an invitation the idea did not ask for only to have an ending.`,
-    `- Write directly in ${name}, as a good native copywriter would.${NATIVE_HINT[language]}`,
+    `- Write directly in ${name}, as a good native copywriter would.${NATIVE_HINT[language] ?? ""}`,
     "",
     ...truthLines(name),
     "",
@@ -323,7 +322,7 @@ export function captionChangePrompt(writer: string, caption: string, request: st
     user: [
       "This call: change the finished caption below as the owner asks. Do not write a new post.",
       "Make this change and nothing else. Every sentence it does not concern stays word for word, in the same language and voice, unless the request is about the language or the voice.",
-      "What the owner states in the request is a fact you may use. Never add any other fact, number, name or claim. If the change cannot be made without one, return the caption unchanged and ask for it in question, in the language of the request. Do not use [NEEDS: ...] here.",
+      "What the owner states in the request is a fact you may use. Never add any other fact, number, name or claim. If the change cannot be made without one, return the caption unchanged and ask for it in question, in ${languageName(INTERFACE_LANGUAGE)}. Do not use [NEEDS: ...] here.",
       "",
       "<<<CAPTION", caption, "CAPTION>>>",
       "",

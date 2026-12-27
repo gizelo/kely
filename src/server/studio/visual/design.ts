@@ -1,7 +1,8 @@
 import sharp from "sharp";
 import { z } from "zod";
-import { ADDRESS_WORDS, brandStyle, IDENTITY_ROLES, LANGUAGES, PLATFORMS, type Asset, type Brand, type Post, type SlideDesign } from "../../../shared/studio";
+import { addressWords, brandStyle, IDENTITY_ROLES, languageName, PLATFORMS, type Asset, type Brand, type Post, type SlideDesign } from "../../../shared/studio";
 import { AppError } from "../../errors";
+import { isStudioFont } from "../brand/kit";
 import { screenshotSlices } from "../brand/look";
 import { groundBehind } from "../media/vision";
 import { callModel, STUDIO_MODELS, type ModelContentPart, type ModelMessage } from "../openai";
@@ -49,7 +50,7 @@ Technical rules
 - Each slide is the inner HTML of a <section class="slide"> that is 1080x1350, position:relative, overflow:hidden. Put shared rules in css; scope per-slide rules by your own class names. box-sizing is border-box and margins are reset.
 - Static only: no script, no external URLs, no @import, no animation, no iframes, no forms. Inline SVG is welcome.
 - Images: <img src="assets/NAME"> or url(assets/NAME), only the names listed. Look at each image before you crop it and keep faces and products intact. Do not redraw the logo by hand.
-- Fonts available: Manrope (200-800), Inter (100-900), Montserrat (100-900), "Source Serif 4" (200-900), Unbounded (200-900), "IBM Plex Mono" (400, 500).
+- Fonts available: Manrope (200-800), Inter (100-900), Montserrat (100-900, no Greek), "Source Serif 4" (200-900), Unbounded (200-900, no Greek), "IBM Plex Mono" (400, 500), and the brand's own where the brief names them.
 - Text must never overlap other text, touch an edge by accident or run out of its box. Leave a margin of at least 60px around text.`;
 
 const slideHtml = z.string().describe("Inner HTML of the slide.");
@@ -131,7 +132,7 @@ export function designBrief({ brand, post, caption }: Omit<DesignBrief, "images"
   const style = brandStyle(brand);
   const kit = brand.kit;
   const { colors, fonts } = kit ?? FALLBACK_KIT;
-  const language = `${LANGUAGES[brand.language]}${style.address ? `, ${style.address} ${ADDRESS_WORDS[brand.language]?.[style.address]}` : ""}${style.person === "founder" ? ", first person singular (the founder writes)" : ", speaking as the company"}`;
+  const language = `${languageName(brand.language)}${style.address ? `, ${style.address} ${addressWords(brand.language)?.[style.address]}` : ""}${style.person === "founder" ? ", first person singular (the founder writes)" : ", speaking as the company"}`;
   const answers = post.questions.flatMap(question => {
     const answer = post.answers.find(item => item.questionId === question.id);
     return answered(answer) ? [`- ${question.question} — ${answerInFull(question, answer).slice(0, ANSWER_CHARS)}`] : [];
@@ -156,7 +157,7 @@ export function designBrief({ brand, post, caption }: Omit<DesignBrief, "images"
     "", !kit || kit.origin?.colors === "default"
       ? "How the brand looks: no colours were found on its site. Choose a restrained palette that suits the business."
       : `How the brand looks: background ${colors.background}, second surface ${colors.surface}, text ${colors.text}, accent ${colors.accent}.`,
-    ...(kit ? [`Its type: headings ${fonts.heading}, text ${fonts.body}. Use the closest available font.`] : []),
+    ...(kit ? [`Its type: headings "${fonts.heading}", text "${fonts.body}". ${[fonts.heading, fonts.body].every(isStudioFont) ? "" : "These are the brand's own fonts, in weights 400 and 700, and they are available. "}Set the slides in them.`] : []),
     ...(kit?.identity ? [
       "", "Its visual identity, from its site:", kit.identity.summary,
       ...kit.identity.devices.map(device => `- ${device}`),

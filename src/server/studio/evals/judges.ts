@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { LANGUAGES, PLATFORMS, type Brand, type Post } from "../../../shared/studio";
+import { languageName, PLATFORMS, type Brand, type Post } from "../../../shared/studio";
 import { buildRequest, callModel, type ModelCall, type ModelMessage } from "../openai";
 import { answered, answerInFull } from "../post/material";
 import { EVAL_MODELS, JUDGE_IDS, type JudgeId } from "./config";
@@ -107,7 +107,7 @@ const JUDGES: Record<JudgeId, JudgeSpec> = {
       "Judge in the post's language using that language's equivalents. Plain, unremarkable wording is not stock phrasing.",
       "pass = true if there is no clear instance; quote the opening line. pass = false if there is at least one; quote the first one.",
     ].join("\n"),
-    material: subject => ({ language: LANGUAGES[subject.brand.language], post: subject.text }),
+    material: subject => ({ language: languageName(subject.brand.language), post: subject.text }),
   },
   voice: {
     title: "Sounds like the brand's examples",

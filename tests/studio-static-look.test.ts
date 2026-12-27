@@ -41,9 +41,9 @@ test("the logo is the header's own mark, with the colours its styles give it, be
 test("a lazy picture gives its real address, and an empty placeholder is no logo", async () => {
   const empty = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 210 140'%3E%3C/svg%3E";
   const logos = async (image: string, head = "") => (await lookOf(page(`<header><a href="/" class="logo">${image}</a></header>`, head), [], new URL("/en/", base), "Acme")).logos;
-  assert.deepEqual(await logos(`<img src="${empty}" data-src="/logo.png" alt="Acme">`), [{ kind: "img", src: "https://acme.example.com/logo.png", alt: "Acme" }]);
+  assert.deepEqual(await logos(`<img src="${empty}" data-src="/logo.png" alt="Acme">`), [{ kind: "img", src: "https://acme.example.com/logo.png" }]);
   assert.deepEqual(await logos(`<img src="${empty}" alt="Acme">`), []);
-  assert.deepEqual(await logos(`<img src="img/logo.png" alt="Acme">`, `<base href="http://acme.example.com/">`), [{ kind: "img", src: "https://acme.example.com/img/logo.png", alt: "Acme" }]);
+  assert.deepEqual(await logos(`<img src="img/logo.png" alt="Acme">`, `<base href="http://acme.example.com/">`), [{ kind: "img", src: "https://acme.example.com/img/logo.png" }]);
 });
 
 test("backgrounds follow the browser's order: layers, see-through rules and conditions of other devices", async () => {

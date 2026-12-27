@@ -1,11 +1,11 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
-import { ADDRESS_WORDS, brandStyle, IDENTITY_ROLES, LANGUAGES, type BrandFact, type BrandKit, type BrandStyle, type Language } from "../../../shared/studio";
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { addressWords, brandStyle, IDENTITY_ROLES, languageOptions, type BrandFact, type BrandKit, type BrandStyle, type Language } from "../../../shared/studio";
 import { api, LOGO_TYPES, messageOf, PHOTO_TYPES } from "../client";
 import { Icon } from "../icons";
 import { Select } from "../select";
-import { Button, IconButton, Problem, Segmented, SiteFrame } from "../ui";
+import { Button, IconButton, Modal, Problem, Segmented, SiteFrame } from "../ui";
 import { firstSentences, linesToFacts, MAX_FACTS, toBrandVM, type AssetVM, type BrandVM } from "../view";
 import { plain } from "./plain";
 
@@ -15,7 +15,8 @@ const pathOf = (url: string) => { try { const parsed = new URL(url); return pars
 
 export function factSourceLabel(fact: BrandFact): string {
   if (fact.source === "user") return "You told Kely";
-  return fact.edited ? `${pathOf(fact.url)}, edited by you` : pathOf(fact.url);
+  const place = fact.source === "web" ? hostOf(fact.url) : pathOf(fact.url);
+  return fact.edited ? `${place}, edited by you` : place;
 }
 
 /** Facts with where each came from; site facts open their page, the owner can remove any. */
@@ -93,10 +94,16 @@ function Logo({ brand, assets }: { brand: BrandVM; assets: AssetVM[] }) {
 function Specimen({ use, family, site, sample }: { use: "Headings" | "Text"; family: string; site?: string; sample: string }) {
   return (
     <div className={use === "Headings" ? "is-heading" : undefined}>
-      <p style={{ fontFamily: `"Brand ${family}", var(--font)` }}>{sample}</p>
+      <p style={{ fontFamily: `"Site ${family}", "Brand ${family}", var(--font)` }}>{sample}</p>
       <span><b>{family}</b> {use.toLowerCase()}{site && site.toLowerCase() !== family.toLowerCase() ? `, closest to ${site} on your site` : ""}</span>
     </div>
   );
+}
+
+/** The brand's own font files, so its type is shown in the real thing. */
+function SiteFonts({ assets }: { assets: AssetVM[] }) {
+  const faces = assets.flatMap(({ kind, url, meta }) => (kind === "font" && meta.family && /^[\p{L}\p{N} ]+$/u.test(meta.family) ? [`@font-face{font-family:"Site ${meta.family}";src:url("${url}");font-weight:${meta.weight ?? 400}}`] : []));
+  return faces.length ? <style>{faces.join("")}</style> : null;
 }
 
 function Look({ identity }: { identity: NonNullable<BrandKit["identity"]> }) {
@@ -141,6 +148,7 @@ export function BrandBoard({ brand, assets, onColor, disabled, logoAction, color
       )}
       <div className="k-tile is-type">
         <h2>Type</h2>
+        <SiteFonts assets={assets} />
         <Specimen use="Headings" family={kit.fonts.heading} site={origin?.siteFonts.heading} sample={brand.name} />
         <Specimen use="Text" family={kit.fonts.body} site={origin?.siteFonts.body} sample={firstSentences(plain(brand.voiceSample ?? brand.brief?.sample ?? brand.facts[0]?.quote ?? "The quick brown fox jumps over the lazy dog."), 120)} />
       </div>
@@ -150,22 +158,22 @@ export function BrandBoard({ brand, assets, onColor, disabled, logoAction, color
 }
 
 /** What may go on slides from the brand's own material; the site screenshot is only for looking at. */
-export const brandImages = (assets: AssetVM[]) => [...assets.filter(asset => asset.kind === "photo"), ...assets.filter(asset => asset.kind === "image" && asset.meta.source !== "upload" && asset.meta.role !== "page")];
+export const brandImages = (all: AssetVM[]) => brandMaterial(all.filter(asset => !asset.meta.hidden));
+const brandMaterial = (assets: AssetVM[]) => [...assets.filter(asset => asset.kind === "photo"), ...assets.filter(asset => asset.kind === "image" && asset.meta.source !== "upload" && asset.meta.role !== "page")];
 const isGraphic = (asset: AssetVM) => Boolean(asset.meta.role && IDENTITY_ROLES.includes(asset.meta.role));
 
-function Pictures({ images, onToggle, busyId, children }: { images: AssetVM[]; onToggle: (asset: AssetVM) => void; busyId?: string; children?: ReactNode }) {
+const pictureLabel = ({ kind, meta }: AssetVM) => (meta.label && meta.label !== "upload" ? meta.label : kind === "photo" ? "Your photo" : meta.source === "generated" ? "Made by Kely in your style" : "From your site");
+
+function Pictures({ images, onOpen, children }: { images: AssetVM[]; onOpen: (asset: AssetVM) => void; children?: ReactNode }) {
   return (
     <ul className="k-images">
       {images.map(asset => {
-        const off = Boolean(asset.meta.hidden);
-        const label = asset.meta.label && asset.meta.label !== "upload" ? asset.meta.label : asset.kind === "photo" ? "Your photo" : asset.meta.source === "generated" ? "Made by Kely in your style" : "From your site";
-        const why = off ? asset.meta.hiddenBy === "model" && asset.meta.hiddenReason ? `Off: ${asset.meta.hiddenReason}` : "Off slides" : "";
+        const label = pictureLabel(asset);
         return (
-          <li key={asset.id} className={`${off ? "is-off" : ""}${asset.meta.cutout || isGraphic(asset) ? " is-whole" : ""}`}>
+          <li key={asset.id} className={asset.meta.cutout || isGraphic(asset) ? "is-whole" : undefined}>
             <figure>
-              <img src={asset.url} alt={label} loading="lazy" />
-              <IconButton icon={off ? "eyeOff" : "eye"} label={off ? `Use on slides: ${label}` : `Keep off slides: ${label}`} disabled={busyId === asset.id} onClick={() => onToggle(asset)} />
-              <figcaption><span className="k-clamp" title={label}>{label}</span>{why && <span className="k-clamp" title={why}>{why}</span>}</figcaption>
+              <button type="button" aria-label={`Open: ${label}`} onClick={() => onOpen(asset)}><img src={asset.url} alt="" loading="lazy" /></button>
+              <figcaption><span className="k-clamp" title={label}>{label}</span></figcaption>
             </figure>
           </li>
         );
@@ -175,23 +183,31 @@ function Pictures({ images, onToggle, busyId, children }: { images: AssetVM[]; o
   );
 }
 
-export function BrandPictures({ assets, onToggle, busyId, add }: { assets: AssetVM[]; onToggle: (asset: AssetVM) => void; busyId?: string; add?: ReactNode }) {
+export function BrandPictures({ assets, onDelete, busy, add }: { assets: AssetVM[]; onDelete: (asset: AssetVM) => Promise<boolean>; busy?: boolean; add?: ReactNode }) {
+  const [open, setOpen] = useState<AssetVM | null>(null);
   const images = brandImages(assets);
   const graphics = images.filter(isGraphic);
   const photos = images.filter(asset => !isGraphic(asset));
   return (
     <>
       <section className="k-sec" aria-labelledby="photos-title">
-        <div className="k-sec-head"><h2 id="photos-title">Photos and products</h2>{photos.length > 0 && <span><Icon name="eye" size={18} />may go on slides</span>}</div>
+        <div className="k-sec-head"><h2 id="photos-title">Photos and products</h2></div>
         {photos.length === 0 && <p>No pictures yet. A real photo of your team, place or product makes slides look far better than text alone.</p>}
-        {(photos.length > 0 || add) && <Pictures images={photos} onToggle={onToggle} busyId={busyId}>{add}</Pictures>}
+        {(photos.length > 0 || add) && <Pictures images={photos} onOpen={setOpen}>{add}</Pictures>}
       </section>
       {graphics.length > 0 && (
         <section className="k-sec" aria-labelledby="graphics-title">
           <div className="k-sec-head"><h2 id="graphics-title">Graphics</h2></div>
-          <Pictures images={graphics} onToggle={onToggle} busyId={busyId} />
+          <Pictures images={graphics} onOpen={setOpen} />
         </section>
       )}
+      {open && <Modal label={pictureLabel(open)} close={() => setOpen(null)} busy={busy} onStep={step => {
+        const at = images.findIndex(asset => asset.id === open.id);
+        setOpen(images[(at + step + images.length) % images.length]);
+      }}>
+        <img className="k-picture" src={open.url} alt={pictureLabel(open)} />
+        <div className="post-dialog-actions"><Button variant="plain" small busy={busy} busyLabel="Deleting…" onClick={() => void onDelete(open).then(done => { if (done) setOpen(null); })}>Delete picture</Button></div>
+      </Modal>}
     </>
   );
 }
@@ -230,14 +246,14 @@ export function UploadButton({ label, kind, brandId, multiple, tile, onUploaded,
 }
 
 export function LanguageSelect({ language, onChange, disabled }: { language: Language; onChange: (language: Language) => void; disabled?: boolean }) {
-  return <Select value={language} options={Object.entries(LANGUAGES).map(([value, label]) => ({ value, label }))}
-    label="Post language" disabled={disabled} onChange={value => onChange(value as Language)} />;
+  const options = useMemo(languageOptions, []);
+  return <Select value={language} options={options} search="Find a language" label="Post language" disabled={disabled} onChange={onChange} />;
 }
 
 /** The brand's closed voice choices and the language posts are written in. */
 export function VoiceControls({ brand, style, language, onStyle, onLanguage, disabled }: { brand: BrandVM; style: BrandStyle; language: Language; onStyle: (style: BrandStyle) => void; onLanguage: (language: Language) => void; disabled?: boolean }) {
   const set = <K extends keyof BrandStyle>(key: K) => (value: NonNullable<BrandStyle[K]>) => onStyle({ ...style, [key]: value });
-  const address = ADDRESS_WORDS[language];
+  const address = addressWords(language);
   return (
     <div className="k-grid-2">
       <Segmented label="Posts speak as" value={style.person} disabled={disabled} onChange={set("person")} options={[{ value: "company", label: `The company, "we"` }, { value: "founder", label: "Me, the founder" }]} />
@@ -247,7 +263,7 @@ export function VoiceControls({ brand, style, language, onStyle, onLanguage, dis
       <div className="k-field">
         <span className="k-label">Post language</span>
         <LanguageSelect language={language} disabled={disabled} onChange={onLanguage} />
-        <span className="k-small">New posts for {brand.name} use this language.</span>
+        <span className="k-small">New posts for {brand.name} use this language. This profile is translated too.</span>
       </div>
       {address && (
         <Segmented label="Readers are addressed as" value={style.address ?? "formal"} disabled={disabled} onChange={set("address")}

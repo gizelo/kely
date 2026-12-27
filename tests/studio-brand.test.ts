@@ -144,21 +144,23 @@ test("a brand's language and name come from its site, unless the owner set them"
   const german = "Willkommen in unserer Praxis. Wir sind für Sie da und nehmen uns Zeit für die Beratung und die Behandlung. ".repeat(6);
   const french = "Bienvenue dans notre cabinet. Nous prenons le temps de vous conseiller et de vous soigner avec attention. ".repeat(6);
   assert.equal(siteLanguage({ lang: "en" }, german), "de");
-  assert.equal(siteLanguage({ lang: "fr" }, french), "en");
+  assert.equal(siteLanguage({ lang: "fr" }, french), "fr");
   const ukrainian = "Ми навчаємо розробників і тімлідів. Програма триває п’ять тижнів, а заняття відбуваються онлайн для команд, що працюють з AI. ".repeat(6);
   assert.equal(siteLanguage({ lang: "en" }, ukrainian), "uk");
 
-  const identity = { lang: "de", siteName: "", title: "Zahnarzt Heidelberg | House of Smile", logoAlt: "" };
+  const identity = { lang: "de", siteName: "", title: "Zahnarzt Heidelberg | House of Smile", companies: [] };
   assert.equal(siteName(identity, "https://houseofsmile.de/de/"), "House of Smile");
   assert.equal(siteName({ ...identity, siteName: "Wir sind Ihre Zahnarztpraxis in Heidelberg." }, "https://houseofsmile.de/de/"), "House of Smile");
-  const kavarnia = { lang: "uk-UA", siteName: "", title: "Свіжообсмажена кава з доставкою додому та в офіс", logoAlt: "Visa" };
+  const kavarnia = { lang: "uk-UA", siteName: "", title: "Свіжообсмажена кава з доставкою додому та в офіс", companies: [] };
   assert.equal(siteName(kavarnia, "https://kavarnia.example/", "Каварня обсмажує зерно щотижня. Спробуйте Каварня Еспресо. Партнер: Visa."), "Каварня");
   assert.equal(siteName(kavarnia, "https://kavarnia.example/", ""), "Kavarnia");
   assert.equal(siteName({ ...kavarnia, title: "IT Магістратура в Neoversity — сучасна освіта" }, "https://neoversity.example/"), "Neoversity");
+  const shop = { lang: "uk", siteName: "Інтернет-магазин Лимон", title: "Лимон - інтернет-магазин гаджетів та аксесуарів в Києві | Лимон", companies: ["Лимон — гаджети та аксесуари"] };
+  assert.equal(siteName(shop, "https://www.lymon.example/"), "Лимон");
 
   const reading = { home: "https://houseofsmile.de/de/", identity, pages: [{ text: german }] };
   const fresh = { name: "Houseofsmile", website: "https://houseofsmile.de/de/", language: "en" as const, kit: null, brief: null };
-  assert.deepEqual(resolveIdentity(fresh, reading), { name: "House of Smile", language: "de" });
+  assert.deepEqual(await resolveIdentity("owner", { ...fresh, id: "brand" }, reading), { name: "House of Smile", language: "de" });
   assert.deepEqual(identityOrigin({ ...fresh, name: "Acme Dental" }), { name: "user", language: "site" });
   const analysed = { ...fresh, brief: {} as BrandBrief, kit: { origin: { colors: "site" } } as unknown as BrandKit };
   assert.deepEqual(identityOrigin(analysed), { name: "user", language: "user" });

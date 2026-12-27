@@ -18,7 +18,7 @@ export function Result({ post, brand, user, update }: PostStageProps & { user: S
   const [position, setPosition] = useState(0);
   const [draft, setDraft] = useStored(`kely:change:${post.id}`);
   const [offered, setOffered] = useStored("kely:offered");
-  const [unclear, setUnclear] = useState<{ about: "target" | "photo"; slide: number; many: boolean; answer: (choice: ChangeRequest["choice"]) => void } | null>(null);
+  const [unclear, setUnclear] = useState<{ about: "target" | "photo" | "scope"; slide: number; many: boolean; answer: (choice: ChangeRequest["choice"]) => void } | null>(null);
   const [asked, setAsked] = useState<PendingRequest & { slides?: true } | null>(null);
   const [round, setRound] = useState(0);
   const [toast, setToast] = useState("");
@@ -68,10 +68,11 @@ export function Result({ post, brand, user, update }: PostStageProps & { user: S
   const option = (choice: ChangeRequest["choice"], label: string) =>
     <Button variant="plain" small disabled={!ready} onClick={() => unclear?.answer(choice)}>{label}</Button>;
   const hint = unclear && <div className="post-clarify">
-    <p role="status">{unclear.about === "photo" ? unclear.many ? "What are these photos for?" : "What is this photo for?" : "What should I change?"}</p>
+    <p role="status">{unclear.about === "photo" ? unclear.many ? "What are these photos for?" : "What is this photo for?" : unclear.about === "scope" ? "Is this only for this post, or for all posts from now on?" : "What should I change?"}</p>
     <div className="post-options">
       {unclear.about === "photo"
         ? <>{option("place", `Put ${unclear.many ? "them" : "it"} on slide ${unclear.slide + 1}`)}{option("example", `Use ${unclear.many ? "them" : "it"} as an example`)}{option("shown", "Just showing you")}</>
+        : unclear.about === "scope" ? <>{option("post", "Only this post")}{option("always", "From now on")}</>
         : <>{option("caption", "Caption")}{option("slides", `Slide ${unclear.slide + 1}`)}</>}
     </div>
   </div>;
@@ -86,7 +87,7 @@ export function Result({ post, brand, user, update }: PostStageProps & { user: S
     <>
       <Workspace post={post} update={update} composer={composer} preview={preview} signup={offer} pending={asked}>
         {post.status === "rendering" ? <p role="status">I’m updating your slides…</p> : update.busy && asked ? <p role="status">On it…</p> : <>
-          {!post.changes.length && <p>Your post is ready. You can ask me to change the caption or a slide.</p>}
+          {!post.changes.length && <p>Your post is ready. You can ask me to change the caption or a slide, or tell me what I got wrong about your business.</p>}
           {plan.problem && <Problem small>I kept your previous slides. {plan.problem.message}</Problem>}
           {pending && <Button disabled={!ready} onClick={() => void update.run(() => api.render(post.id, {}))}>Finish drawing the slides</Button>}
           {issues.length > 0 && <Problem small>Check the slides before posting. {issues.slice(0, 3).join(" ")}</Problem>}

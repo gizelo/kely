@@ -40,6 +40,8 @@ export const toPostRowVM = (post: ListedPost): PostRowVM => ({
 });
 
 export type BrandRef = { id: string; name: string; logoUrl: string | null };
+/** The day in the viewer's words and time zone. */
+export const dayOf = (at: string) => { const day = new Date(at).toDateString(); return day === new Date().toDateString() ? "today" : "yesterday"; };
 export const brandRef = (brand: Pick<Brand, "id" | "name" | "kit">): BrandRef => ({ id: brand.id, name: brand.name, logoUrl: brand.kit?.logo.assetId ? `/api/studio/assets/${brand.kit.logo.assetId}` : null });
 
 /** What a post screen needs from its brand. */

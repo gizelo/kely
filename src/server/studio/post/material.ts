@@ -1,4 +1,4 @@
-import { brandStyle, LANGUAGES, PLATFORMS, type Answer, type Brand, type BrandFact, type Language, type Post, type PostJob, type Question, type QuestionPurpose } from "../../../shared/studio";
+import { brandStyle, languageName, PLATFORMS, type Answer, type Brand, type BrandFact, type Post, type PostJob, type Question, type QuestionPurpose } from "../../../shared/studio";
 import { comparable } from "../brand/quotes";
 import { speaker, styleLines } from "./style";
 
@@ -45,15 +45,6 @@ export function groundedOptions(options: { label: string; source: string; source
   return kept.slice(0, 4);
 }
 
-/** The language the owner wrote the idea in, so the interview is asked in it; the post is still written in the brand's language. */
-export function ideaLanguage(idea: string, fallback: Language): Language {
-  if (/[äöüß]|(?<!\p{L})(?:der|die|das|und|mit|für|ist|wir|unser\p{L}*|neue[nrs]?|nicht)(?!\p{L})/iu.test(idea)) return "de";
-  // A Ukrainian idea often names products in Latin letters, so it is recognised first.
-  if (/[іїєґ]/iu.test(idea)) return "uk";
-  if (/\p{Script=Latin}/u.test(idea)) return fallback === "de" && !/(?<!\p{L})(?:the|and|our|with|new|for|is)(?!\p{L})/iu.test(idea) ? "de" : "en";
-  return fallback;
-}
-
 export function skippedQuestions(post: Pick<Post, "questions" | "answers">): Question[] {
   const byQuestion = new Map(post.answers.map(answer => [answer.questionId, answer]));
   return post.questions.filter(question => byQuestion.get(question.id)?.skipped);
@@ -84,7 +75,7 @@ export function sharedContext({ brand, post, withInterview }: ContextInput): str
     `Brand: ${brand.name}`,
     `Website: ${brand.website || "none given"}`,
     `Platform: ${PLATFORMS[post.platform]}`,
-    `Language of the post: ${LANGUAGES[brand.language]}`,
+    `Language of the post: ${languageName(brand.language)}`,
     ...(post.job ? [`Post job: ${post.job}, meaning: ${JOB_MEANING[post.job]}`] : []),
     `${style.person === "founder" ? "Founder's idea" : "The company's idea"} for this post, in their own words: [I0] "${post.idea}"`,
     "What the idea states is as reliable as an interview answer and is cited as I0.",

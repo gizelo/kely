@@ -246,7 +246,7 @@ export class SafeFetcher {
       const request = httpsRequest(url, {
         method: "GET",
         agent,
-        headers: { Accept: options.accept, "Accept-Encoding": "gzip, deflate, br", "User-Agent": USER_AGENT, "Accept-Language": "en,de;q=0.8" },
+        headers: { Accept: options.accept, "Accept-Encoding": "gzip, deflate, br", "User-Agent": USER_AGENT, "Accept-Language": "*" },
       }, response => {
         const status = response.statusCode ?? 0;
         const type = String(response.headers["content-type"] ?? "");

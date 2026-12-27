@@ -7,7 +7,7 @@ Status: a private beta by link, run on free hosting. Accounts are browser-bound 
 ## The flow
 
 1. **Site.** The owner enters the business's website on the landing page. Kely creates a guest account and reads the site: facts, name, language, logo, colours, photos, graphics and the look of the pages.
-2. **Brand check.** Kely shows what it understood (what the business does, the voice, the look) and the owner confirms or corrects each part.
+2. **What Kely found.** The business is ready as soon as its site is read. The owner can see and correct everything Kely understood (what the business does, the voice, the look) at any time, in the profile or in the conversation.
 3. **Idea.** The owner says what the post is about in a sentence.
 4. **Up to three questions.** Kely asks only what the post would be weaker without, one question at a time; each can be skipped, and with none it writes at once.
 5. **One finished post.** Kely writes the post, checks it for unsupported claims and stock phrasing, and opens it in full. "Another version" tells it a different way and keeps the earlier ones.

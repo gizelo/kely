@@ -1,4 +1,4 @@
-import type { BrandStyle, CritiqueSpan, Language, Platform } from "../../../shared/studio";
+import { addressWords, type BrandStyle, type CritiqueSpan, type Language, type Platform } from "../../../shared/studio";
 
 const WORDS: Record<Platform, Record<BrandStyle["length"], [number, number]>> = {
   linkedin: { short: [60, 120], medium: [120, 220], long: [220, 350] },
@@ -8,8 +8,8 @@ const WORDS: Record<Platform, Record<BrandStyle["length"], [number, number]>> = 
 export const lengthRange = (style: BrandStyle, platform: Platform) => WORDS[platform][style.length];
 export const wordCount = (text: string) => (text.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu) ?? []).length;
 const HASHTAGS: Record<Platform, string> = { linkedin: "two or three", instagram: "three to five" };
-const FIRST_PERSON_EXAMPLES: Record<Language, string> = { en: "\"I\", \"me\", \"my\"", de: "\"ich\", \"mich\", \"mein\"", uk: "\"я\", \"мені\", \"мій\", and verbs in the first person singular" };
-const ADDRESS_RULES: Partial<Record<Language, Record<NonNullable<BrandStyle["address"]>, string>>> = {
+const FIRST_PERSON_EXAMPLES: Partial<Record<string, string>> = { de: "\"ich\", \"mich\", \"mein\"", uk: "\"я\", \"мені\", \"мій\", and verbs in the first person singular" };
+const ADDRESS_RULES: Partial<Record<string, Record<NonNullable<BrandStyle["address"]>, string>>> = {
   de: { formal: "Address readers formally with Sie (Ihnen, Ihr).", informal: "Address readers informally with du, or ihr for a group." },
   uk: { formal: "Address readers with ви (вас, ваш), lower case, and verbs to match.", informal: "Address one reader informally with ти (тебе, твій), and verbs to match." },
 };
@@ -25,7 +25,7 @@ export function styleLines(style: BrandStyle, platform: Platform, language: Lang
   ];
   if (style.person === "company") {
     lines.push(
-      `- Person: the posts speak as the company, with "we", "our" or "${brandName}". Never use the first person singular (${FIRST_PERSON_EXAMPLES[language]}), except inside a quotation the material attributes to a named person.`,
+      `- Person: the posts speak as the company, with "we", "our" or "${brandName}". Never use the first person singular (${FIRST_PERSON_EXAMPLES[language] ?? "\"I\", \"me\", \"my\", or their equivalents and verb forms"}), except inside a quotation the material attributes to a named person.`,
       `- Interview answers are written by one person at the company, often in the first person. When a post uses them, re-voice them as the company, attributing each fact no more specifically than the answer does:`,
       `  - What the company or its team did, decided, built, saw in its work or measured becomes "we" or "${brandName}" ("I rebuilt the onboarding" becomes "we rebuilt the onboarding").`,
       "  - What the person lived privately (a friend, a family member, their own week, something that happened to them outside the company) is not the company's experience: a company has no friends or family. Keep the fact and tell it as something the team came across, or as a situation people face, never more specific than the answer. \"I watched a friend sell USDT through P2P three times in one week\" becomes \"Someone close to our team sold USDT through P2P three times in one week\" or \"Selling USDT through P2P three times in one week just to pay for groceries is a real week for some people\". It never becomes \"we saw a friend\" or \"our friend\".",
@@ -37,8 +37,11 @@ export function styleLines(style: BrandStyle, platform: Platform, language: Lang
       "- Person: the posts speak as the person who answered the interview, in the first person singular (\"I\", \"my\"). Use \"we\" only for what the team does together, and the brand name where the post refers to the company.",
     );
   }
-  const address = style.address && ADDRESS_RULES[language]?.[style.address];
-  if (address) lines.push(`- Form of address: ${address}`);
+  const words = addressWords(language);
+  if (style.address && words) {
+    const rule = ADDRESS_RULES[language]?.[style.address];
+    lines.push(`- Form of address: ${rule ?? `Address readers ${style.address === "formal" ? "formally" : "informally"} with "${words[style.address]}", with pronouns and verbs to match.`}`);
+  }
   lines.push(
     style.emoji === "none" ? "- Emoji: none at all." : "- Emoji: at most three in the whole post, only where they add meaning; never as bullet points and never more than one per line.",
     style.hashtags === "none"
@@ -51,7 +54,8 @@ export function styleLines(style: BrandStyle, platform: Platform, language: Lang
 
 // ---------- Deterministic check of the final text ----------
 
-const FIRST_PERSON: Record<Language, RegExp> = {
+// Languages without an entry rely on the critic alone.
+const FIRST_PERSON: Partial<Record<string, RegExp>> = {
   en: /(?<![\p{L}'’])(?:I|I['’](?:m|ve|d|ll)|[Mm]e|[Mm]y|[Mm]ine|[Mm]yself)(?![\p{L}'’])/u,
   de: /(?<!\p{L})(?:ich|mich|mir|mein|meine|meinen|meinem|meiner|meines)(?!\p{L})/iu,
   uk: /(?<!\p{L})(?:я|мене|мені|мною|мій|моя|моє|мої|мого|моєї|моєму|моїй|мою|моїм|моїх|моїми|моєю)(?!\p{L})/iu,
@@ -67,11 +71,12 @@ function sentences(text: string): string[] {
 }
 
 export function firstPersonSentences(text: string, language: Language): string[] {
-  return [...new Set(sentences(text).filter(sentence => FIRST_PERSON[language].test(sentence.replace(NOT_OWN_VOICE, " "))))];
+  const pattern = FIRST_PERSON[language];
+  return pattern ? [...new Set(sentences(text).filter(sentence => pattern.test(sentence.replace(NOT_OWN_VOICE, " "))))] : [];
 }
 
 // "our friend", "we watched a friend": the company voice claiming someone's private life. A net under the prompt rule, not a parser.
-const COMPANY_PRIVATE_LIFE: Record<Language, RegExp> = {
+const COMPANY_PRIVATE_LIFE: Partial<Record<string, RegExp>> = {
   en: /\b(?:our|we\s+\p{L}+\s+(?:a|our))\s+(?:(?:close|good|old|best)\s+)?(?:friend|wife|husband|girlfriend|boyfriend|mother|mom|mum|father|dad|sister|brother|son|daughter|cousin|neighbou?r)s?\b/iu,
   de: /(?<!\p{L})(?:unser(?:e|en|em|er)?|wir\s+\p{L}+\s+(?:eine?n?|unsere?n?))\s+(?:gute[nr]?\s+)?(?:Freund(?:in)?|Frau|Mann|Mutter|Vater|Schwester|Bruder|Sohn|Tochter|Nachbar(?:in)?)(?!\p{L})/iu,
   uk: /(?<!\p{L})наш(?:а|ого|ої|ому|ій|у|им|ою)?\s+(?:друг|подруг|дружин|чоловік|мам|матір|тат|батьк|сестр|брат|син|доньк|дочк|сусід)\p{L}{0,3}(?!\p{L})/iu,
@@ -87,9 +92,10 @@ export function styleViolations(text: string, style: BrandStyle, language: Langu
   const found: StyleSpan[] = [];
   if (style.person === "company") {
     const firstPerson = firstPersonSentences(text, language);
+    const privateLife = COMPANY_PRIVATE_LIFE[language];
     for (const sentence of firstPerson) found.push({ text: sentence, reason: "First person singular, but the brand speaks as the company.", replacement: null });
     for (const sentence of sentences(text)) {
-      if (firstPerson.includes(sentence) || !COMPANY_PRIVATE_LIFE[language].test(sentence.replace(NOT_OWN_VOICE, " "))) continue;
+      if (firstPerson.includes(sentence) || !privateLife?.test(sentence.replace(NOT_OWN_VOICE, " "))) continue;
       found.push({ text: sentence, reason: "The company voice claims someone's private life (a friend or family member); tell it as something the team came across, no more specific than the answer.", replacement: null });
     }
   }

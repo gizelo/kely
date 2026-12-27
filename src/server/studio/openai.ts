@@ -2,7 +2,7 @@ import { z } from "zod";
 import { AppError } from "../errors";
 import { heartbeat } from "./background";
 import { studioImagesLive, studioLive } from "./env";
-import { costMicros, HIGH_DETAIL_IMAGE_TOKENS_UPPER_BOUND, IMAGE_INPUT_TOKENS_UPPER_BOUND, imageCostMicros, imageWorstCaseMicros, inputTokensUpperBound, LONG_CONTEXT_TOKENS, microsToUsd, worstCaseMicros, type ImageModel, type ImageUsage, type Model, type Usage } from "./pricing";
+import { costMicros, HIGH_DETAIL_IMAGE_TOKENS_UPPER_BOUND, IMAGE_INPUT_TOKENS_UPPER_BOUND, imageCostMicros, IMAGE_INPUT_TOKENS_BOUND, imageWorstCaseMicros, inputTokensUpperBound, LONG_CONTEXT_TOKENS, microsToUsd, worstCaseMicros, type ImageModel, type ImageUsage, type Model, type Usage, WEB_SEARCH_CALL_MICROS, WEB_SEARCH_INPUT_TOKENS } from "./pricing";
 import { failSpend, markSpendUnknown, reserveSpend, settleSpend } from "./spend";
 
 export type Effort = "low" | "medium" | "high";
@@ -17,6 +17,11 @@ export type StepConfig = { model: Model; effort: Effort; maxOutputTokens: number
 export const STUDIO_MODELS = {
   brief: { model: "gpt-6.1-terra", effort: "medium", maxOutputTokens: 2_000 },
   facts: { model: "gpt-6.1-terra", effort: "medium", maxOutputTokens: 4_000 },
+  basics: { model: "gpt-6-luna", effort: "low", maxOutputTokens: 1_000, fallback: "gpt-6.1-terra" },
+  webFacts: { model: "gpt-6-luna", effort: "medium", maxOutputTokens: 6_000, fallback: "gpt-6.1-terra" },
+  ideas: { model: "gpt-6-luna", effort: "medium", maxOutputTokens: 6_000, fallback: "gpt-6.1-terra" },
+  translate: { model: "gpt-6.1-terra", effort: "low", maxOutputTokens: 8_000 },
+  knowledge: { model: "gpt-6.1-terra", effort: "low", maxOutputTokens: 3_000 },
   questions: { model: "gpt-6-luna", effort: "low", maxOutputTokens: 3_000, fallback: "gpt-6.1-terra" },
   // One finished post measured 348 to 455 tokens at 120 to 130 words; the longest length setting is about three times that.
   compose: { model: "gpt-6.3-astra", effort: "medium", maxOutputTokens: 3_000, stream: true },
@@ -65,6 +70,8 @@ export type ModelCall<S extends z.ZodType> = {
   postId?: string | null;
   brandId?: string | null;
   cacheKey?: string;
+  /** Lets the model search the web, at most this many times; what it reads there is data like any fetched page. */
+  webSearches?: number;
   canned: () => z.input<S>;
 };
 
@@ -105,7 +112,7 @@ export function strictJsonSchema(schema: z.ZodType): Record<string, unknown> {
   return tighten(z.toJSONSchema(schema, { target: "draft-2020-12" }), "$") as Record<string, unknown>;
 }
 
-export function buildRequest(call: Pick<ModelCall<z.ZodType>, "step" | "model" | "messages" | "schema" | "schemaName" | "effort" | "maxOutputTokens" | "cacheKey" | "stream">) {
+export function buildRequest(call: Pick<ModelCall<z.ZodType>, "step" | "model" | "messages" | "schema" | "schemaName" | "effort" | "maxOutputTokens" | "cacheKey" | "stream" | "webSearches">) {
   return {
     model: call.model,
     input: call.messages,
@@ -114,6 +121,7 @@ export function buildRequest(call: Pick<ModelCall<z.ZodType>, "step" | "model" |
     max_output_tokens: call.maxOutputTokens,
     store: false,
     ...(call.stream ? { stream: true as const } : {}),
+    ...(call.webSearches ? { tools: [{ type: "web_search" as const, search_context_size: "low" as const }], max_tool_calls: call.webSearches } : {}),
     ...(call.cacheKey ? { prompt_cache_key: call.cacheKey } : {}),
   };
 }
@@ -165,7 +173,7 @@ type RawResponse = {
   status?: unknown;
   incomplete_details?: unknown;
   usage?: { input_tokens?: unknown; output_tokens?: unknown; input_tokens_details?: Record<string, unknown>; output_tokens_details?: Record<string, unknown> };
-  output?: { type?: unknown; content?: { type?: unknown; text?: unknown; refusal?: unknown }[] }[];
+  output?: { type?: unknown; action?: { type?: unknown }; content?: { type?: unknown; text?: unknown; refusal?: unknown }[] }[];
 };
 
 const count = (value: unknown) => (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0);
@@ -250,9 +258,10 @@ async function callOnce<S extends z.ZodType>(call: ModelCall<S>): Promise<ModelR
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) throw modelError("model_not_configured", "Live generation is on but no OpenAI key is configured.");
 
-  const inputBound = requestTokensUpperBound(body);
+  const searches = call.webSearches ?? 0;
+  const inputBound = requestTokensUpperBound(body) + searches * WEB_SEARCH_INPUT_TOKENS;
   if (inputBound > LONG_CONTEXT_TOKENS) throw new AppError("model_input_too_long", "There is too much material for one step. Shorten the text and try again.", 413);
-  const worst = worstCaseMicros(call.model, inputBound, call.maxOutputTokens);
+  const worst = worstCaseMicros(call.model, inputBound, call.maxOutputTokens) + searches * WEB_SEARCH_CALL_MICROS;
   const spendId = await reserveSpend({ ownerId: call.ownerId, postId: call.postId, brandId: call.brandId, step: call.step, model: call.model, worstCaseMicros: worst });
   const posted = await postReserved(spendId, "https://api.openai.com/v1/responses", JSON.stringify(body), apiKey, { who: "model", fallbackable: true, stream: call.stream });
   const { status } = posted;
@@ -270,11 +279,13 @@ async function callOnce<S extends z.ZodType>(call: ModelCall<S>): Promise<ModelR
     output_tokens: count(rawUsage.output_tokens),
     reasoning_tokens: count(rawUsage.output_tokens_details?.reasoning_tokens),
   };
-  const cost = costMicros(call.model, usage);
+  // Opening a page a search found is not billed as a call; an unnamed action is counted as a search.
+  const searched = (parsed.output ?? []).filter(item => item?.type === "web_search_call" && (item.action?.type ?? "search") === "search").length;
+  const cost = costMicros(call.model, usage) + searched * WEB_SEARCH_CALL_MICROS;
   const unpriced = Object.keys(rawUsage.input_tokens_details ?? {}).filter(key => !["cached_tokens", "cache_write_tokens"].includes(key));
   await settleSpend(spendId, {
     usage, costMicros: cost, httpStatus: status, responseId,
-    note: [call.note ?? "", parsed.incomplete_details ? `incomplete: ${JSON.stringify(parsed.incomplete_details)}` : "", unpriced.length ? `unpriced input detail keys: ${unpriced.join(",")}` : ""].filter(Boolean).join("; "),
+    note: [call.note ?? "", searched ? `${searched} web search${searched > 1 ? "es" : ""}` : "", parsed.incomplete_details ? `incomplete: ${JSON.stringify(parsed.incomplete_details)}` : "", unpriced.length ? `unpriced input detail keys: ${unpriced.join(",")}` : ""].filter(Boolean).join("; "),
   });
 
   const parts = (parsed.output ?? []).filter(item => item?.type === "message").flatMap(item => item.content ?? []);
@@ -297,7 +308,8 @@ async function callOnce<S extends z.ZodType>(call: ModelCall<S>): Promise<ModelR
 export const STUDIO_IMAGE_MODEL = { model: "gpt-image-2.6-flare", size: "1536x1024", quality: "medium" } as const satisfies { model: ImageModel; size: string; quality: string };
 
 
-export type ImageCall = { step: string; prompt: string; ownerId: string; postId: string; canned: () => Promise<Buffer> };
+/** With `source` the model edits that picture and answers in its size. */
+export type ImageCall = { step: string; prompt: string; ownerId: string; postId: string; canned: () => Promise<Buffer>; source?: { bytes: Buffer; width: number; height: number; transparent: boolean } };
 export type ImageResult = { bytes: Buffer; canned: boolean; spendId: string | null; costUsd: number; worstCaseUsd: number };
 
 export function imageQuote(prompt = "x".repeat(2000)) {
@@ -313,15 +325,20 @@ export async function callImageModel(call: ImageCall): Promise<ImageResult> {
 }
 
 async function callImageOnce(call: ImageCall): Promise<ImageResult> {
-  const { model, size, quality } = STUDIO_IMAGE_MODEL;
-  const body = JSON.stringify({ model, prompt: call.prompt, size, quality, n: 1, output_format: "png", background: "opaque", moderation: "auto" });
-  const worst = imageWorstCaseMicros(model, inputTokensUpperBound(body));
+  const { model } = STUDIO_IMAGE_MODEL;
+  const { source } = call;
+  // Only the outline of a transparent version is used, never its pixels.
+  const quality = source?.transparent ? "low" : STUDIO_IMAGE_MODEL.quality;
+  const size = source ? `${source.width}x${source.height}` : STUDIO_IMAGE_MODEL.size;
+  const request = { model, prompt: call.prompt, size, quality, n: 1, output_format: "png", background: source?.transparent ? "transparent" : "opaque", moderation: "auto" };
+  const worst = imageWorstCaseMicros(model, inputTokensUpperBound(JSON.stringify(request)), source ? IMAGE_INPUT_TOKENS_BOUND : 0);
+  const body = JSON.stringify(source ? { ...request, images: [{ image_url: `data:image/png;base64,${source.bytes.toString("base64")}` }] } : request);
   if (!studioImagesLive()) return { bytes: await call.canned(), canned: true, spendId: null, costUsd: 0, worstCaseUsd: microsToUsd(worst) };
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) throw modelError("model_not_configured", "Live images are on but no OpenAI key is configured.");
   const spendId = await reserveSpend({ ownerId: call.ownerId, postId: call.postId, step: call.step, model, worstCaseMicros: worst });
 
-  const { status, requestId, json } = await postReserved(spendId, "https://api.openai.com/v1/images/generations", body, apiKey, { who: "image", fallbackable: false });
+  const { status, requestId, json } = await postReserved(spendId, `https://api.openai.com/v1/images/${source ? "edits" : "generations"}`, body, apiKey, { who: "image", fallbackable: false });
   const parsed = json as { data?: { b64_json?: unknown }[]; usage?: { input_tokens?: unknown; output_tokens?: unknown; input_tokens_details?: { text_tokens?: unknown; image_tokens?: unknown } } };
   const usage = parsed.usage;
   if (!usage || typeof usage.output_tokens !== "number" || typeof usage.input_tokens !== "number") {

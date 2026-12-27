@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { LANGUAGES, PLATFORMS, SLIDE_ICONS, SLIDE_MOTIFS, slotIssues, type Asset, type Brand, type BrandKit, type Platform, type SlideMotif, type SlideSpec } from "../../../shared/studio";
+import { languageName, PLATFORMS, SLIDE_ICONS, SLIDE_MOTIFS, slotIssues, type Asset, type Brand, type BrandKit, type Platform, type SlideMotif, type SlideSpec } from "../../../shared/studio";
 import { AppError } from "../../errors";
 import { oneLine } from "../media/images";
 import { callModel, STUDIO_MODELS, type ModelMessage } from "../openai";
@@ -157,7 +157,7 @@ function userMessage(context: PlanContext) {
     `Brand: ${context.brand.name}`,
     `Brand handle for a cta action: ${handleOf(context)}`,
     `Platform: ${PLATFORMS[context.platform]}`,
-    `Brand language: ${LANGUAGES[context.brand.language]}`,
+    `Brand language: ${languageName(context.brand.language)}`,
     `Pictures: ${photos}`,
     ...(motifsFor(context.brand.kit).length < SLIDE_MOTIFS.length ? [`Motifs that fit this brand's past posts (pick the motif from these only): ${motifsFor(context.brand.kit).join(", ")}`] : []),
     `Post text (data):\n<<<POST\n${context.finalText}\nPOST>>>`,

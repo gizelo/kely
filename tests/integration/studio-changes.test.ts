@@ -159,3 +159,26 @@ test("the free allowance is one post and two changes; the waitlist takes a regis
     delete process.env.KELY_STUDIO_TRIAL;
   }
 });
+
+test("what the owner corrects about the business is kept for later posts, leaves this one alone and can be undone", async () => {
+  const viewer = await owner();
+  const start = await readyPost(viewer);
+  const facts = async () => (await store.requireBrand(viewer.id, start.brandId)).facts.map(fact => fact.claim);
+
+  const asked = await changes.changePost(viewer, start.id, { request: "Don't mention delivery", slide: 0, assetIds: [] });
+  assert.equal(asked.ask, "scope");
+  assert.deepEqual(await facts(), []);
+
+  const { post } = await changes.changePost(viewer, start.id, { request: "We no longer deliver on Sundays", slide: 0, assetIds: [] });
+  assert.equal((await facts()).length, 1);
+  assert.match(post.changes.at(-1)!.result, /this one stays as it is/u);
+  assert.deepEqual([post.finalText, post.slides?.assetIds], [start.finalText, start.slides?.assetIds]);
+  assert.equal(post.canUndo, true);
+
+  assert.equal((await changes.undoChange(viewer, start.id)).post.canUndo, false);
+  assert.deepEqual(await facts(), []);
+
+  await changes.changePost(viewer, start.id, { request: "We no longer deliver on Sundays", slide: 0, assetIds: [] });
+  await store.updateBrand(viewer.id, start.brandId, { name: "Edited since" });
+  assert.equal((await store.postView(viewer.id, start.id)).canUndo, false);
+});

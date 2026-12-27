@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import type {
   changeRequestSchema, ChangeResponse,
-  AnalyzeBrandRequest, Answer, Asset, AssetResponse, Brand, BrandResponse, BrandListResponse, CreateBrandRequest, CreatePostRequest, ExportFormat,
+  AnalyzeBrandRequest, Answer, Asset, AssetResponse, Brand, BrandIdeasResponse, BrandResponse, BrandListResponse, CreateBrandRequest, CreatePostRequest, ExportFormat,
   IllustrationQuote, IllustrationRequest, PostListResponse, PostStyle, PostResponse, RenderRequest, UpdateAssetRequest, UpdateBrandRequest,
 } from "../../shared/studio";
 
@@ -63,6 +63,7 @@ export const api = {
   listBrands: () => send<BrandListResponse>("GET", studio("brands")),
   createBrand: (input: CreateBrandRequest) => send<{ brand: Brand }>("POST", studio("brands"), input),
   getBrand: (brandId: string) => send<BrandResponse>("GET", studio(`brands/${brandId}`)),
+  suggestIdeas: (brandId: string) => send<BrandIdeasResponse>("POST", studio(`brands/${brandId}/ideas`), {}),
   updateBrand: (brandId: string, input: UpdateBrandRequest) => send<BrandResponse>("PATCH", studio(`brands/${brandId}`), input),
   analyzeBrand: (brandId: string, input: AnalyzeBrandRequest = {}) => send<BrandResponse>("POST", studio(`brands/${brandId}/analyze`), input),
   uploadBrandImage: (brandId: string, kind: "logo" | "photo", file: File) => send<{ asset: Asset } & BrandResponse>("POST", studio(`brands/${brandId}/assets`), fileForm(file, { kind })),

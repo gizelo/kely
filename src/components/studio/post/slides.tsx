@@ -6,40 +6,13 @@ import { api } from "../client";
 import { Icon, PLATFORM_ICON } from "../icons";
 import { PLATFORM_OPTIONS } from "../platform";
 import { Popover, Select } from "../select";
-import { BrandMark, Button, IconButton, Problem } from "../ui";
+import { BrandMark, Button, IconButton, Modal, Problem } from "../ui";
 import { useStored } from "../use-stored";
 import { gapsIn, type PostVM } from "../view";
 import { copyText, downloadFile, downloadsFor } from "./export";
 import type { PostStageProps } from "./post-screen";
 
 const channels = PLATFORM_OPTIONS.map(option => ({ ...option, icon: PLATFORM_ICON[option.value] }));
-
-function Modal({ label, close, children, busy, onStep }: {
-  label: string; close: () => void; children: ReactNode; busy?: boolean; onStep?: (amount: number) => void;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  // Closed before it leaves the page, the dialog gives the focus back to the button that opened it.
-  useLayoutEffect(() => {
-    const dialog = ref.current!;
-    dialog.showModal();
-    dialog.querySelector("textarea")?.focus();
-    return () => dialog.close();
-  }, []);
-  return (
-    <dialog className={onStep ? "post-dialog is-image" : "post-dialog"} aria-label={label} ref={ref}
-      onCancel={event => { event.preventDefault(); if (!busy) close(); }}
-      onClick={event => { if (!busy && event.target === ref.current) close(); }}
-      onKeyDown={event => {
-        if (event.key === "ArrowLeft") onStep?.(-1);
-        if (event.key === "ArrowRight") onStep?.(1);
-      }}>
-      <div>
-        <header><h2>{label}</h2><IconButton icon="x" label="Close" disabled={busy} onClick={close} /></header>
-        {children}
-      </div>
-    </dialog>
-  );
-}
 
 function CaptionEditor({ post, update, text, setText, close, cancel, saved }: Pick<PostStageProps, "post" | "update"> & {
   text: string; setText: (text: string) => void; close: () => void; cancel: () => void; saved: () => void;

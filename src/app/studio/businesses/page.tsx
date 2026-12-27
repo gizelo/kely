@@ -27,9 +27,9 @@ export default async function StudioBusinessesPage() {
                 <BrandMark brand={brandRef(brand)} size={44} />
                 <div>
                   <h2><Link href={ready ? postsPath(brand.id) : `/studio/brand/${brand.id}`}>{brand.name}</Link></h2>
-                  <p>{ready ? brand.website && siteHost(brand.website) : "Setup isn’t finished"}</p>
+                  <p>{ready ? brand.website && siteHost(brand.website) : brand.status === "analyzing" ? "I’m reading the website…" : "I couldn’t read the website yet"}</p>
                 </div>
-                <Link className="k-link" href={`/studio/brand/${brand.id}`}>{ready ? "Business profile" : "Continue setup"}</Link>
+                <Link className="k-link" href={`/studio/brand/${brand.id}`}>{ready ? "Business profile" : brand.status === "analyzing" ? "See progress" : "Try again"}</Link>
               </li>
             );
           })}

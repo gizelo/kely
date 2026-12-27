@@ -90,13 +90,13 @@ export function Problem({ children, small, live = true, id }: { children: ReactN
 }
 
 /** A short confirmation that goes away after a few seconds; `message` changing to a new value shows it again. */
-export function Toast({ message, onDone }: { message: string; onDone: () => void }) {
+export function Toast({ message, onDone, undo }: { message: string; onDone: () => void; undo?: () => void }) {
   useEffect(() => {
     if (!message) return;
-    const timer = setTimeout(onDone, 4000);
+    const timer = setTimeout(onDone, undo ? 8000 : 4000);
     return () => clearTimeout(timer);
-  }, [message, onDone]);
-  return <div className="k-toast-region" role="status" aria-live="polite">{message ? <div className="k-toast">{message}</div> : null}</div>;
+  }, [message, onDone, undo]);
+  return <div className="k-toast-region" role="status" aria-live="polite">{message ? <div className="k-toast">{message}{undo && <button type="button" onClick={() => { undo(); onDone(); }}>Undo</button>}</div> : null}</div>;
 }
 
 export function Segmented<V extends string>({ label, quiet, value, options, disabled, onChange }: { label: string; quiet?: boolean; value: V; options: { value: V; label: string; icon?: IconName }[]; disabled?: boolean; onChange: (value: V) => void }) {
@@ -126,4 +126,31 @@ export function Segmented<V extends string>({ label, quiet, value, options, disa
 export function CannedStrip({ canned }: { canned: boolean }) {
   if (!canned) return null;
   return <p className="k-canned" role="note">Placeholder output: this server runs without model calls, so the text here was not written by a model.</p>;
+}
+
+export function Modal({ label, close, children, busy, onStep }: {
+  label: string; close: () => void; children: ReactNode; busy?: boolean; onStep?: (amount: number) => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  // Closed before it leaves the page, the dialog gives the focus back to the button that opened it.
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    dialog.querySelector("textarea")?.focus();
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog className={onStep ? "post-dialog is-image" : "post-dialog"} aria-label={label} ref={ref}
+      onCancel={event => { event.preventDefault(); if (!busy) close(); }}
+      onClick={event => { if (!busy && event.target === ref.current) close(); }}
+      onKeyDown={event => {
+        if (event.key === "ArrowLeft") onStep?.(-1);
+        if (event.key === "ArrowRight") onStep?.(1);
+      }}>
+      <div>
+        <header><h2>{label}</h2><IconButton icon="x" label="Close" disabled={busy} onClick={close} /></header>
+        {children}
+      </div>
+    </dialog>
+  );
 }

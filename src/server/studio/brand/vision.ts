@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { assetRoleSchema, LANGUAGES, type Asset, type AssetMeta, type AssetRole, type Brand } from "../../../shared/studio";
+import { assetRoleSchema, languageName, type Asset, type AssetMeta, type AssetRole, type Brand } from "../../../shared/studio";
 import { logFailure } from "../background";
 import { studioLive } from "../env";
 import { callModel, STUDIO_MODELS, type ModelContentPart } from "../openai";
@@ -24,9 +24,9 @@ export function visionPrompt(brand: Pick<Brand, "name" | "website" | "language">
     `These pictures and graphics were collected from the website of ${brand.name}${brand.website ? ` (${brand.website})` : ""}. A slide designer will build posts in the brand's own look from them and picks by your descriptions, so describe what is literally visible, not what the page says about it. Transparent pictures are shown on a plain white or dark ground that is not part of them: never mention it.`,
     "",
     "For each image (M1, M2, ...) return:",
-    `- description: at most 14 words in ${LANGUAGES[brand.language]}, naming the main subject literally: the objects, people, animals, place or product, and the brand name only if it is visible. For a graphic say what it draws and how ("scattered paw prints in flat grey", "flower made of thin white dashes"). No praise, no marketing words, no guesses about what it means.`,
+    `- description: at most 14 words in ${languageName(brand.language)}, naming the main subject literally: the objects, people, animals, place or product, and the brand name only if it is visible. For a graphic say what it draws and how ("scattered paw prints in flat grey", "flower made of thin white dashes"). No praise, no marketing words, no guesses about what it means.`,
     "- role: photo (people, animals, places), product (the thing the company sells or a render of it), screenshot (an app or website on screen or in a device), illustration (a drawn or rendered object or scene), graphic (a shape, letterform, light, backdrop or other piece of the brand's own look), pattern (a repeating or tiling ground), icon (one small simple sign).",
-    "- usable: false for what must stay off the brand's posts: a picture whose main subject is another company's logo, badge or payment mark, an advertisement for someone else, an empty or broken picture, a plain flat colour. Small foreign marks on clothing, on a screen or on a document of the company itself do not matter. A cropped letterform, backdrop, texture or pattern in the brand's own look is usable: it is what makes a post recognisable.",
+    "- usable: false for what must stay off the brand's posts: a picture whose main subject is another company's logo, badge or payment mark, an advertisement for someone else, an advertising banner of the company itself (an offer, price, discount, sale, product launch or partner campaign, also when it is mostly picture), a decoration for a season or holiday (snow, garlands, hearts, pumpkins, a sale badge), a picture made of text, an empty or broken picture, a plain flat colour. Small foreign marks on clothing, on a screen or on a document of the company itself do not matter. A cropped letterform, backdrop, texture or pattern in the brand's own look is usable: it is what makes a post recognisable.",
     "- reason: one short English sentence on why it is or is not usable.",
     "- same_as: the ID of an earlier image in this list that is the same picture, also when it is cropped, zoomed, resized or recompressed differently; an empty string otherwise. Two different photos of the same people, product or place are not the same picture.",
     "",

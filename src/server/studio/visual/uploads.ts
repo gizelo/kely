@@ -1,6 +1,6 @@
 import sharp from "sharp";
 import { z } from "zod";
-import { imageTreatmentSchema, LANGUAGES, POST_IN_PROGRESS, type Asset, type Brand, type ImageTreatment, type PostImageUpdateRequest, type PostResponse } from "../../../shared/studio";
+import { imageTreatmentSchema, languageName, POST_IN_PROGRESS, type Asset, type Brand, type ImageTreatment, type PostImageUpdateRequest, type PostResponse } from "../../../shared/studio";
 import { requireCondition } from "../../errors";
 import { logFailure, type StudioUser } from "../background";
 import { studioLive } from "../env";
@@ -45,7 +45,7 @@ async function describeUpload(ownerId: string, postId: string, brand: Pick<Brand
     ...STUDIO_MODELS.vision,
     messages: [
       { role: "developer", content: `The owner of ${brand.name} added this picture while making a social media post. Return:
-- description: what is literally visible, so a slide designer can place it: at most 12 words in ${LANGUAGES[brand.language]}, naming the main subject; say "screenshot of ..." when it is a screen capture of an app or website.
+- description: what is literally visible, so a slide designer can place it: at most 12 words in ${languageName(brand.language)}, naming the main subject; say "screenshot of ..." when it is a screen capture of an app or website.
 - use: place for a real photo or screenshot of the business that belongs in the post (the usual case, and the answer whenever you are not sure); example when the owner's words say they like this look or want something similar; read when the picture is a source of information such as a menu, a price list or a poster, and the owner's words are about that information.
 - reads: for read, the text the post needs, copied exactly; leave out anything you cannot read with certainty. Otherwise empty.
 - dark: true only for a photo that is plainly too dark to publish as it is.

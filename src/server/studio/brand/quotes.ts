@@ -33,7 +33,8 @@ export function quoteOccursIn(quote: string, pageText: string) {
   return segments.every(segment => page.includes(segment));
 }
 
-export type CandidateFact = { claim: string; url: string; quote: string };
+/** `source` is absent for a fact from the brand's own site. */
+export type CandidateFact = { claim: string; url: string; quote: string; source?: "web" };
 export type SourcePage = { url: string; text: string };
 
 /**

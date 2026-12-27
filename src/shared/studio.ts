@@ -1,8 +1,7 @@
 import { z } from "zod";
+import { languageSchema, type Language } from "./languages";
 
-export const LANGUAGES = { en: "English", de: "German", uk: "Ukrainian" } as const;
-export const languageSchema = z.enum(["en", "de", "uk"]);
-export type Language = z.infer<typeof languageSchema>;
+export * from "./languages";
 
 export const PLATFORMS = { linkedin: "LinkedIn", instagram: "Instagram" } as const;
 export const platformSchema = z.enum(["linkedin", "instagram"]);
@@ -20,7 +19,7 @@ const publicUrl = z.url({ protocol: /^https?$/u }).max(2000);
 
 // ---------- Brand ----------
 
-export const brandStatusSchema = z.enum(["draft", "analyzing", "review", "ready", "failed"]);
+export const brandStatusSchema = z.enum(["draft", "analyzing", "ready", "failed"]);
 export type BrandStatus = z.infer<typeof brandStatusSchema>;
 
 export const factIdSchema = z.string().regex(/^F[1-9][0-9]?$/u);
@@ -30,8 +29,8 @@ export const brandFactSchema = z.object({
   claim: required(400),
   url: publicUrl,
   quote: required(1000),
-  /** Absent means "site": the quote was checked against the fetched page. A "user" fact is the owner's own words; its url is the brand website or USER_FACT_URL. */
-  source: z.enum(["site", "user"]).optional(),
+  /** Absent means "site"; "web" is another public page. Both quotes were checked against the fetched page. A "user" fact is the owner's own words; its url is the brand website or USER_FACT_URL. */
+  source: z.enum(["site", "web", "user"]).optional(),
   /** The owner changed the claim; the quote is still the original evidence. */
   edited: z.boolean().optional(),
 }).strict();
@@ -57,9 +56,9 @@ export const brandBriefSchema = z.object({
   sample: required(300).optional(),
   /** What `voice` and `phrases` rest on: example posts, the site's own copy, or nothing yet. */
   voiceBasis: z.enum(["examples", "site", "none"]).optional(),
-  /** English phrases that finish "<Brand> is …", "It writes for …" and "sounds …" on the brand check; absent on older briefs. */
+  /** What the business is, who it is for and how it sounds, a few words each, in the brand's language; absent on older briefs. */
   short: z.object({ is: required(120), audience: required(120), voice: required(80) }).strict().optional(),
-  /** News the facts support, each an English clause that finishes "Tell LinkedIn that …"; absent on older briefs. */
+  /** What the facts give a post to be about, each in the brand's language; absent on older briefs. */
   topics: z.array(required(120)).max(5).optional(),
 }).strict();
 export type BrandBrief = z.infer<typeof brandBriefSchema>;
@@ -77,13 +76,20 @@ export const brandStyleSchema = z.object({
 export type BrandStyle = z.infer<typeof brandStyleSchema>;
 export const DEFAULT_BRAND_STYLE: BrandStyle = { person: "company", emoji: "none", hashtags: "none", length: "medium" };
 /** The formal and the informal "you" of the languages that have both. */
-export const ADDRESS_WORDS: Partial<Record<Language, Record<NonNullable<BrandStyle["address"]>, string>>> = { de: { formal: "Sie", informal: "du" }, uk: { formal: "ви", informal: "ти" } };
-export const languageHasAddress = (language: Language) => language in ADDRESS_WORDS;
+const ADDRESS_WORDS: Partial<Record<string, Record<NonNullable<BrandStyle["address"]>, string>>> = {
+  bg: { formal: "Вие", informal: "ти" }, cs: { formal: "vy", informal: "ty" }, de: { formal: "Sie", informal: "du" }, el: { formal: "εσείς", informal: "εσύ" },
+  es: { formal: "usted", informal: "tú" }, et: { formal: "teie", informal: "sina" }, fi: { formal: "te", informal: "sinä" }, fr: { formal: "vous", informal: "tu" },
+  hr: { formal: "vi", informal: "ti" }, hu: { formal: "ön", informal: "te" }, it: { formal: "Lei", informal: "tu" }, lt: { formal: "jūs", informal: "tu" },
+  lv: { formal: "jūs", informal: "tu" }, nl: { formal: "u", informal: "je" }, pl: { formal: "Państwo", informal: "ty" }, ro: { formal: "dumneavoastră", informal: "tu" },
+  sk: { formal: "vy", informal: "ty" }, sl: { formal: "vi", informal: "ti" }, sr: { formal: "ви", informal: "ти" }, tr: { formal: "siz", informal: "sen" },
+  uk: { formal: "ви", informal: "ти" },
+};
+export const addressWords = (language: Language) => ADDRESS_WORDS[language];
 
 /** The brand's style with defaults filled in; brands without a stored style speak as the company. */
 export function brandStyle(brand: { language: Language; kit: { style?: BrandStyle } | null }): BrandStyle {
   const { address, ...rest } = { ...DEFAULT_BRAND_STYLE, ...brand.kit?.style };
-  return languageHasAddress(brand.language) ? { ...rest, address: address ?? "formal" } : rest;
+  return addressWords(brand.language) ? { ...rest, address: address ?? "formal" } : rest;
 }
 
 export const lookIdSchema = z.enum(["editorial", "index", "block"]);
@@ -179,7 +185,7 @@ export type StepError = z.infer<typeof stepErrorSchema>;
 
 /** The stages each long step reports, in order; the interface words them. */
 export const STEP_STAGES = {
-  analyze: ["pages", "pictures", "facts", "brief"],
+  analyze: ["pages", "pictures", "facts", "web", "brief"],
   generate: ["write", "check"],
   render: ["plan", "pictures", "render"],
 } as const;
@@ -517,9 +523,9 @@ export type PostSlidesView = SlidePlan | SlideDesignView;
 // ---------- Assets, events, spend ----------
 
 /** "reference": an image of a post the company already published; read for its style, never placed on slides. */
-export const assetKindSchema = z.enum(["slide", "export", "logo", "illustration", "image", "photo", "reference"]);
+export const assetKindSchema = z.enum(["slide", "export", "logo", "illustration", "image", "photo", "reference", "font"]);
 export type AssetKind = z.infer<typeof assetKindSchema>;
-export const assetContentTypeSchema = z.enum(["image/png", "image/jpeg", "image/webp", "image/svg+xml", "application/pdf", "application/zip", "text/plain; charset=utf-8"]);
+export const assetContentTypeSchema = z.enum(["image/png", "image/jpeg", "image/webp", "image/svg+xml", "application/pdf", "application/zip", "text/plain; charset=utf-8", "font/ttf"]);
 export type AssetContentType = z.infer<typeof assetContentTypeSchema>;
 
 /**
@@ -540,10 +546,15 @@ export const assetMetaSchema = z.object({
   /** For brand images and logos: "site" were collected from the brand's website during analysis, "upload" came from the owner, "generated" was drawn by the image model from the brand's own pictures. */
   source: z.enum(["site", "upload", "generated"]).optional(),
   role: assetRoleSchema.optional(),
+  /** For a font file: the family and weight it is one of. */
+  family: line(80).optional(),
+  weight: z.number().int().min(100).max(900).optional(),
   /** The subject stands on a transparent ground. */
   cutout: z.literal(true).optional(),
   /** The mid-tones were lifted; nothing in the picture was drawn anew. */
   lightened: z.literal(true).optional(),
+  /** The background was made by the image model; the subject is the photo's own. */
+  newBackground: z.literal(true).optional(),
   /** The photo this one was cut out of or lightened from; it takes that photo's place on slides. */
   from: id.optional(),
   /** Why the owner sent a photo that is not meant for a slide: as a look they like, or for the text in it. */
@@ -668,7 +679,7 @@ export const createBrandRequestSchema = z.object({
   website: z.union([publicUrl, z.literal("")]).default(""),
   language: languageSchema.optional(),
   examples: z.array(brandExampleSchema).max(20).default([]),
-}).strict().transform(input => ({ ...input, name: input.name ?? nameFromHost(input.website), language: input.language ?? "en" as const }));
+}).strict().transform(input => ({ ...input, name: input.name ?? nameFromHost(input.website), language: input.language ?? "en" }));
 
 /** "houseofsmile.de" → "Houseofsmile": a placeholder until the site's own name is read. */
 export function nameFromHost(website: string): string {
@@ -686,7 +697,6 @@ export const updateBrandRequestSchema = z.object({
   examples: z.array(brandExampleSchema).max(20).optional(),
   brief: brandBriefSchema.optional(),
   kit: brandKitSchema.optional(),
-  confirm: z.literal(true).optional(),
   facts: z.array(brandFactSchema).max(60).optional(),
 }).strict().refine(value => Object.keys(value).length > 0, "Send at least one field.");
 export type UpdateBrandRequest = z.infer<typeof updateBrandRequestSchema>;
@@ -784,7 +794,7 @@ export type RenderRequest = z.infer<typeof renderRequestSchema>;
  */
 export const changeRequestSchema = z.object({
   request: line(500), slide: z.number().int().min(0).max(5), assetIds: z.array(id).max(MAX_SENT_PHOTOS).default([]),
-  choice: z.enum(["caption", "slides", "place", "example", "shown"]).optional(),
+  choice: z.enum(["caption", "slides", "place", "example", "shown", "post", "always"]).optional(),
 }).strict().refine(input => input.request || input.assetIds.length, "Write what to change or add a photo.");
 export type ChangeRequest = z.infer<typeof changeRequestSchema>;
 
@@ -806,10 +816,14 @@ export const listPostsQuerySchema = z.object({ brandId: id.optional() }).strict(
 /** A brand as one brand's endpoints return it: `readingNotes` are what the latest analysis could not do, in the owner's words. */
 export type BrandView = Brand & { readingNotes: string[] };
 export type BrandResponse = { brand: BrandView };
+/** News and offers found on request, each with the page that says so. They hold for a day. */
+export const brandIdeasSchema = z.object({ checkedAt: timestamp, items: z.array(z.object({ idea: z.string().max(400), url: z.string().url().max(2000) }).strict()).max(5) }).strict();
+export type BrandIdeas = z.infer<typeof brandIdeasSchema>;
+export type BrandIdeasResponse = { ideas: BrandIdeas };
 export type BrandListResponse = { brands: Brand[] };
 export type PostResponse = { post: PostView };
-/** With `ask` nothing was changed: the owner has to say whether the caption or a slide is meant, or what the photo is for. */
-export type ChangeResponse = PostResponse & { ask?: "target" | "photo"; slide?: number };
+/** With `ask` nothing was changed: the owner has to say whether the caption or a slide is meant, what the photo is for, or whether it goes for this post or for the business. */
+export type ChangeResponse = PostResponse & { ask?: "target" | "photo" | "scope"; slide?: number };
 export type PostListResponse = { posts: ListedPost[] };
 export type AssetResponse = { asset: Asset };
 

@@ -57,7 +57,7 @@ test("the owner sees the latest reading's notes in plain words, also after editi
   await store.updateBrand(user.id, brand.id, { status: "analyzing" });
   const site: SiteReading = {
     home: website, pages: [{ url: website, title: "Acme Dental", text: TEXT, via: "static" }], probe: null, logos: [], images: [],
-    identity: { lang: "en", siteName: "Acme Dental", title: "Acme Dental", logoAlt: "" }, notes: ["Rendering /team/ failed.", "The site answered with HTTP 503."],
+    identity: { lang: "en", siteName: "Acme Dental", title: "Acme Dental", companies: [] }, notes: ["Rendering /team/ failed.", "The site answered with HTTP 503."],
   };
   await analyze.runAnalysis(user.id, brand.id, { readSite: async () => site });
 

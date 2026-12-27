@@ -1,8 +1,10 @@
-import { gapsIn, isDesign, MAX_CAPTION_WORD_EDITS, type Asset, type ChangeRequest, type ChangeResponse, type PostResponse } from "../../../shared/studio";
+import { gapsIn, isDesign, MAX_CAPTION_WORD_EDITS, type Asset, type Brand, type ChangeRequest, type ChangeResponse, type PostResponse } from "../../../shared/studio";
 import { AppError } from "../../errors";
 import type { StudioUser } from "../background";
+import { profilePatch } from "../brand/handlers";
+import { learn } from "../brand/profile";
 import { STUDIO_MODELS } from "../openai";
-import { appendEvent, applyChange, assertTrialEdit, captionEditsLeft, getAsset, postView, readAssetBytes, recordReply, requireBrand, requirePost, undoLatestChange } from "../store";
+import { appendEvent, applyChange, applyKnowledge, assertTrialEdit, captionEditsLeft, getAsset, postView, readAssetBytes, recordReply, requireBrand, requirePost, undoLatestChange } from "../store";
 import { reviseSlidesInWords } from "../visual/design-run";
 import type { PhotoUse } from "../visual/photo";
 import { cannedCaption } from "./canned";
@@ -46,9 +48,9 @@ export async function reviseCaption(user: StudioUser, postId: string, { said, re
 
 const checkRead = (read: string) => `I read this in your photo, please check it: ${read}`;
 
-function photoUse(intent: Pick<Intent, "photo" | "lighten" | "subject">): PhotoUse | undefined {
+function photoUse(intent: Pick<Intent, "photo" | "lighten" | "subject" | "scene">): PhotoUse | undefined {
   switch (intent.photo) {
-    case "place": case "cut_out": return { as: "place", cut: intent.photo === "cut_out", lighten: intent.lighten };
+    case "place": case "cut_out": case "new_background": return { as: "place", cut: intent.photo === "cut_out", ...(intent.photo === "new_background" ? { scene: intent.scene } : {}), lighten: intent.lighten };
     case "illustrate": return { as: "illustrate", subject: intent.subject };
     case "example": return { as: "example" };
     case "read": case "shown": return { as: "shown" };
@@ -57,10 +59,17 @@ function photoUse(intent: Pick<Intent, "photo" | "lighten" | "subject">): PhotoU
 
 /** What the owner chose on a button needs no reading. */
 function chosenIntent({ request, slide, assetIds, choice }: ChangeRequest): Intent | null {
-  const base = { request, slides: [slide + 1], every_slide: false, photo: assetIds.length ? "shown" as const : "no_photo" as const, lighten: false, read: "", subject: "", reply: "" };
+  const base = { request, slides: [slide + 1], every_slide: false, photo: assetIds.length ? "shown" as const : "no_photo" as const, lighten: false, read: "", subject: "", scene: "", business: "no" as const, reply: "" };
   if (choice === "caption" || choice === "slides") return { ...base, target: choice };
   if (choice === "place" || choice === "example") return { ...base, target: "slides", photo: choice };
   return null;
+}
+
+/** Changes what Kely knows about the business; the post at hand stays as it is. */
+async function rememberForBusiness(user: StudioUser, postId: string, brand: Brand, said: string) {
+  const learned = await learn(user.id, brand, said, postId);
+  if ("question" in learned) return recordReply(user.id, postId, { request: said, result: learned.question });
+  return applyKnowledge(user.id, postId, brand, profilePatch(brand, learned.profile), { request: said, result: `${learned.said} I’ll use this in every new post; this one stays as it is.` });
 }
 
 const PLACE_IT = "Put this photo on the slide.";
@@ -89,14 +98,26 @@ export async function changePost(user: StudioUser, postId: string, input: Change
   const photos = sent.filter(asset => asset !== null && asset.postId === postId && asset.kind === "photo" && !asset.meta.hidden) as Asset[];
   if (isNew && photos.length < sent.length) throw new AppError("not_found", "That photo is not part of this post.", 404);
 
+  const brand = await requireBrand(user.id, view.brandId);
+  if (input.choice === "always") {
+    await rememberForBusiness(user, postId, brand, said);
+    return { post: await postView(user.id, postId) };
+  }
   const intent = chosenIntent(input) ?? await readIntent(user.id, {
-    brand: await requireBrand(user.id, view.brandId), post: await requirePost(user.id, postId), changes: view.changes, request: said, visible: input.slide,
+    brand, post: await requirePost(user.id, postId), changes: view.changes, request: said, visible: input.slide,
     texts: isDesign(slides) ? slides.texts : slides.slides.map(slide => Object.values(slide.slots).flat().filter(text => typeof text === "string")),
-    photos: await Promise.all(photos.map(async photo => (await readAssetBytes(user.id, photo.id)).bytes)), isNew, showing: input.choice === "shown",
+    photos: await Promise.all(photos.map(async photo => (await readAssetBytes(user.id, photo.id)).bytes)), isNew, showing: input.choice === "shown", onlyHere: input.choice === "post",
   });
   if (input.choice === "shown" && intent.photo !== "read") intent.photo = "shown";
   if (!photos.length) intent.photo = "no_photo";
-  const onSlide = ["place", "cut_out", "example", "illustrate"].includes(intent.photo);
+  if (input.choice !== "post" && said) {
+    if (intent.business === "unclear") return { post: view, ask: "scope" };
+    if (intent.business === "lasting") {
+      await rememberForBusiness(user, postId, brand, said);
+      if (intent.target === "none" || intent.target === "unclear") return { post: await postView(user.id, postId) };
+    }
+  }
+  const onSlide = ["place", "cut_out", "new_background", "example", "illustrate"].includes(intent.photo);
   if (intent.photo === "unclear" && isNew) return { post: view, ask: "photo" };
   if (onSlide && intent.target !== "both") intent.target = intent.target === "caption" ? "both" : "slides";
   if (intent.photo === "read" && intent.target === "unclear") intent.target = "both";

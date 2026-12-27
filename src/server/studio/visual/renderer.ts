@@ -208,8 +208,8 @@ export async function renderSlideSet(job: RenderJob, assets: RenderAssets): Prom
   });
 }
 
-/** A stored design ready to draw: sanitised markup and the bytes behind each `assets/<name>` it may use. */
-export type DesignJob = { css: string; slides: string[]; images: Map<string, Resource> };
+/** A stored design ready to draw: sanitised markup, the bytes behind each `assets/<name>` it may use and the brand's own font files. */
+export type DesignJob = { css: string; slides: string[]; images: Map<string, Resource>; fonts?: { family: string; weight: number; bytes: Buffer }[] };
 export type DesignRender = { pngs: Buffer[]; checks: SlideCheck[][]; milliseconds: number };
 
 const DESIGN_RESET = "*{box-sizing:border-box;margin:0;padding:0}body{width:1080px}.slide{width:1080px;height:1350px;position:relative;overflow:hidden}";
@@ -258,11 +258,13 @@ function inspectDesign(smallest: number): DesignFinding[] {
 export async function renderDesign(job: DesignJob): Promise<DesignRender> {
   const started = performance.now();
   const { fonts } = await loadStatic();
-  const faces = FONT_FACES.map(face => `@font-face{font-family:"${face.family}";src:url("/fonts/${face.file}");font-weight:${face.weight}}`).join("");
+  const own = (job.fonts ?? []).filter(font => /^[\p{L}\p{N} ]+$/u.test(font.family)).map((font, index) => ({ ...font, file: `brand-${index}.ttf` }));
+  const faces = [...FONT_FACES, ...own].map(face => `@font-face{font-family:"${face.family}";src:url("/fonts/${face.file}");font-weight:${face.weight}}`).join("");
   const html = `<!doctype html><html style="${PAGE_FRAME}"><head><meta charset="utf-8"><style>${faces}${DESIGN_RESET}</style><style>${job.css}</style></head><body style="${PAGE_FRAME}">${job.slides.map(slide => `<section class="slide" style="${SLIDE_FRAME}">${slide}</section>`).join("")}</body></html>`;
   const resources = new Map(fonts);
   resources.set("/design.html", { body: Buffer.from(html, "utf8"), contentType: "text/html; charset=utf-8" });
   for (const [name, image] of job.images) resources.set(`/assets/${name}`, image);
+  for (const { file, bytes } of own) resources.set(`/fonts/${file}`, { body: bytes, contentType: "font/ttf" });
   return withSandboxedPage(resources, async (page, blocked) => {
     await page.goto(`${RENDER_ORIGIN}/design.html`, { waitUntil: "load" });
     await page.evaluate("document.fonts.ready.then(() => undefined)");

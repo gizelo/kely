@@ -3,6 +3,7 @@ import { gapsIn, isDesign, MAX_SLIDE_REDESIGNS, MAX_SLIDE_WORD_EDITS, type Asset
 import { AppError } from "../../errors";
 import { heartbeat, logFailure, newRunId, reportStage, runPostStepInBackground, startableFrom, startProgress, type StudioUser } from "../background";
 import { sitePage } from "../brand/look";
+import { kitFonts } from "../brand/site-fonts";
 import { studioLive, studioNewPictures } from "../env";
 import { appendEvent, applyChange, assertAssetRoom, assertTrialEdit, createAssets, lastDrawnSlides, listAssets, postView, readAssetBytes, refuseTrialRedo, requireBrand, requirePost, slideChangesLeft, StaleRun, updatePost } from "../store";
 import { changeSlides, chooseDesignImages, EXTENSIONS, designSlides, reviseSlides, type BrandLook, type Designed, type DesignBrief, type DesignImage, type DesignImageChoice } from "./design";
@@ -67,10 +68,11 @@ async function dropUndrawable({ ownerId, post, runId }: Run, designed: boolean) 
   await updatePost(ownerId, post.id, { slides }, ["rendering"], runId);
 }
 
-async function draw(design: SlideDesign, images: DesignImage[]): Promise<DesignRender> {
+async function draw({ ownerId, brand }: Run, design: SlideDesign, images: DesignImage[]): Promise<DesignRender> {
   reportStage("render", { slides: design.slides.length });
   await heartbeat();
-  const render = await renderDesign({ css: design.css, slides: design.slides, images: new Map(images.map(image => [image.name, image.resource])) });
+  const fonts = await Promise.all(kitFonts(brand.kit, await listAssets(ownerId, { brandId: brand.id })).map(async ({ id, meta }) => ({ family: meta.family!, weight: meta.weight ?? 400, bytes: (await readAssetBytes(ownerId, id)).bytes })));
+  const render = await renderDesign({ css: design.css, slides: design.slides, images: new Map(images.map(image => [image.name, image.resource])), fonts });
   await heartbeat();
   return render;
 }
@@ -95,7 +97,7 @@ async function finish(run: Run, design: SlideDesign, render: DesignRender, reaso
  * second attempt at the revision.
  */
 async function drawAndRevise(run: Run, design: SlideDesign, images: DesignImage[], options: { removed: string[]; canned: boolean; secondAttempt: boolean }) {
-  const first = await draw(design, images);
+  const first = await draw(run, design, images);
   let best = { design, render: first, revised: false };
   let canned = options.canned;
   try {
@@ -103,7 +105,7 @@ async function drawAndRevise(run: Run, design: SlideDesign, images: DesignImage[
     canned ||= revised.canned;
     const next: SlideDesign = { ...design, css: revised.css, slides: revised.slides, todo: "draw" };
     await keep(run, next, canned);
-    const second = await draw(next, images);
+    const second = await draw(run, next, images);
     if (errorsIn(second) <= errorsIn(first)) best = { design: next, render: second, revised: true };
   } catch (error) {
     if (error instanceof StaleRun) throw error;
@@ -181,7 +183,7 @@ export async function renderDesignSlides(user: StudioUser, post: Post, input: Re
     return startRun(user, post, { reuse: true }, async run => {
       const next: SlideDesign = { ...design, slides: slides as string[], todo: "draw" };
       await keep(run, next, false);
-      await finish(run, next, await draw(next, await storedImages(run, next)), "text", false);
+      await finish(run, next, await draw(run, next, await storedImages(run, next)), "text", false);
     });
   }
   const current = post.slides;
@@ -194,7 +196,7 @@ export async function renderDesignSlides(user: StudioUser, post: Post, input: Re
   return startRun(user, post, { reuse: true }, async run => {
     const images = await storedImages(run, current);
     if (current.todo === "revise") await drawAndRevise(run, current, images, { removed: [], canned: false, secondAttempt: true });
-    else await finish(run, current, await draw(current, images), "again", false);
+    else await finish(run, current, await draw(run, current, images), "again", false);
   });
 }
 
@@ -252,10 +254,10 @@ export async function reviseSlidesInWords(user: StudioUser, postId: string, inpu
     const next: SlideDesign = { ...design, css: changed.css, slides: changed.slides, todo: "draw" };
     // Shared CSS can change other slides even when their markup is the same, so the drawn slides are compared before
     // any of it is stored.
-    const render = await draw(next, images);
+    const render = await draw(run, next, images);
     const spills = (drawn: Buffer[]) => slides !== undefined && render.pngs.some((png, index) => !slides.includes(index) && !png.equals(drawn[index]));
     // A newer browser or font draws the same markup differently, so a difference counts only against a fresh drawing.
-    const baseline = spills(pngs) ? (await draw(design, images)).pngs : pngs;
+    const baseline = spills(pngs) ? (await draw(run, design, images)).pngs : pngs;
     if (spills(baseline)) throw new AppError("scope_mismatch", "The change affected other slides. Try a more specific request.", 422);
     if (render.pngs.length === baseline.length && render.pngs.every((png, index) => png.equals(baseline[index]))) throw new AppError("nothing_changed", "Nothing on the slides looks different after that. Try saying it another way.", 422);
     const { problem: _problem, ...clean } = before;
@@ -265,6 +267,7 @@ export async function reviseSlidesInWords(user: StudioUser, postId: string, inpu
     const did = use?.as === "illustrate" ? `I drew an illustration after your photo and put it on ${where}.`
       : use?.as === "example" ? `I changed ${where} in the spirit of your example.`
       : !first ? `I changed ${where}.`
+      : placed.every(item => item.asset.meta.newBackground) ? `I made a new background behind ${what} and put ${it} on ${where}. What is on ${it} is unchanged.`
       : placed.every(item => item.asset.meta.cutout) ? `I cut out ${what} and put ${it} on ${where}.`
       : placed.every(item => item.asset.meta.lightened) ? `I lightened ${what} and put ${it} on ${where}.`
       : `I put ${what} on ${where}.`;

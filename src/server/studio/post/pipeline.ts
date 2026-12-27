@@ -3,7 +3,7 @@ import { brandStyle, materialRefSchema, questionIdSchema, type Brand, type Brand
 import { AppError } from "../../errors";
 import { callModel, STUDIO_MODELS, type StepConfig } from "../openai";
 import { cannedQuestions, cannedRewrite, cannedSwap } from "./canned";
-import { groundedOptions, ideaLanguage, sharedContext } from "./material";
+import { groundedOptions, sharedContext } from "./material";
 import { messages, questionsOutputSchema, questionsPrompt, rewriteOutputSchema, rewritePrompt, swapOutputSchema, swapPrompt, type composeOutputSchema, type critiqueOutputSchema, type Prompt } from "./prompts";
 import { placeholdersIn } from "./spans";
 import { styleViolations } from "./style";
@@ -43,8 +43,7 @@ export async function writeQuestions(context: Context): Promise<{ questions: Que
   const { brand, post } = context;
   const job = post.jobInferred ? null : post.job;
   const shared = sharedContext({ brand, post: { ...post, job }, withInterview: false });
-  const language = ideaLanguage(post.idea, brand.language);
-  const result = await step(context, "questions", null, STUDIO_MODELS.questions, shared, questionsPrompt(language, brandStyle(brand), job), questionsOutputSchema, () => cannedQuestions(post));
+  const result = await step(context, "questions", null, STUDIO_MODELS.questions, shared, questionsPrompt(brandStyle(brand), job), questionsOutputSchema, () => cannedQuestions(post));
   const candidates = groundedOptions(result.output.subject_candidates, brand.facts, post.idea);
   const drafted = result.output.questions
     .map(item => ({ question: clip(item.question, 600), opening: openingOf(item.opening), purpose: item.purpose, use: clip(item.use, 400) || "Material for the post.", why: clip(item.why, 240), options: groundedOptions(item.options, brand.facts, post.idea) }))
@@ -65,9 +64,8 @@ export async function writeQuestions(context: Context): Promise<{ questions: Que
 export async function swapQuestion(context: Context, asked: Question): Promise<{ question: Question; canned: boolean }> {
   const { brand, post } = context;
   const shared = sharedContext({ brand, post, withInterview: false });
-  const language = ideaLanguage(post.idea, brand.language);
   const others = post.questions.filter(question => question.id !== asked.id).map(question => question.question);
-  const result = await step(context, "swap", null, STUDIO_MODELS.questions, shared, swapPrompt(language, brandStyle(brand), post.job, asked, others), swapOutputSchema, () => cannedSwap(asked));
+  const result = await step(context, "swap", null, STUDIO_MODELS.questions, shared, swapPrompt(brandStyle(brand), post.job, asked, others), swapOutputSchema, () => cannedSwap(asked));
   const item = result.output.question;
   const text = clip(item.question, 600);
   if (!text) throw new AppError("model_invalid_output", "The model returned no usable question.", 502);

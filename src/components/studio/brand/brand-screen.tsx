@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import type { BrandFact, BrandKit, Language, UpdateBrandRequest } from "../../../shared/studio";
 import { api, messageOf } from "../client";
 import { SiteStep } from "../onboarding/site-step";
@@ -37,13 +37,14 @@ export function BrandScreen({ user, initial, initialAssets }: Screen) {
   const [review, setReview] = useState(false);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const [language, setLanguage] = useState<Language>();
   const [pollError, setPollError] = useState("");
   const reading = brand.status === "analyzing";
   const failed = brand.status === "draft" || brand.status === "failed";
   const wasReading = useRef(reading);
-  const profile = brand.status === "ready" || (review && brand.status === "review");
-  const showStarter = brand.status !== "ready";
+  // Whoever watched the reading starts with a post; on every later visit this address is the profile.
+  const [arriving] = useState(initial.status !== "ready");
+  const showStarter = arriving || brand.status !== "ready";
+  const profile = brand.status === "ready" && (review || !arriving);
   const host = hostOf(brand.website);
   const sawPictures = reading && Boolean(brand.progress?.done.includes("pictures"));
 
@@ -64,7 +65,6 @@ export function BrandScreen({ user, initial, initialAssets }: Screen) {
   useEffect(() => {
     if (reading) {
       wasReading.current = true;
-      setLanguage(undefined);
       setError("");
       setReview(false);
     } else if (wasReading.current) {
@@ -75,16 +75,14 @@ export function BrandScreen({ user, initial, initialAssets }: Screen) {
   const result = failed || brand.error ? "I need a little more information" : `${brand.name} is ready`;
   useTabSignal(reading, `Reading ${host || brand.name}…`, result, result);
 
-  async function confirm() {
-    if (brand.status !== "review" || saving) return false;
+  async function changeLanguage(language: Language) {
+    if (language === brand.language) return;
     setSaving(true);
     setError("");
     try {
-      await api.updateBrand(brand.id, { confirm: true, ...(language && language !== brand.language ? { language } : {}) });
-      return true;
+      setBrand(toBrandVM((await api.updateBrand(brand.id, { language })).brand));
     } catch (failure) {
-      setError(`I couldn’t save your business. ${messageOf(failure)}`);
-      return false;
+      setError(`I couldn’t change the language. ${messageOf(failure)}`);
     } finally {
       setSaving(false);
     }
@@ -97,12 +95,12 @@ export function BrandScreen({ user, initial, initialAssets }: Screen) {
     document.getElementById("main")?.focus({ preventScroll: true });
   }
 
-  const images = brandImages(assets).filter(asset => !asset.meta.hidden).length;
-  const ideas = brand.status === "review" ? suggestions(brand) : [];
+  const images = brandImages(assets).length;
+  const ideas = brand.status === "ready" ? suggestions(brand) : [];
   return (
     <StudioShell user={user} brand={brandRef(brand)} at="brand">
       <main id="main" className={`k-main ob-main ${profile ? "ob-profile" : "butter-home ob-setup"}`} tabIndex={-1}>
-        {profile && <BrandPage brand={brand} assets={assets} onBrand={next => { setBrand(next); if (next.language !== brand.language) setLanguage(undefined); }}
+        {profile && <BrandPage brand={brand} assets={assets} onBrand={setBrand}
           onAssets={setAssets} onBack={showStarter ? () => showProfile(false) : undefined} />}
         {failed && <ReadFailed brand={brand} onBrand={setBrand} />}
         {/* Leave the composer mounted through polling, inline retries and the optional business review. */}
@@ -118,8 +116,8 @@ export function BrandScreen({ user, initial, initialAssets }: Screen) {
               <Link href="/studio/brand/new">Not your business?</Link>
             </div>
           </div>}
-          <NewPost brand={brandRef(brand)} topics={ideas} withPictures={brand.kit?.postStyle?.decisions.picturesDefault ?? true}
-            lastPlatform={null} posts={[]} empty={false} beforeStart={confirm} pending={reading || failed}
+          <NewPost brand={brandRef(brand)} topics={ideas} canLook={Boolean(host)} withPictures={brand.kit?.postStyle?.decisions.picturesDefault ?? true}
+            lastPlatform={null} posts={[]} empty={false} pending={reading || failed || saving}
             heading={reading ? <h2>Already have a post in mind?</h2> : <>
               <h1>What’s new at {brand.name}?</h1>
               <p className="ob-intro">
@@ -132,7 +130,8 @@ export function BrandScreen({ user, initial, initialAssets }: Screen) {
           {reading ? <p className="ob-hint">You can also wait for ideas. This usually takes a minute or two.</p> :
             <div className="ob-language">
               <Icon name="globe" size={18} /> Post language
-              <LanguageSelect language={language ?? brand.language} onChange={setLanguage} disabled={saving} />
+              <LanguageSelect language={brand.language} onChange={next => void changeLanguage(next)} disabled={saving} />
+              {saving && <span role="status">Translating…</span>}
             </div>}
           {error && <Problem>{error}</Problem>}
         </div>}
@@ -192,7 +191,8 @@ function BrandPage({ brand, assets, onBrand, onAssets, onBack }: ProfileProps) {
   const [toast, setToast] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const [busyImage, setBusyImage] = useState("");
+  const [busyImage, setBusyImage] = useState(false);
+  const [deleted, setDeleted] = useState<AssetVM>();
   const [reading, setReading] = useState(false);
   const [words, setWords] = useState(() => wordsOf(brand));
   const [description, setDescription] = useState(() => descriptionOf(brand));
@@ -200,7 +200,7 @@ function BrandPage({ brand, assets, onBrand, onAssets, onBack }: ProfileProps) {
   const [style, setStyle] = useState(() => styleOf(brand));
   const [language, setLanguage] = useState(brand.language);
   const host = hostOf(brand.website);
-  const clearToast = useCallback(() => setToast(""), []);
+  const clearToast = useCallback(() => { setToast(""); setDeleted(undefined); }, []);
   const wordChanges = changedWords(words, brand);
   const previous = descriptionOf(brand);
   const brief = wordChanges.brief ?? brand.brief;
@@ -274,20 +274,23 @@ function BrandPage({ brand, assets, onBrand, onAssets, onBack }: ProfileProps) {
     }
   }
 
-  async function toggleImage(asset: AssetVM) {
-    if (busyImage) return;
-    setBusyImage(asset.id);
+  async function hideImage(asset: AssetVM, hidden: boolean) {
+    setBusyImage(true);
     setError("");
     try {
-      const { asset: next } = await api.updateAsset(asset.id, { hidden: !asset.meta.hidden });
+      const { asset: next } = await api.updateAsset(asset.id, { hidden });
       onAssets(current => current.map(item => (item.id === next.id ? { ...item, meta: next.meta } : item)));
-      setToast(next.meta.hidden ? "Image hidden from new posts." : "Image available for new posts.");
+      setToast(hidden ? "Picture deleted." : "Picture restored.");
+      setDeleted(hidden ? asset : undefined);
+      return true;
     } catch (failure) {
       setError(messageOf(failure));
+      return false;
     } finally {
-      setBusyImage("");
+      setBusyImage(false);
     }
   }
+  const restore = useMemo(() => (deleted ? () => void hideImage(deleted, false) : undefined), [deleted]);
 
   const updated = new Date(brand.updatedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
   return (
@@ -318,7 +321,7 @@ function BrandPage({ brand, assets, onBrand, onAssets, onBack }: ProfileProps) {
       </Facts>
 
       <Section title="Photos and graphics" icon="picture">
-        <BrandPictures assets={assets} busyId={busyImage} onToggle={asset => void toggleImage(asset)}
+        <BrandPictures assets={assets} busy={busyImage} onDelete={asset => hideImage(asset, true)}
           add={<UploadButton tile label="Add photos" kind="photo" multiple brandId={brand.id} onError={setError}
             onUploaded={({ asset }) => { onAssets(current => [...current, asset]); setToast("Photo added."); }} />} />
       </Section>
@@ -344,7 +347,7 @@ function BrandPage({ brand, assets, onBrand, onAssets, onBack }: ProfileProps) {
           <Button small busy={saving} busyLabel="Saving…" disabled={locked || !valid} onClick={() => void save()}>Save changes</Button>
         </>}
       </div>}
-      <Toast message={toast} onDone={clearToast} />
+      <Toast message={toast} onDone={clearToast} undo={restore} />
     </>
   );
 }

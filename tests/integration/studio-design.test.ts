@@ -153,16 +153,6 @@ test("a post made with the templates still opens, redraws from its plan and expo
   assert.equal((await slides.exportPost(viewer, postId, { format: "png" })).contentType, "image/png");
 });
 
-test("a brand stored with a language that is no longer offered reads as English and keeps its row", async () => {
-  const viewer = await owner();
-  const brand = await store.createBrand(viewer.id, { name: "Old brand", website: "", language: "en", examples: [] });
-  await db.pool.query("UPDATE studio_brand SET language='ru' WHERE id=$1", [brand.id]);
-  assert.equal((await store.requireBrand(viewer.id, brand.id)).language, "en");
-  await store.updateBrand(viewer.id, brand.id, { name: "Renamed" });
-  const { rows: [row] } = await db.pool.query("SELECT language FROM studio_brand WHERE id=$1", [brand.id]);
-  assert.equal(row.language, "ru");
-});
-
 // ---------- Live calls against a stubbed provider ----------
 
 function streamed(output: unknown) {

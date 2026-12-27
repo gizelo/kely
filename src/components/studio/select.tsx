@@ -32,7 +32,7 @@ export function Popover({ label, trigger, children, className = "", disabled, al
       if (event.target instanceof Node && !box.contains(event.target) && !button.contains(event.target)) setOpen(false);
     }
     place();
-    (box.querySelector<HTMLElement>('[aria-selected="true"]') ?? items()[0])?.focus({ preventScroll: true });
+    (box.querySelector<HTMLElement>("input,[aria-selected=\"true\"]") ?? items()[0])?.focus({ preventScroll: true });
     document.addEventListener("pointerdown", dismiss);
     document.addEventListener("focusin", dismiss);
     window.addEventListener("resize", place);
@@ -47,6 +47,7 @@ export function Popover({ label, trigger, children, className = "", disabled, al
   return <div className={`k-pop ${className}`} onKeyDown={event => {
     if (event.key === "Escape" && open) { event.preventDefault(); event.stopPropagation(); close(); return; }
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    if (event.target instanceof HTMLInputElement && ["Home", "End"].includes(event.key)) return;
     event.preventDefault();
     if (!open) return setOpen(true);
     const all = items();
@@ -62,17 +63,21 @@ export function Popover({ label, trigger, children, className = "", disabled, al
   </div>;
 }
 
-export function Select({ label, value, options, onChange, disabled, className = "", name }: {
-  label: string; value: string; options: readonly { value: string; label: string; icon?: IconName }[];
+export function Select({ label, value, options, onChange, disabled, className = "", name, search }: {
+  search?: string; label: string; value: string; options: readonly { value: string; label: string; icon?: IconName }[];
   onChange: (value: string) => void; disabled?: boolean; className?: string; name?: string;
 }) {
   const current = options.find(option => option.value === value);
+  const [sought, setSought] = useState("");
+  const shown = sought.trim() ? options.filter(option => option.label.toLowerCase().includes(sought.trim().toLowerCase())) : options;
   return <>
     {name && <input type="hidden" name={name} value={value} disabled={disabled} />}
-    <Popover label={`${label}: ${current?.label ?? value}`} listbox disabled={disabled} className={`k-choice ${className}`}
+    <Popover label={`${label}: ${current?.label ?? value}`} listbox={!search} disabled={disabled} className={`k-choice ${className}`}
       trigger={<>{current?.icon && <Icon name={current.icon} size={19} />}<span>{current?.label ?? value}</span><Icon name="down" size={16} /></>}>
-      {options.map(option => <button key={option.value} type="button" role="option" aria-selected={value === option.value}
-        onClick={() => onChange(option.value)}>
+      {search && <input type="search" className="k-pop-search" aria-label={search} placeholder={search} value={sought} onChange={event => setSought(event.target.value)} />}
+      {search && !shown.length && <p>Nothing found.</p>}
+      {shown.map(option => <button key={option.value} type="button" {...(search ? { "aria-pressed": value === option.value } : { role: "option", "aria-selected": value === option.value })}
+        onClick={() => { setSought(""); onChange(option.value); }}>
         {option.icon && <Icon name={option.icon} size={19} />}<span>{option.label}</span>
         {value === option.value && <Icon name="check" size={17} />}
       </button>)}
