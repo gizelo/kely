@@ -1,7 +1,7 @@
 import { brandStyle, gapsIn, isDesign, MAX_VERSIONS, unansweredRequired, type AnotherVersionRequest, type AnswersRequest, type Brand, type ChooseRequest, type CreatePostRequest, type GenerateRequest, type PostResponse, type PostStatus, type QuestionsRequest, type TextRequest, type UpdatePostRequest } from "../../../shared/studio";
 import { AppError } from "../../errors";
 import { failPostStep, logFailure, newRunId, runPostStepInBackground, startableFrom, startProgress, type StudioUser } from "../background";
-import { addVariant, appendEvent, createPost, getVariant, lastPlatform, listAssets, StaleRun, listVariants, postView, replaceVariants, requireBrand, requirePost, slideChangesLeft, updatePost, type NewVariant } from "../store";
+import { addVariant, appendEvent, createPost, getVariant, lastPlatform, listAssets, StaleRun, listVariants, postView, refuseTrialRedo, replaceVariants, requireBrand, requirePost, slideChangesLeft, updatePost, type NewVariant } from "../store";
 import { assertRedesignLeft } from "../visual/design-run";
 import { renderSlides } from "../visual/handlers";
 import { knownQuestionIds } from "./canned";
@@ -111,6 +111,7 @@ export async function generateVariants(user: StudioUser, postId: string, _input:
   if (missing.length) throw new AppError("answers_required", `Answer ${missing.length === 1 ? "the last question" : `all ${post.questions.filter(question => question.required).length} questions`} first; a sentence or two is enough.`, 409);
   await assertRedesignLeft(user.id, postId);
   const previous = await listVariants(user.id, postId);
+  refuseTrialRedo(previous.length > 0 && post.status !== "failed");
   const runId = newRunId();
   const progress = startProgress("generate");
   await updatePost(user.id, postId, { status: "generating", runId, error: null, chosenVariantId: null, finalText: null, slides: null, progress }, from);
@@ -163,6 +164,7 @@ async function orKeepVersions<T>(user: StudioUser, postId: string, runId: string
 export async function addVersion(user: StudioUser, postId: string, input: AnotherVersionRequest = {}): Promise<PostResponse> {
   const post = await requirePost(user.id, postId);
   const from = startableFrom(post, ["variants_ready"], "generate");
+  refuseTrialRedo(true);
   if (post.chosenVariantId) throw new AppError("invalid_state", "A version is already chosen; write the post again instead.", 409);
   const existing = await listVariants(user.id, postId);
   if (existing.length === 0) throw new AppError("invalid_state", "Write the post before asking for another version.", 409);
@@ -200,6 +202,7 @@ export async function chooseVariant(user: StudioUser, postId: string, input: Cho
     return { post: await postView(user.id, postId) };
   }
   const from = startableFrom(post, ["variants_ready", "text_final", "ready"], "render");
+  refuseTrialRedo(Boolean(post.slides?.assetIds.length));
   await assertRedesignLeft(user.id, postId);
   await updatePost(user.id, postId, { chosenVariantId: variant.id, finalText: variant.text, slides: null, error: null, status: "text_final", ...(input.withPictures !== undefined ? { withPictures: input.withPictures } : {}) }, from);
   await appendEvent(user.id, {
@@ -222,6 +225,7 @@ export async function updateFinalText(user: StudioUser, postId: string, input: T
   const redraw = input.redraw === true && gapsIn(input.text).length === 0 && (await slideChangesLeft(user.id, postId)).redesigns > 0;
   const kept = isDesign(post.slides) ? post.slides : null;
   const drawn = Boolean(kept?.assetIds.length);
+  refuseTrialRedo(redraw && drawn);
   await updatePost(user.id, postId, { finalText: input.text, slides: redraw && post.slides ? { ...post.slides, stale: true } : kept, error: null, status: !redraw && drawn ? "ready" : "text_final" }, from);
   await appendEvent(user.id, {
     postId, type: "text_edited",

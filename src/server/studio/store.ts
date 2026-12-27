@@ -146,10 +146,10 @@ function postFromRow(row: Row): Post {
   });
 }
 
-/** Refuses a post past the free allowance. The lock keeps two parallel requests from both taking the last one. */
-async function assertTrialPost(client: PoolClient, ownerId: string) {
-  await client.query("SELECT pg_advisory_xact_lock(hashtextextended('studio_trial_post:' || $1, 0))", [ownerId]);
-  if ((await trialLeft(ownerId, client))?.postsLeft === 0) throw trialExhausted();
+/** Refuses work past the free allowance. The lock keeps two parallel requests from both taking the last of it. */
+async function assertTrial(client: PoolClient, ownerId: string, kind: keyof Trial) {
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended('studio_trial:' || $1, 0))", [ownerId]);
+  if ((await trialLeft(ownerId, client))?.[kind] === 0) throw trialExhausted();
 }
 
 export type NewPost = { brandId: string; platform: Platform; job: PostJob; jobInferred?: boolean; idea: string; withPictures?: boolean };
@@ -157,7 +157,7 @@ export type NewPost = { brandId: string; platform: Platform; job: PostJob; jobIn
 export async function createPost(ownerId: string, input: NewPost): Promise<Post> {
   await requireBrand(ownerId, input.brandId);
   return transaction(async client => {
-    if (studioTrialEnabled()) await assertTrialPost(client, ownerId);
+    if (studioTrialEnabled()) await assertTrial(client, ownerId, "postsLeft");
     const { rows: [row] } = await client.query(
       "INSERT INTO studio_post(id,owner_id,brand_id,platform,job,job_inferred,idea,with_pictures) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *",
       [randomUUID(), ownerId, input.brandId, input.platform, input.job, input.jobInferred ?? false, input.idea, input.withPictures ?? true],
@@ -226,10 +226,10 @@ const postColumnNames = { chosenVariantId: "chosen_variant_id", finalText: "fina
  * Applies the patch only while the post is in one of `from` and, for a background step, still belongs to `runId`.
  * Otherwise throws invalid_state, StaleRun for a superseded run, or not_found for another owner's row.
  */
-export async function updatePost(ownerId: string, postId: string, patch: PostPatch, from?: readonly PostStatus[], runId?: string): Promise<Post> {
+export async function updatePost(ownerId: string, postId: string, patch: PostPatch, from?: readonly PostStatus[], runId?: string, client: Queryable = pool): Promise<Post> {
   const { sets, values } = assignments(patch, postColumns, postColumnNames);
   const guard = guards(values, from, runId);
-  const { rows: [row] } = await pool.query(
+  const { rows: [row] } = await client.query(
     `UPDATE studio_post SET ${[...sets, "updated_at=now()"].join(",")} WHERE id=$1 AND owner_id=$2${guard.sql} RETURNING *`,
     [postId, ownerId, ...values, ...guard.params],
   );
@@ -506,23 +506,52 @@ type Surface = { finalText: string } | { slides: SlideDesign };
 /** `before` and `after` are absent when Kely only answered, for example with a question. */
 type StoredChange = { request: string; result: string; assetId?: string; before?: Surface; after?: { finalText: string } | { assetIds: string[] } };
 
-/** Records a request, the reply and, when something changed, what undo needs. */
-export const recordChange = (ownerId: string, postId: string, change: StoredChange) => appendEvent(ownerId, { postId, type: "post_changed", payload: change });
+/** Records a request and a reply that changed nothing. */
+export const recordReply = (ownerId: string, postId: string, change: Pick<StoredChange, "request" | "result">) => appendEvent(ownerId, { postId, type: "post_changed", payload: change });
+
+async function lockPost(client: PoolClient, ownerId: string, postId: string): Promise<Post> {
+  const { rows: [row] } = await client.query("SELECT * FROM studio_post WHERE id=$1 AND owner_id=$2 FOR UPDATE", [postId, ownerId]);
+  if (!row) throw new AppError("not_found", "That item does not exist.", 404);
+  return postFromRow(row);
+}
+
+const sameSurface = (post: Pick<Post, "finalText" | "slides">, surface: Surface) => ("finalText" in surface ? surface.finalText === post.finalText : sameList(surface.slides.assetIds, post.slides?.assetIds ?? []));
+
+/** Stores a change together with its reply and what undo needs, unless the post no longer shows what the change was made from. */
+export async function applyChange(ownerId: string, postId: string, patch: PostPatch, change: Required<Pick<StoredChange, "before" | "after">> & StoredChange, from: readonly PostStatus[], runId?: string): Promise<void> {
+  await transaction(async client => {
+    if (studioTrialEnabled()) await assertTrial(client, ownerId, "editsLeft");
+    if (!sameSurface(await lockPost(client, ownerId, postId), change.before)) throw new AppError("post_changed", "This post changed while I was working. Check it and ask again.", 409);
+    await updatePost(ownerId, postId, patch, from, runId, client);
+    await appendEvent(ownerId, { postId, type: "post_changed", payload: change }, client);
+  });
+}
+
+export async function undoLatestChange(ownerId: string, postId: string): Promise<void> {
+  await transaction(async client => {
+    const { undo } = await postChanges(ownerId, await lockPost(client, ownerId, postId), client);
+    if (!undo) throw new AppError("nothing_to_undo", "There is no change to take back.", 409);
+    const { rows: [{ before }] } = await client.query<{ before: Surface }>("SELECT payload->'before' AS before FROM studio_event WHERE id=$1 AND owner_id=$2", [undo, ownerId]);
+    await updatePost(ownerId, postId, before, ["ready"], undefined, client);
+    await appendEvent(ownerId, { postId, type: "post_change_undone", payload: { changeId: undo } }, client);
+  });
+}
 
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((value, index) => value === b[index]);
 
-/** The post's changes in order, and the latest one that can be taken back: nothing later has touched what it changed. */
-export async function postChanges(ownerId: string, post: Pick<Post, "id" | "status" | "finalText" | "slides">): Promise<{ changes: PostChange[]; undo: { eventId: string; before: Surface } | null }> {
-  const { rows } = await pool.query<{ id: string; type: string; payload: StoredChange & { changeId?: string } }>(
-    "SELECT id, type, payload FROM studio_event WHERE owner_id=$1 AND post_id=$2 AND type IN ('post_changed','post_change_undone') ORDER BY created_at, id", [ownerId, post.id]);
+/** The post's changes in order, and the event of the latest one that can be taken back: nothing later has touched what it changed. */
+export async function postChanges(ownerId: string, post: Pick<Post, "id" | "status" | "finalText" | "slides">, client: Queryable = pool): Promise<{ changes: PostChange[]; undo: string | null }> {
+  // `before` holds whole designs, and this runs on every poll.
+  const { rows } = await client.query<{ id: string; type: string; payload: Omit<StoredChange, "before"> & { changeId?: string } }>(
+    "SELECT id, type, payload - 'before' AS payload FROM studio_event WHERE owner_id=$1 AND post_id=$2 AND type IN ('post_changed','post_change_undone') ORDER BY created_at, id", [ownerId, post.id]);
   const undone = new Set(rows.flatMap(row => row.payload.changeId ?? []));
   const made = rows.filter(row => row.type === "post_changed");
-  const last = made.findLast(row => row.payload.before && !undone.has(row.id));
+  const last = made.findLast(row => row.payload.after && !undone.has(row.id));
   const after = last?.payload.after;
   const untouched = post.status === "ready" && after !== undefined && ("finalText" in after ? after.finalText === post.finalText : sameList(after.assetIds, post.slides?.assetIds ?? []));
   return {
     changes: made.map(({ id, payload: { request, result, assetId } }) => ({ request, result, ...(assetId ? { assetId } : {}), ...(undone.has(id) ? { undone: true } : {}) })),
-    undo: last && untouched ? { eventId: last.id, before: last.payload.before! } : null,
+    undo: last && untouched ? last.id : null,
   };
 }
 
@@ -545,6 +574,11 @@ export async function trialLeft(ownerId: string, client: Queryable = pool): Prom
 
 export async function assertTrialEdit(ownerId: string) {
   if ((await trialLeft(ownerId))?.editsLeft === 0) throw trialExhausted();
+}
+
+/** The allowance covers one version and one design of a post, then changes by request. A failed step can still be started again. */
+export function refuseTrialRedo(done: boolean) {
+  if (done && studioTrialEnabled()) throw trialExhausted();
 }
 
 // ---------- Views ----------

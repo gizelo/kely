@@ -7,10 +7,13 @@ import { GrowingText, IconButton, Problem } from "../ui";
 
 export type SendMessage = (message: string, upload?: () => Promise<string>) => Promise<boolean>;
 
-/** An upload starts only on Send. A later request failure keeps its asset ID for a retry without a second upload. */
-export function Composer({ postId, busy, onSend, label, action, limit, draft, setDraft, hint, allowPhoto = true }: {
+/**
+ * An upload starts only on Send. A later request failure keeps its asset ID for a retry without a second upload.
+ * `lead` is the start of a sentence the owner finishes; `sent` hides what is already shown in the conversation.
+ */
+export function Composer({ postId, busy, onSend, label, action, limit, draft, setDraft, hint, lead, sent = false, allowPhoto = true }: {
   postId: string; busy: boolean; onSend: SendMessage; label: string; action: string;
-  limit: number; draft: string; setDraft: (value: string) => void; hint?: ReactNode; allowPhoto?: boolean;
+  limit: number; draft: string; setDraft: (value: string) => void; hint?: ReactNode; lead?: string; sent?: boolean; allowPhoto?: boolean;
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState("");
@@ -35,6 +38,13 @@ export function Composer({ postId, busy, onSend, label, action, limit, draft, se
     setFile(next);
   }
 
+  function unpick() {
+    // Once uploaded it belongs to the post, where it would take a place and could reach a later design.
+    if (uploaded.current) void api.hidePostImage(postId, uploaded.current).catch(() => undefined);
+    uploaded.current = null;
+    setFile(null);
+  }
+
   const empty = !draft.trim() && !file;
   async function send() {
     if (busy || empty) return;
@@ -56,17 +66,18 @@ export function Composer({ postId, busy, onSend, label, action, limit, draft, se
       {error && <Problem small>{error}</Problem>}
       <form className="post-field" onSubmit={event => { event.preventDefault(); void send(); }}
         onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); pick(event.dataTransfer.files[0]); }}>
-        {file && <div className="post-attachment">
+        {lead && <p className="post-lead" id="post-lead">{lead}…</p>}
+        {file && !sent && <div className="post-attachment">
           {preview && <img src={preview} alt="Attached photo" />}
           <span>{file.name}</span>
-          <IconButton label="Remove photo" icon="x" disabled={busy} onClick={() => { setFile(null); uploaded.current = null; }} />
+          <IconButton label="Remove photo" icon="x" disabled={busy} onClick={unpick} />
         </div>}
         <div>
           {allowPhoto && <>
             <input ref={input} hidden type="file" accept={PHOTO_TYPES} onChange={event => { pick(event.target.files?.[0]); event.target.value = ""; }} />
             <IconButton icon="plus" label="Add a photo" disabled={busy} onClick={() => input.current?.click()} />
           </>}
-          <GrowingText placeholder={label + "…"} aria-label={label} value={draft} maxLength={limit} readOnly={busy}
+          <GrowingText placeholder={lead ? "Finish the sentence…" : `${label}…`} aria-label={label} aria-describedby={lead ? "post-lead" : undefined} value={sent ? "" : draft} maxLength={limit} readOnly={busy}
             onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); pick(event.clipboardData.files[0]); } }}
             onChange={event => { setDraft(event.target.value); setError(""); }}
             onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />

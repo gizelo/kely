@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { Problem } from "../ui";
-import type { PostVM } from "../view";
+import { finishedSentence, type PostVM } from "../view";
 import type { PostStageProps } from "./post-screen";
 
 /** A request on its way: its words come from the field, its photo from the post once it is uploaded. */
@@ -26,7 +26,7 @@ function History({ post, pending }: { post: PostVM; pending?: PendingRequest | n
         return answer && !answer.skipped && answer.answer ? (
           <Fragment key={question.id}>
             <p>{question.question}</p>
-            <p className="post-bubble">{answer.answer}</p>
+            <p className="post-bubble">{finishedSentence(question, answer.answer)}</p>
           </Fragment>
         ) : null;
       })}

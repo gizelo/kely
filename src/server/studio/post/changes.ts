@@ -2,13 +2,11 @@ import { gapsIn, MAX_CAPTION_WORD_EDITS, type PostResponse, type ReviseCaptionRe
 import { AppError } from "../../errors";
 import type { StudioUser } from "../background";
 import { STUDIO_MODELS } from "../openai";
-import { appendEvent, assertTrialEdit, captionEditsLeft, postChanges, postView, recordChange, requireBrand, requirePost, updatePost } from "../store";
+import { appendEvent, applyChange, assertTrialEdit, captionEditsLeft, postView, recordReply, requireBrand, requirePost, undoLatestChange } from "../store";
 import { cannedCaption } from "./canned";
 import { sharedContext } from "./material";
 import { clip, step } from "./pipeline";
 import { captionChangeOutputSchema, captionChangePrompt, composeDeveloper } from "./prompts";
-
-const changedMeanwhile = () => new AppError("post_changed", "This post changed while I was working. Check it and ask again.", 409);
 
 /**
  * POST /api/studio/posts/:id/revise-caption. Runs inside the request and leaves the slides alone. When the change needs
@@ -28,21 +26,17 @@ export async function reviseCaption(user: StudioUser, postId: string, { request 
   const caption = clip(output.caption, 10_000);
   const question = clip(output.question, 300) || (gapsIn(caption)[0]?.ask ?? "");
   if (question) {
-    await recordChange(user.id, postId, { request, result: question });
+    await recordReply(user.id, postId, { request, result: question });
     return { post: await postView(user.id, postId) };
   }
   if (!caption || caption === before) throw new AppError("nothing_changed", "I found nothing to change in the caption for this request. Try saying it another way.", 422);
-  if ((await requirePost(user.id, postId)).finalText !== before) throw changedMeanwhile();
-  await updatePost(user.id, postId, { finalText: caption, ...(canned ? { canned } : {}) }, ["ready"]);
-  await recordChange(user.id, postId, { request, result: "I changed the caption. The slides are as they were.", before: { finalText: before }, after: { finalText: caption } });
+  await applyChange(user.id, postId, { finalText: caption, ...(canned ? { canned } : {}) },
+    { request, result: "I changed the caption. The slides are as they were.", before: { finalText: before }, after: { finalText: caption } }, ["ready"]);
   return { post: await postView(user.id, postId) };
 }
 
 /** POST /api/studio/posts/:id/undo. Puts back what the latest change replaced; asking again takes back the one before it. */
 export async function undoChange(user: StudioUser, postId: string): Promise<PostResponse> {
-  const { undo } = await postChanges(user.id, await requirePost(user.id, postId));
-  if (!undo) throw new AppError("nothing_to_undo", "There is no change to take back.", 409);
-  await updatePost(user.id, postId, undo.before, ["ready"]);
-  await appendEvent(user.id, { postId, type: "post_change_undone", payload: { changeId: undo.eventId } });
+  await undoLatestChange(user.id, postId);
   return { post: await postView(user.id, postId) };
 }

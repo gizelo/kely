@@ -42,6 +42,7 @@
 .post-field { padding: 8px; border: 1px solid #ddd2c7; border-radius: 32px; background: white; box-shadow: 0 5px 16px #58321408; }
 .post-field:focus-within { border-color: #ab8124; box-shadow: 0 0 0 3px #ffe67b42; }
 .post-field > div:last-child { display: flex; align-items: flex-end; gap: 6px; }
+.post-lead { padding: 6px 14px 0; font-weight: 600; line-height: 1.4; }
 .post-field textarea { flex: 1; min-width: 0; min-height: 44px; max-height: 24dvh; padding: 10px 6px; border: 0; outline: 0; background: none; resize: none; field-sizing: content; font-size: 16px; line-height: 24px; }
 .post-field textarea:first-child { padding-left: 14px; }
 .post-field textarea::placeholder { color: #75695f; }

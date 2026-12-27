@@ -27,7 +27,7 @@ export function Questions({ post, brand, update, question }: PostStageProps & { 
   const reply: SendMessage = (text, upload) => submit([{ questionId: question.id, answer: text, ...(text ? {} : { skipped: true }) }], upload);
   const skip = (items: Question[]) => submit(items.map(item => ({ questionId: item.id, answer: "", skipped: true })));
   const composer = <Composer postId={post.id} busy={update.busy} label="Reply to Kely" action={last ? "Write the post" : "Next"}
-    limit={3000} onSend={reply} draft={draft} setDraft={setDraft} allowPhoto={post.withPictures && !question.required} />;
+    limit={3000} onSend={reply} lead={question.opening} draft={draft} setDraft={setDraft} allowPhoto={post.withPictures && !question.required} />;
 
   return (
     <Workspace post={post} update={update} composer={composer} preview={<Materials post={post} brand={brand} />}>

@@ -124,6 +124,8 @@ test("the free allowance is one post and two changes; the waitlist takes a regis
     await changes.reviseCaption(viewer, post.id, { request: "second" });
     await assert.rejects(changes.reviseCaption(viewer, post.id, { request: "third" }), codeIs("trial_exhausted"));
     await assert.rejects(design.reviseSlidesInWords(viewer, post.id, { request: "third" }), codeIs("trial_exhausted"));
+    await assert.rejects(slides.renderSlides(viewer, post.id, { replan: true }), codeIs("trial_exhausted"));
+    await assert.rejects(posts.generateVariants(viewer, post.id, {}), codeIs("trial_exhausted"));
     assert.equal((await changes.undoChange(viewer, post.id)).post.trial?.editsLeft, 0);
 
     await membership.requestMembership(viewer);

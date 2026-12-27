@@ -4,7 +4,7 @@ import { AppError } from "../../errors";
 import { heartbeat, logFailure, newRunId, reportStage, runPostStepInBackground, startableFrom, startProgress, type StudioUser } from "../background";
 import { sitePage } from "../brand/look";
 import { studioLive } from "../env";
-import { appendEvent, assertAssetRoom, assertTrialEdit, createAssets, getAsset, lastDrawnSlides, listAssets, postView, readAssetBytes, recordChange, requireBrand, requirePost, slideChangesLeft, StaleRun, updatePost } from "../store";
+import { appendEvent, applyChange, assertAssetRoom, assertTrialEdit, createAssets, getAsset, lastDrawnSlides, listAssets, postView, readAssetBytes, refuseTrialRedo, requireBrand, requirePost, slideChangesLeft, StaleRun, updatePost } from "../store";
 import { changeSlides, chooseDesignImages, EXTENSIONS, designSlides, reviseSlides, type BrandLook, type Designed, type DesignBrief, type DesignImage, type DesignImageChoice } from "./design";
 import { renderDesign, SLIDE_HEIGHT, SLIDE_WIDTH, type DesignRender } from "./renderer";
 import { withSlideTexts } from "./sanitize";
@@ -76,14 +76,16 @@ async function draw(design: SlideDesign, images: DesignImage[]): Promise<DesignR
 
 const keep = (run: Run, slides: SlideDesign, canned: boolean) => updatePost(run.ownerId, run.post.id, { slides, ...(canned ? { canned } : {}) }, ["rendering"], run.runId);
 
-async function finish(run: Run, design: SlideDesign, render: DesignRender, reason: string, canned: boolean, revised?: boolean) {
+async function finish(run: Run, design: SlideDesign, render: DesignRender, reason: string, canned: boolean, revised?: boolean, change?: { request: string; result: string; assetId?: string; before: { slides: SlideDesign } }) {
   const { ownerId, post, runId } = run;
   const label = run.post.canned || canned ? { canned: true } : {};
   const stored = await createAssets(ownerId, render.pngs.map((bytes, index) => ({ postId: post.id, kind: "slide" as const, contentType: "image/png" as const, bytes, meta: { index, width: SLIDE_WIDTH, height: SLIDE_HEIGHT, ...label } })));
   const { todo: _todo, stale: _stale, problem: _problem, ...finished } = design;
-  await updatePost(ownerId, post.id, { slides: { ...finished, assetIds: stored.map(asset => asset.id), checks: render.checks }, canned: post.canned || canned, status: "ready", progress: null }, ["rendering"], runId);
+  const assetIds = stored.map(asset => asset.id);
+  const patch = { slides: { ...finished, assetIds, checks: render.checks }, canned: post.canned || canned, status: "ready" as const, progress: null };
+  if (change) await applyChange(ownerId, post.id, patch, { ...change, after: { assetIds } }, ["rendering"], runId);
+  else await updatePost(ownerId, post.id, patch, ["rendering"], runId);
   await appendEvent(ownerId, { postId: post.id, type: "slides_rendered", payload: { reason, count: design.slides.length, milliseconds: render.milliseconds, errors: errorsIn(render), canned: post.canned || canned, ...(revised === undefined ? {} : { revised }) } });
-  return stored.map(asset => asset.id);
 }
 
 /**
@@ -183,6 +185,7 @@ export async function renderDesignSlides(user: StudioUser, post: Post, input: Re
   const current = post.slides;
   if (input.replan || !isDesign(current) || current.stale) {
     if (gapsIn(post.finalText ?? "").length) throw new AppError("gaps_left", "Fill in or leave out the gaps in the text first, then Kely draws the slides.", 409);
+    refuseTrialRedo(Boolean(current?.assetIds.length));
     await assertRedesignLeft(user.id, post.id);
     return startRun(user, post, { reuse: false }, designAgain);
   }
@@ -236,14 +239,16 @@ export async function reviseSlidesInWords(user: StudioUser, postId: string, inpu
     // Shared CSS can change other slides even when their markup is the same, so the drawn slides are compared before
     // any of it is stored.
     const render = await draw(next, images);
-    if (slide !== undefined && render.pngs.some((png, index) => index !== slide && !png.equals(pngs[index]))) throw new AppError("scope_mismatch", "The change affected other slides. Try a more specific request.", 422);
-    if (render.pngs.length === pngs.length && render.pngs.every((png, index) => png.equals(pngs[index]))) throw new AppError("nothing_changed", "Nothing on the slides looks different after that. Try saying it another way.", 422);
-    const assetIds = await finish(run, next, render, "words", changed.canned);
+    const spills = (drawn: Buffer[]) => slide !== undefined && render.pngs.some((png, index) => index !== slide && !png.equals(drawn[index]));
+    // A newer browser or font draws the same markup differently, so a difference counts only against a fresh drawing.
+    const baseline = spills(pngs) ? (await draw(design, images)).pngs : pngs;
+    if (spills(baseline)) throw new AppError("scope_mismatch", "The change affected other slides. Try a more specific request.", 422);
+    if (render.pngs.length === baseline.length && render.pngs.every((png, index) => png.equals(baseline[index]))) throw new AppError("nothing_changed", "Nothing on the slides looks different after that. Try saying it another way.", 422);
     const { problem: _problem, ...clean } = before;
     const where = slide === undefined ? "the slides" : `slide ${slide + 1}`;
-    await recordChange(user.id, postId, {
+    await finish(run, next, render, "words", changed.canned, undefined, {
       request: request.replace(/^On slide [1-6] only: |^On every slide: /u, ""), result: photo ? `I put your photo on ${where}.` : `I changed ${where}.`,
-      ...(photo ? { assetId: photo.id } : {}), before: { slides: clean }, after: { assetIds },
+      ...(photo ? { assetId: photo.id } : {}), before: { slides: clean },
     });
   });
 }
