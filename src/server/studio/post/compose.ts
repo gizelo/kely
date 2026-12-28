@@ -1,4 +1,3 @@
-import type { z } from "zod";
 import { brandStyle, type Angle, type Variant, type VersionWish } from "../../../shared/studio";
 import { AppError } from "../../errors";
 import { logFailure, reportStage } from "../background";
@@ -7,11 +6,10 @@ import { StaleRun, type NewVariant } from "../store";
 import { cannedCritique, cannedPost } from "./canned";
 import { materialItems, sharedContext, type MaterialItem } from "./material";
 import { clip, LENGTH_TOLERANCE, rewriteSpans, step, toDraft, toSpans, withStyleSpans, type Context } from "./pipeline";
-import { anotherPrompt, composeDeveloper, composeOutputSchema, composePrompt, critiqueOutputSchema, critiquePrompt, type Prompt } from "./prompts";
-import { applySpans, keepingLength, withoutGaps } from "./spans";
+import { anotherPrompt, composeDeveloper, composePrompt, critiqueOutputSchema, critiquePrompt, textOutputSchema, type Composed, type Prompt } from "./prompts";
+import { applySpans, withoutGaps } from "./spans";
 import { lengthRange, wordCount } from "./style";
 
-type Composed = z.output<typeof composeOutputSchema>;
 /** `angles` is everything to store on the post: the directions written so far and those still open. */
 export type WrittenPost = { angles: Angle[]; variant: NewVariant; canned: boolean };
 
@@ -50,22 +48,25 @@ async function compose(context: Context, id: string, number: number, promptFor: 
   const range = lengthRange(style, post.platform);
   const floor = Math.round(range[0] * LENGTH_TOLERANCE);
 
-  const composed = await step(context, "write", id, STUDIO_MODELS.compose, shared, promptFor(writer), composeOutputSchema, () => cannedPost(items, number, !talk));
-  const draft = toDraft(composed.output);
+  const composed = await step(context, "write", id, STUDIO_MODELS.compose, shared, promptFor(writer), textOutputSchema, () => ({ written: cannedPost(items, number, !talk), fixes: [] }));
+  const { written } = composed.output;
+  if (!written) throw new AppError("model_invalid_output", "The model returned no post.", 502);
+  const draft = toDraft(written);
   reportStage("check");
 
-  const critique = await step(context, "critique", id, STUDIO_MODELS.critique, shared, critiquePrompt(id, draft.post), critiqueOutputSchema, () => cannedCritique(draft.post));
-  const flagged = keepingLength(draft.post, toSpans(critique.output, draft.post), floor);
-  const first = await rewriteSpans(context, shared, writer, id, draft.post, withStyleSpans(flagged, draft.post, style, brand.language));
+  const critique = await step(context, "critique", id, STUDIO_MODELS.critique, shared, critiquePrompt(id, draft.post, written.point), critiqueOutputSchema, () => cannedCritique(draft.post));
+  const first = await rewriteSpans(context, shared, writer, id, draft.post, withStyleSpans(toSpans(critique.output, draft.post), draft.post, style, brand.language));
   const applied = applySpans(draft.post, first.spans);
   let text = applied.text || draft.post;
   let spans = applied.spans;
   let canned = composed.canned || critique.canned || first.canned;
 
-  // A replacement can bring the first person back in; one more pass on what is left, so a company post never says "I".
-  const left = withStyleSpans([], text, style, brand.language).map((span, index) => ({ ...span, id: `S${spans.length + index + 1}` }));
-  if (left.length && spans.length + left.length <= 40) {
-    // The facts are checked by now, so a failure here keeps the paid post instead of losing it over wording.
+  // A replacement can bring the first person back in, and a claim can be left without a usable fix; one more pass on what is left.
+  const unsettled = spans.filter(span => span.type === "unsupported" && span.replacement === null && text.includes(span.text));
+  const last = Math.max(0, ...spans.map(span => Number(span.id.slice(1))));
+  const left = withStyleSpans(unsettled, text, style, brand.language).map((span, index) => ({ ...span, id: `S${last + index + 1}` }));
+  if (left.length && last + left.length <= 99 && spans.length + left.length <= 40) {
+    // A failure here keeps the paid post instead of losing it over a few words; the open flags stay on the version.
     const second = await rewriteSpans(context, shared, writer, id, text, left).catch((error: unknown) => {
       if (error instanceof StaleRun) throw error;
       logFailure("fixing the style once more", { step: "generate", postId: post.id }, error);
@@ -74,7 +75,7 @@ async function compose(context: Context, id: string, number: number, promptFor: 
     if (second) {
       const again = applySpans(text, second.spans);
       text = again.text || text;
-      spans = [...spans, ...again.spans];
+      spans = [...spans.filter(span => !unsettled.includes(span)), ...again.spans];
       canned ||= second.canned;
     }
   }
@@ -84,13 +85,13 @@ async function compose(context: Context, id: string, number: number, promptFor: 
   const short = words < floor && wish !== "shorter"
     ? { length_note: `${words} words, below the ${range[0]} to ${range[1]} your brand asks for: Kely kept it shorter rather than add filler.` }
     : {};
-  const angle = toAngle(id, composed.output.point, text.split("\n")[0], restsOn(draft.used_refs, items), composed.output);
+  const angle = toAngle(id, written.point, text.split("\n")[0], restsOn(draft.used_refs, items), written);
   const variant: NewVariant = { angle, draft: { ...draft, ...short }, spans, text, canned };
-  return { output: composed.output, items, variant, canned };
+  return { output: written, items, variant, canned };
 }
 
 export async function writePost(context: Context): Promise<WrittenPost> {
-  const { output, items, variant, canned } = await compose(context, "A1", 1, composePrompt);
+  const { output, items, variant, canned } = await compose(context, "A1", 1, writer => composePrompt(writer, Boolean(context.talk)));
   return { angles: [variant.angle, ...openDirections(output, items, 1)], variant, canned };
 }
 

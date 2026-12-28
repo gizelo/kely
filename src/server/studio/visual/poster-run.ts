@@ -5,7 +5,7 @@ import { sitePage } from "../brand/look";
 import { isBudgetStop } from "../spend";
 import { assertAssetRoom, createAssets, lastDrawnSlides, listAssets, readAssetBytes, StaleRun, type NewAsset } from "../store";
 import { chooseDesignImages, type BrandLook } from "./design";
-import { asSlide, layPhoto, pasteChange, photoArea, placeLogo, withoutPhoto } from "./poster-pixels";
+import { asSlide, layPhoto, paintedUnder, pasteChange, photoArea, photoLayout, placeLogo, withoutPhoto } from "./poster-pixels";
 import { asReference, compareProduct, KEEP_TRUE, paintEdit, paintSlide, planPoster, readPoster, type LineEdit, type OfferedPicture, type PosterPlan, type ProductCheck, type Reference } from "./poster";
 import { compareWords, plainLine, type PosterReading, type ReadLine } from "./poster-words";
 import { SLIDE_HEIGHT, SLIDE_WIDTH } from "./renderer";
@@ -106,20 +106,23 @@ async function paintChecked(job: Job, slide: PosterSlide, { look, index, total, 
   const printed = printedPhoto(job, slide);
   const area = printed ? await photoArea(printed) : undefined;
   const fixed: Reference[] = [
-    ...(from ? [{ bytes: printed ? await withoutPhoto(from.picture, printed) : from.picture, role: "the slide as it is now. Keep its composition, setting, light and lettering, and change only what is asked for" }] : []),
+    ...(from ? [{ bytes: printed ? await withoutPhoto(from.picture, printed) : from.picture, role: "the slide as it is now. Keep its composition, setting, light and lettering, and change only what is asked for" }] : printed ? [{ bytes: await photoLayout(printed), role: "the layout only, not a style: the flat block at the lower right is where the photo is printed afterwards. Leave a flat, empty block of the same size in exactly that place and build the poster around it" }] : []),
     ...(photo && slide.subject!.keep !== "person" ? [{ bytes: await asReference(photo), role: KEEP_TRUE[slide.subject!.keep] }] : []),
     ...others,
   ];
   let best: Attempt | null = null;
   let last: Attempt | null = null;
+  let covered = false;
   for (let painted = 1; painted <= PAINTINGS_PER_SLIDE; painted += 1) {
-    // With the right product only the type has to be mended; a wrong one is painted from the photo afresh.
-    const references: Reference[] = last && !last.product ? [...fixed, { bytes: printed ? await withoutPhoto(last.painting, printed) : last.painting, role: "the earlier attempt. Keep its composition, objects and light, and correct only the faults named below" }] : fixed;
+    // With the right product only the type has to be mended; a wrong one, or a picture where the photo goes, is painted afresh.
+    const references: Reference[] = last && !last.product && !covered ? [...fixed, { bytes: printed ? await withoutPhoto(last.painting, printed) : last.painting, role: "the earlier attempt. Keep its composition, objects and light, and correct only the faults named below" }] : fixed;
     const faults: string[] = last ? [...(last.product ? [last.product] : []), ...last.words, ...last.poor] : [];
-    const { bytes, canned } = await paintSlide({ ids: job.ids, brand: job.brand, look, slide, index, total, hasLogo: job.hasLogo, references, area, change: from?.change, faults, photo });
+    const { bytes, canned } = await paintSlide({ ids: job.ids, brand: job.brand, look, slide, index, total, hasLogo: job.hasLogo, references, area, change: from?.change, faults, photo, ...(last ? { note: `again: object ${last.product ? 1 : 0}, words ${last.words.length}, hard to read ${last.hard}, untidy ${last.poor.length - last.hard}` } : {}) });
     job.canned ||= canned;
     const painting = await asSlide(bytes);
     last = await inspect(job, slide, printed ? await layPhoto(painting, printed) : painting, !printed);
+    covered = printed !== null && await paintedUnder(painting, printed);
+    if (covered) last.poor.push("the lower right, where a photo is printed later, was filled with a picture or object: leave the flat, empty block there");
     if (!best || weight(last) < weight(best)) best = last;
     // Right words that are only untidy or hard to read are worth one more try, not two.
     if (!wrongs(best) && (!best.poor.length || painted >= 2)) break;

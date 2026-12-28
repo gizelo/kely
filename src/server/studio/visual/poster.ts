@@ -5,10 +5,10 @@ import { AppError } from "../../errors";
 import { screenshotSlices } from "../brand/look";
 import { fence } from "../brand/prompts";
 import { groundBehind, thumbnail } from "../media/vision";
-import { callModel, callPosterModel, STUDIO_MODELS, type ImageResult, type ModelContentPart } from "../openai";
+import { callModel, callPosterModel, reused, STUDIO_MODELS, type ImageResult, type ModelContentPart } from "../openai";
 import { CANNED, shorten, sentences } from "./canned";
 import { contactSheet, designBrief, type BrandLook } from "./design";
-import { layPhoto, samplePainting, sampleReading } from "./poster-pixels";
+import { layPhoto, measuredReadable, samplePainting, sampleReading } from "./poster-pixels";
 import { lineIssue, plainLine, type PosterReading } from "./poster-words";
 import { SLIDE_HEIGHT, SLIDE_WIDTH } from "./renderer";
 import { FALLBACK_KIT } from "./tokens";
@@ -39,7 +39,7 @@ Words on a slide
 
 Pictures
 - R pictures are real photos that belong to this post. When there is one, build the slide around it: give its number in "photo" and say what must stay true in "keep": product, place, or person. One photo to a slide; use the best one, and others only on further slides.
-- Choose "person" for every photo with a recognisable face and for the result of work on a person, such as hair or nails, also when the post is about the work or the place. That photo is printed unchanged, whole, as a clean-edged picture in the lower right: up to a little more than the lower half of the slide, less when it is wide. The words stand above it, and to its left when it is narrow. The scene is then only what surrounds it: ground, colour, materials, light, a few small objects, and no other people.
+- Choose "person" for every photo with a recognisable face and for the result of work on a person, such as hair or nails, also when the post is about the work or the place. That photo is printed unchanged, whole, as a clean-edged picture in the lower right: up to a little more than the lower half of the slide, less when it is wide. The words stand above it, and to its left when it is narrow. The scene is then only what surrounds it: ground, colour, materials, light, a few small objects, and no other people. In "scene" never mention the photo, the person or a place kept for them: whatever is described there gets painted, and the real photo is printed over it.
 - Never replace a real product, person or place with an invented one. Without a real photo do not show the product, the premises, the staff or the clients as if they were photographed: carry the idea with a setting, materials, light, still-life objects or bold typography.
 - B pictures are the brand's own campaign pictures and graphics. In "props" name at most two that help this post, and what to take from each, such as its gift box, its fabric or its light. A picture of another product than the one in the post is never used, and the logo is not a prop.
 
@@ -128,9 +128,10 @@ const firstWords = (caption: string): PosterLine[] => [{ role: "headline", text:
 /** Plans the slides. Words with facts the caption does not have go back once; what is still wrong then is left out. */
 export async function planPoster(input: PlanInput): Promise<PosterPlan> {
   const content = await planContent(input);
-  const call = (extra: ModelContentPart[]) => callModel({
-    step: "poster_plan", ...STUDIO_MODELS.poster, ...input.ids, schema: planOutput,
-    messages: [{ role: "developer", content: POSTER_PLAN_PROMPT }, { role: "user", content: [...content, ...extra] }], canned: () => cannedPlan(input),
+  // A plan often comes back once, and the pictures in it are most of its price.
+  const call = (extra: ModelContentPart[], note?: string) => callModel({
+    step: "poster_plan", ...STUDIO_MODELS.poster, ...input.ids, note, schema: planOutput,
+    messages: [{ role: "developer", content: [reused(POSTER_PLAN_PROMPT)] }, { role: "user", content: [...content, reused("Plan the picture from this material."), ...extra] }], canned: () => cannedPlan(input),
   });
   const first = await call([]);
   let read = readPlan(first.output, input);
@@ -140,7 +141,7 @@ export async function planPoster(input: PlanInput): Promise<PosterPlan> {
       ...(read.issues.length ? [`These lines cannot go on a slide; correct them from the caption or leave them out:\n${read.issues.join("\n")}`] : []),
       ...(read.lost.length ? [`The photos are not right:\n${read.lost.join("\n")}`] : []),
       "Return the whole plan again.",
-    ].join("\n\n"))]);
+    ].join("\n\n"))], `again: lines ${read.issues.length}, photos ${read.lost.length}`);
     read = readPlan(second.output, input);
     // The scene counts on a photo that would not be there, and the painter would invent it.
     if (second.output.slides.some((slide, index) => slide.change !== "same" && slide.photo.trim() && !read.plan.slides[index].subject)) throw new AppError("image_missing", "I couldn't place the photo on the picture. Try again.", 502);
@@ -188,16 +189,16 @@ const LETTERING: Record<PosterLine["role"], string> = {
   headline: "Headline, by far the largest, bold", support: "Supporting line, large and clear", price: "Price, very large and bold", detail: "Detail, smaller than the headline but still large", action: "What to do, bold and large",
 };
 
-export type PaintInput = { ids: Ids; brand: Brand; look: string; slide: PosterSlide; index: number; total: number; hasLogo: boolean; references: Reference[]; /** Where a photo stands that is printed as it is: left, top, right, bottom in per cent. */ area?: number[]; /** What has to change against the picture in the references. */ change?: string; faults?: string[]; photo: Buffer | null };
+export type PaintInput = { ids: Ids; brand: Brand; look: string; slide: PosterSlide; index: number; total: number; hasLogo: boolean; references: Reference[]; /** Where a photo stands that is printed as it is: left, top, right, bottom in per cent. */ area?: number[]; /** What has to change against the picture in the references. */ change?: string; faults?: string[]; photo: Buffer | null; /** Why it is painted again, for the spend record: kinds and counts, never the words. */ note?: string };
 
-export function paintPrompt({ brand, look, slide, index, total, hasLogo, references, area, change, faults }: Omit<PaintInput, "ids" | "photo">): string {
+export function paintPrompt({ brand, look, slide, index, total, hasLogo, references, area, change, faults }: Omit<PaintInput, "ids" | "photo" | "note">): string {
   const lines = slide.lines.map(line => `- ${LETTERING[line.role]}: ${JSON.stringify(line.text)}`);
   return [
     `Create a finished 4:5 advertising poster for a social feed. The brand: ${plainLine(brand.name)}.${total > 1 ? ` This is slide ${index + 1} of a set of ${total} that looks like one series; do not write the number.` : ""}`,
     "", `Look: ${look}`, "", `Scene: ${slide.scene}`,
     "", "Premium commercial photography of a real, fully built scene that fills the whole frame: tactile materials, clear depth, real contact shadows, one strong focal point. Not a web page: no cards, buttons, icons, badges or interface.",
     ...(references.length ? ["", "Input images, each with one role:", ...references.map((reference, at) => `Image ${at + 1}: ${reference.role}.`)] : []),
-    ...(area ? ["", `A photo is printed on this poster afterwards. It covers the area from ${Math.round(area[0])}% to 100% of the width and from ${Math.round(area[1])}% to 100% of the height, down to the bottom edge. Whatever the scene says about a photo or a portrait, do not paint it: in that area only the calm, plain ground goes on, without a frame, panel, object or text. There is no person anywhere on the poster. All text and every object stand outside that area.`] : []),
+    ...(area ? ["", `A photo is printed on this poster afterwards. It covers the area from ${Math.round(area[0])}% to 100% of the width and from ${Math.round(area[1])}% to 100% of the height, down to the bottom edge. Whatever the scene says about a photo or a portrait, do not paint it: that area stays one flat, empty block, without a frame, object or text, and nothing reaches into it. There is no person anywhere on the poster, and nothing that looks like something the business makes or sells. All text and every object stand ${area[0] > 25 ? `either in the top ${Math.round(area[1]) - 3}% of the height, or below that within the left ${Math.round(area[0]) - 5}% of the width` : `in the top ${Math.round(area[1]) - 3}% of the height`}.`] : []),
     ...(slide.subject ? [] : ["", "There is no real photo for this slide. Show no person, no face and nothing that would pass for a photo of the business's own product, premises, staff or customers, whatever the scene says."]),
     ...(change ? ["", `The change to make: ${change}`] : []),
     "", `Text on the poster, in ${languageName(brand.language)} unless a line is written in another language. EXACT, letter by letter, each line once, and no other text anywhere:`, ...lines,
@@ -211,7 +212,7 @@ export function paintPrompt({ brand, look, slide, index, total, hasLogo, referen
 
 export function paintSlide(input: PaintInput): Promise<ImageResult> {
   const { ids, brand, slide, references, photo } = input;
-  return callPosterModel({ step: "poster_paint", ...ids, prompt: paintPrompt(input), references: references.map(item => item.bytes), canned: async () => {
+  return callPosterModel({ step: "poster_paint", note: input.note, ...ids, prompt: paintPrompt(input), references: references.map(item => item.bytes), canned: async () => {
     const { colors } = brand.kit ?? FALLBACK_KIT;
     return input.area && photo ? layPhoto(await samplePainting(slide.lines, colors, null), photo) : samplePainting(slide.lines, colors, photo);
   } });
@@ -264,7 +265,12 @@ export async function readPoster(ids: Ids, painting: Buffer, expected: PosterLin
     step: "poster_read", ...STUDIO_MODELS.posterRead, ...ids, schema: readOutput,
     messages: [{ role: "developer", content: READ_PROMPT }, { role: "user", content }], canned: () => ({ lines: sampleReading(expected), photo: [], person: false }),
   });
-  return { photo: output.photo, person: output.person, lines: output.lines.map(line => ({ ...line, box: line.box as [number, number, number, number] })) };
+  // The model calls many a fine line hard to read, and painting it again costs more than everything else on the slide.
+  const lines = await Promise.all(output.lines.map(async line => {
+    const box = line.box as [number, number, number, number];
+    return { ...line, box, hard_to_read: line.hard_to_read && !(await measuredReadable(painting, box)) };
+  }));
+  return { photo: output.photo, person: output.person, lines };
 }
 
 const PRODUCT_PROMPT = `You compare a real photo with a poster that was painted from it. Is what the poster shows still the same thing?

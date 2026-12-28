@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import sharp from "sharp";
 import type { PosterLine } from "../src/shared/studio";
-import { asSlide, layPhoto, pasteChange, photoArea, placeLogo, samplePainting, sampleReading, withoutPhoto } from "../src/server/studio/visual/poster-pixels";
+import { asSlide, layPhoto, measuredReadable, paintedUnder, pasteChange, photoArea, placeLogo, samplePainting, sampleReading, withoutPhoto } from "../src/server/studio/visual/poster-pixels";
 import { paintPrompt, readPlan } from "../src/server/studio/visual/poster";
 import { compareWords, lineIssue, type PosterReading, type ReadLine } from "../src/server/studio/visual/poster-words";
 import { FALLBACK_KIT } from "../src/server/studio/visual/tokens";
@@ -47,6 +47,18 @@ test("a line takes its numbers, dates and addresses from the caption", () => {
 
 const pixels = async (picture: Buffer) => sharp(picture).removeAlpha().raw().toBuffer({ resolveWithObject: true });
 
+test("only a line that is high enough, strong in contrast and on an even ground passes as readable", async () => {
+  const set = (size: number, ink: string, ground: string) => sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350"><defs><pattern id="busy" width="18" height="18" patternUnits="userSpaceOnUse"><rect width="18" height="18" fill="#fff"/><rect width="9" height="18" fill="#777"/></pattern></defs><rect width="1080" height="1350" fill="${ground}"/><text x="108" y="${270 + size}" font-family="Arial" font-size="${size}" fill="${ink}">Every loaf rests for a day</text></svg>`)).png().toBuffer();
+  const box: [number, number, number, number] = [9, 19.5, 60, 24];
+  assert.equal(await measuredReadable(await set(38, "#1a1a1a", "#f4efe6"), box), true);
+  assert.equal(await measuredReadable(await set(38, "#ffffff", "#17201c"), box), true);
+  assert.equal(await measuredReadable(await set(18, "#1a1a1a", "#f4efe6"), box), false);
+  assert.equal(await measuredReadable(await set(38, "#9a958c", "#f4efe6"), box), false);
+  assert.equal(await measuredReadable(await set(38, "#1a1a1a", "url(#busy)"), box), false);
+  const two = sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350"><rect width="1080" height="1350" fill="#fff"/><g font-family="Arial" font-size="18"><text x="108" y="285">Every loaf rests for a day</text><text x="108" y="312">and is baked in the morning</text></g></svg>')).png();
+  assert.equal(await measuredReadable(await two.toBuffer(), box), false);
+});
+
 test("a reworded line changes nothing outside its own place", async () => {
   const before = await asSlide(await samplePainting(lines("Winter sale", "Until 4 January"), FALLBACK_KIT.colors, null));
   const edited = await asSlide(await samplePainting(lines("Winter sale", "Until 5 January"), FALLBACK_KIT.colors, null));
@@ -77,6 +89,8 @@ test("a person's photo is printed whole with its own pixels, whatever was painte
   const laid = await layPhoto(await slide("#224488"), photo);
   assert.ok((await cut(laid)).equals(await cut(await layPhoto(await slide("#ffffff"), photo))));
   assert.ok((await cut(await withoutPhoto(laid, photo))).every(value => value > 200), "nothing of the person is left to repaint");
+  const planks = await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350"><defs><pattern id="shelf" width="60" height="90" patternUnits="userSpaceOnUse"><rect width="60" height="90" fill="#eee"/><rect width="60" height="12" fill="#765"/><ellipse cx="30" cy="60" rx="18" ry="28" fill="#c62"/></pattern></defs><rect width="1080" height="1350" fill="url(#shelf)"/></svg>')).png().toBuffer();
+  assert.deepEqual([await paintedUnder(await slide("#224488"), photo), await paintedUnder(planks, photo)], [false, true]);
   const [, wide] = await photoArea(await sharp({ create: { width: 1600, height: 800, channels: 3, background: "#987" } }).png().toBuffer());
   assert.ok(Math.abs((100 - wide) * 13.5 - 540) < 5, "a wide photo is shown whole");
 });

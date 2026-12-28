@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { AppError } from "../../errors";
-import { MIN_FACTS, type Asset, type Brand, type BrandBrief, type BrandFact, type BrandKit, type BrandStyle } from "../../../shared/studio";
+import { addressWords, DEFAULT_BRAND_STYLE, MIN_FACTS, type Asset, type Brand, type BrandBrief, type BrandFact, type BrandKit, type BrandStyle } from "../../../shared/studio";
 import { callModel, STUDIO_MODELS } from "../openai";
 import { heartbeat, logFailure, reportStage } from "../background";
 import { isBudgetStop } from "../spend";
@@ -34,6 +34,14 @@ const MIN_SITE_GRAPHIC_BYTES = 200;
 const NEAR_DUPLICATE_BITS = 3;
 const NEAR_DUPLICATE_ASPECT = 0.02;
 const SITE_IMAGE_BUDGET_MS = 30_000;
+const LOOK_NOT_STUDIED = "Kely could not study the look of your site this time; the slides rest on its colours, fonts and pictures.";
+
+/** Waits for all of them even when one fails, so that no paid call runs on after its step has ended. */
+async function together<T extends readonly unknown[]>(work: readonly [...{ [K in keyof T]: Promise<T[K]> | T[K] }]): Promise<T> {
+  const results = await Promise.allSettled(work);
+  for (const result of results) if (result.status === "rejected") throw result.reason;
+  return results.map(result => (result as PromiseFulfilledResult<unknown>).value) as unknown as T;
+}
 
 export function numberFacts(found: CandidateFact[], user: BrandFact[]): BrandFact[] {
   return [
@@ -284,54 +292,72 @@ export async function runAnalysis(ownerId: string, brandId: string, options: { r
       return [];
     })
     : [];
-  const described = await describeSiteImages(ownerId, brand, await listAssets(ownerId, { brandId })).catch(error => {
-    if (error instanceof StaleRun) throw error;
-    logFailure("describing site images", { step: "analyze", brandId }, error);
-    note("Kely could not look at the site images; their labels come from the page text.");
-    return 0;
-  });
-
-  reportStage("facts");
+  // The rest is mostly waiting for models, so what does not need another's answer runs side by side.
   const pages = reading?.pages ?? [];
   const prompted = promptPages(pages);
-  let canned = false;
-  let proposed = 0;
-  let siteFacts: CandidateFact[] = [];
-  if (prompted.reduce((sum, page) => sum + page.text.length, 0) >= MIN_TEXT_FOR_MODEL) {
-    const result = await callModel({
-      step: "brand_facts",
-      ...STUDIO_MODELS.facts,
-      messages: factsMessages({ name: brand.name, language: brand.language, home: reading!.home, pages: prompted }),
-      schema: factsOutputSchema,
-      ownerId, brandId,
-      canned: () => cannedFacts(prompted),
+  const look = async () => {
+    if (!reading?.screenshot || storageFull) return null;
+    return readIdentity(ownerId, { id: brandId, name: brand.name, website: brand.website }, reading.screenshot).catch(error => {
+      if (error instanceof StaleRun) throw error;
+      logFailure("reading the brand's look", { step: "analyze", brandId }, error);
+      note(LOOK_NOT_STUDIED);
+      return null;
     });
-    canned ||= result.canned;
-    const urls = new Map(prompted.map(page => [page.id, page.url]));
-    const candidates = result.output.facts.map(fact => ({ claim: fact.claim, url: urls.get(fact.page) ?? "", quote: fact.quote }));
-    proposed = candidates.length;
-    siteFacts = verifyFacts(candidates, pages).kept.slice(0, MAX_SITE_FACTS);
-  }
-
-  let publicFacts: CandidateFact[] = [];
-  if (reading && siteFacts.length) {
-    reportStage("web", { facts: siteFacts.length });
-    publicFacts = await webFacts(ownerId, { ...brand, website: reading.home }, pages[0]?.text ?? "", siteFacts).catch(error => {
-      if (error instanceof StaleRun || isBudgetStop(error)) throw error;
-      logFailure("looking the business up", { step: "analyze", brandId }, error);
-      note("Kely could not look your business up on the internet this time; what it knows comes from your site.");
-      return [];
-    });
-  }
-
-  let dated = 0;
-  if (reading && siteFacts.length) {
-    dated = await notePages({ ownerId, brand }, pages).catch(error => {
-      if (error instanceof StaleRun || isBudgetStop(error)) throw error;
-      logFailure("noting prices and offers", { step: "analyze", brandId }, error);
+  };
+  const [described, siteReading] = await together([
+    describeSiteImages(ownerId, brand, await listAssets(ownerId, { brandId })).catch(error => {
+      if (error instanceof StaleRun) throw error;
+      logFailure("describing site images", { step: "analyze", brandId }, error);
+      note("Kely could not look at the site images; their labels come from the page text.");
       return 0;
-    });
-  }
+    }),
+    (async () => {
+      reportStage("facts");
+      let canned = false;
+      let proposed = 0;
+      let address: BrandStyle["address"];
+      let siteFacts: CandidateFact[] = [];
+      if (prompted.reduce((sum, page) => sum + page.text.length, 0) >= MIN_TEXT_FOR_MODEL) {
+        const result = await callModel({
+          step: "brand_facts",
+          ...STUDIO_MODELS.facts,
+          messages: factsMessages({ name: brand.name, language: brand.language, home: reading!.home, pages: prompted }),
+          schema: factsOutputSchema,
+          ownerId, brandId,
+          canned: () => cannedFacts(prompted),
+        });
+        canned = result.canned;
+        if (result.output.address !== "unclear") address = result.output.address;
+        const urls = new Map(prompted.map(page => [page.id, page.url]));
+        const candidates = result.output.facts.map(fact => ({ claim: fact.claim, url: urls.get(fact.page) ?? "", quote: fact.quote }));
+        proposed = candidates.length;
+        siteFacts = verifyFacts(candidates, pages).kept.slice(0, MAX_SITE_FACTS);
+      }
+      if (!reading || !siteFacts.length) return { canned, proposed, address, siteFacts, publicFacts: [], dated: 0, identity: undefined };
+
+      reportStage("web", { facts: siteFacts.length });
+      const { home } = reading;
+      const [publicFacts, dated, identity] = await together([
+        webFacts(ownerId, { ...brand, website: home }, pages[0]?.text ?? "", siteFacts).catch((error): CandidateFact[] => {
+          if (error instanceof StaleRun || isBudgetStop(error)) throw error;
+          logFailure("looking the business up", { step: "analyze", brandId }, error);
+          note("Kely could not look your business up on the internet this time; what it knows comes from your site.");
+          return [];
+        }),
+        notePages({ ownerId, brand }, pages).catch(error => {
+          if (error instanceof StaleRun || isBudgetStop(error)) throw error;
+          logFailure("noting prices and offers", { step: "analyze", brandId }, error);
+          return 0;
+        }),
+        siteFacts.length + userFacts.length >= MIN_FACTS ? look() : undefined,
+      ]);
+      return { canned, proposed, address, siteFacts, publicFacts, dated, identity };
+    })(),
+  ]);
+  const { proposed, siteFacts, publicFacts, dated } = siteReading;
+  let { canned } = siteReading;
+  // How the site speaks to its readers, until the owner chooses.
+  if (siteReading.address && addressWords(brand.language) && !kit.style?.address) kit.style = { ...DEFAULT_BRAND_STYLE, ...kit.style, address: siteReading.address };
 
   const facts = numberFacts([...siteFacts, ...publicFacts], userFacts);
   const summary = { canned, siteImages: siteImages.length, imagesDescribed: described, imageCandidates: reading?.images.length ?? 0, pages: pages.length, rendered: pages.filter(page => page.via === "rendered").length, proposed, verified: siteFacts.length, webFacts: publicFacts.length, dated, userFacts: userFacts.length, notes: reading?.notes ?? [], ownerNotes };
@@ -347,14 +373,13 @@ export async function runAnalysis(ownerId: string, brandId: string, options: { r
 
   // Only a reading that passed the check above: a bot check must not become the look every later design follows.
   if (reading?.screenshot && !storageFull) {
+    const identity = siteReading.identity === undefined ? await look() : siteReading.identity;
+    if (identity) kit.identity = identity;
     try {
       await storeSitePage(ownerId, brandId, reading.screenshot);
-      const identity = await readIdentity(ownerId, { id: brandId, name: brand.name, website: brand.website }, reading.screenshot);
-      if (identity) kit.identity = identity;
     } catch (error) {
       if (error instanceof StaleRun) throw error;
-      if (!isStorageFull(error)) logFailure("reading the brand's look", { step: "analyze", brandId }, error);
-      note("Kely could not study the look of your site this time; the slides rest on its colours, fonts and pictures.");
+      if (!isStorageFull(error)) logFailure("keeping the home page's picture", { step: "analyze", brandId }, error);
     }
   }
 

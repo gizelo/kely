@@ -105,11 +105,12 @@ export async function addSource(ownerId: string, input: { brandId: string; postI
   return sourceFromRow(row);
 }
 
-/** The latest check of each page, newest first, for one post or for everything Kely opened for a brand. */
-export async function listSources(ownerId: string, scope: { postId: string } | { brandId: string }): Promise<PageSource[]> {
+/** The latest check of each page, newest first: for one post, for everything Kely opened for a brand, or only what it read to know the brand itself. */
+export async function listSources(ownerId: string, scope: { postId: string } | { brandId: string; ofBrand?: true }): Promise<PageSource[]> {
   const [column, value] = "postId" in scope ? ["post_id", scope.postId] : ["brand_id", scope.brandId];
+  const own = "ofBrand" in scope && scope.ofBrand ? " AND post_id IS NULL" : "";
   const { rows } = await pool.query(
-    `SELECT * FROM (SELECT DISTINCT ON (url) * FROM studio_source WHERE owner_id=$1 AND ${column}=$2 ORDER BY url, checked_at DESC) latest ORDER BY checked_at DESC LIMIT 50`,
+    `SELECT * FROM (SELECT DISTINCT ON (url) * FROM studio_source WHERE owner_id=$1 AND ${column}=$2${own} ORDER BY url, checked_at DESC) latest ORDER BY checked_at DESC LIMIT 50`,
     [ownerId, value],
   );
   return rows.map(sourceFromRow);

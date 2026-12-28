@@ -7,6 +7,7 @@ const text = (max: number) => z.string().min(1).max(max);
 
 export const factsOutputSchema = z.object({
   facts: z.array(z.object({ claim: text(400), page: z.string().regex(/^P[1-9]$/u), quote: text(1000) }).strict()).max(16),
+  address: z.enum(["formal", "informal", "unclear"]),
 }).strict();
 export type FactsOutput = z.infer<typeof factsOutputSchema>;
 
@@ -77,6 +78,8 @@ export function factsMessages(input: { name: string; language: Language; home: s
         "Leave out what changes from week to week: prices and discounts of single products, promotions, sales, stock, new arrivals, dated news and events. A shop's catalogue is one fact about what it sells, not a fact for each product.",
         "Skip navigation, cookie banners, legal boilerplate, slogans with no content, and anything you would have to infer.",
         "Every fact must say something different. If the pages support fewer than 8 facts, return fewer. Never invent.",
+        "",
+        "address: how the pages speak to their reader in running text and headlines: \"informal\" for du, ty, tu, ти, je and verbs in that form, \"formal\" for Sie, Państwo, vous, Ви, u and verbs in that form. Go by the sentences and headlines in which the business itself speaks to its customers, at least two of them. Buttons, menus, footers, invitations to follow it on a network, cookie banners, forms, legal pages and customer reviews do not count. \"unclear\" when it speaks to nobody, mixes both, or the language makes no difference, as English does.",
       ].join("\n"),
     },
     {
@@ -118,7 +121,7 @@ export function briefMessages(input: { name: string; language: Language; facts: 
         "- avoid: words and phrasings a writer should not use for this brand: generic hype it does not use, and words that would misrepresent it given the facts.",
         "- constraints: rules that keep posts true to the facts, especially limits, disclaimers, things that are not available yet, and claims that must not be made. Each ends with its fact ids. An empty list when the facts impose none.",
         "- short: three labels of 2 to 9 words, with no full stop and no fact ids, each able to stand alone. is: the kind of business (\"dental practice in Heidelberg\"). audience: the people it serves (\"families and anxious patients\"). voice: two or three plain adjectives for how it sounds (\"calm and matter-of-fact\"), in the form that language uses for describing a manner of writing.",
-        "- topics: up to 5 things in the facts this brand could post about at any time, the most interesting for its audience first: a concrete way it works, a figure, an unusual rule, something customers ask about. Each is a short sentence of 4 to 14 words with no full stop, true exactly as the facts state it, ending with the fact ids it rests on (\"The clinic opens on Saturdays (F4)\"). Use the brand's own names. An empty list when the facts hold nothing worth a post.",
+        "- topics: up to 5 things in the facts this brand could post about at any time, first what its customers would stop at, because it answers a doubt, saves them something or shows what they would not expect: a concrete way it works, a figure, an unusual rule, something customers ask about. Each is a short sentence of 4 to 14 words with no full stop, true exactly as the facts state it, ending with the fact ids it rests on (\"The clinic opens on Saturdays (F4)\"). Use the brand's own names. An empty list when the facts hold nothing worth a post.",
       ].join("\n"),
     },
     {

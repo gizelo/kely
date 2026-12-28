@@ -2,7 +2,7 @@ import { z } from "zod";
 import { PHOTO_ONLY_IDEA, type Asset, type Brand, type ListedPost, type PageSource, type Post } from "../../../shared/studio";
 import type { StudioUser } from "../background";
 import { listMessages, listSources, type StoredMessage } from "../conversation-store";
-import type { Talk } from "../post/material";
+import { notedEarlier, type Talk } from "../post/material";
 import { appendEvent, latestPostEvent, listAssets, listPosts, requireBrand, requirePost } from "../store";
 
 /** Values of the options Kely itself offers; pressing one needs no reading. */
@@ -39,7 +39,7 @@ export async function acceptProposal(ownerId: string, postId: string) {
 }
 
 export type State = {
-  user: StudioUser; post: Post; brand: Brand; messages: StoredMessage[]; sources: PageSource[]; briefing: (Briefing & { at: string }) | null;
+  user: StudioUser; post: Post; brand: Brand; messages: StoredMessage[]; sources: PageSource[]; /** Pages read for the business itself, not for this post. */ site: PageSource[]; briefing: (Briefing & { at: string }) | null;
   /** Pictures the post can use or that were sent about it: the owner's first, then those found for it. */
   photos: Asset[];
   recent: ListedPost[];
@@ -51,12 +51,12 @@ export const isUnconfirmed = (asset: Asset, messages: StoredMessage[]) => Boolea
 
 export async function readState(user: StudioUser, postId: string): Promise<State> {
   const post = await requirePost(user.id, postId);
-  const [brand, messages, sources, briefing, assets, posts] = await Promise.all([
-    requireBrand(user.id, post.brandId), listMessages(user.id, postId), listSources(user.id, { postId }), briefingOf(user.id, postId), listAssets(user.id, { postId }), listPosts(user.id, post.brandId),
+  const [brand, messages, sources, site, briefing, assets, posts] = await Promise.all([
+    requireBrand(user.id, post.brandId), listMessages(user.id, postId), listSources(user.id, { postId }), listSources(user.id, { brandId: post.brandId, ofBrand: true }), briefingOf(user.id, postId), listAssets(user.id, { postId }), listPosts(user.id, post.brandId),
   ]);
   const shown = assets.filter(asset => !asset.meta.hidden && !asset.meta.from);
   return {
-    user, post, brand, messages, sources, briefing, photos: [...shown.filter(asset => asset.kind === "photo"), ...shown.filter(isFound)],
+    user, post, brand, messages, sources, site: site.filter(source => !sources.some(({ url }) => url === source.url)), briefing, photos: [...shown.filter(asset => asset.kind === "photo"), ...shown.filter(isFound)],
     recent: posts.filter(other => other.id !== postId && other.finalText).slice(0, 8),
   };
 }
@@ -85,11 +85,12 @@ export function saidIn(messages: StoredMessage[], idea: string): Talk["said"] {
   });
 }
 
-export async function talkOf({ user, post, messages, sources, briefing }: Pick<State, "user" | "post" | "messages" | "sources" | "briefing">): Promise<Talk> {
+export async function talkOf({ user, post, messages, sources, site, briefing }: Pick<State, "user" | "post" | "messages" | "sources" | "site" | "briefing">): Promise<Talk> {
   const said = saidIn(messages, post.idea);
-  const talk: Talk = { today: new Date().toISOString().slice(0, 10), said, brief: briefing && briefing.points.length ? { title: briefing.title, points: briefing.points } : null, pages: sources };
+  const today = new Date().toISOString().slice(0, 10);
+  const talk: Talk = { today, said, brief: briefing && briefing.points.length ? { title: briefing.title, points: briefing.points } : null, pages: sources, earlier: notedEarlier(site, today) };
   if (!briefing?.twin) return talk;
   const twin = await requirePost(user.id, briefing.twin);
-  const earlier = await talkOf({ user, post: twin, messages: await listMessages(user.id, twin.id), sources: [], briefing: await briefingOf(user.id, twin.id) });
+  const earlier = await talkOf({ user, post: twin, messages: await listMessages(user.id, twin.id), sources: [], site: [], briefing: await briefingOf(user.id, twin.id) });
   return { ...talk, said: [...earlier.said, ...said], ...(twin.finalText ? { twin: { platform: twin.platform, text: twin.finalText } } : {}) };
 }

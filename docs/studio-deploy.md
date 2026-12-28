@@ -55,7 +55,7 @@ The other studio flags stay unset in the cloud: `KELY_STUDIO_IMAGES_LIVE` (gener
 
 ## Steps
 
-The database already holds `001_kely.sql`; the first start of the new build applies `002` to `004` by itself.
+The database already holds `001_kely.sql`; the first start of the new build applies every later migration by itself.
 
 1. In Render, open `kely-beta-gizelo` → Environment. Check that `KELY_BASE_URL`, `KELY_DATABASE_URL` and `OPENAI_API_KEY` are set, and that the OpenAI key's project has a budget limit.
 2. Set the variables that differ from the running build, without deploying yet: `KELY_STUDIO_CODES=true`, `KELY_STUDIO_GUEST=false`, `KELY_STUDIO_LIVE=false`, `KELY_STUDIO_SPEND_CAP_USD=20`, `KELY_STUDIO_OWNER_CAP_USD=5`, `KELY_STUDIO_OWNER_MAX_MB=60`.

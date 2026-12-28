@@ -58,18 +58,21 @@ export const saysAll = (text: string, page: PageSource, read: string[], today: s
 type Point = { text: string; url: string | null };
 /** The agreed points after the pages have changed: what they no longer say goes, and what they say instead takes its place. */
 export function withCurrent(points: Point[], before: PageSource[], now: PageSource[], today: string): Point[] {
+  // A detail is worded afresh at every reading, so another wording says nothing about whether it still holds.
+  const isDated = (thing: PageSource["things"][number]) => thing.kind !== "detail";
+  const dated = (page: PageSource) => page.things.filter(isDated);
   const holds = (page: PageSource) => (page.opened ? page.things.filter(thing => !isOver(thing, today)) : []);
   const live = now.flatMap(holds);
-  const liveNumbers = numbersIn(live.map(thing => `${thing.claim} ${thing.quote}`).join("\n"));
+  const liveNumbers = numbersIn(live.filter(isDated).map(thing => `${thing.claim} ${thing.quote}`).join("\n"));
   const same = (a: string, b: string) => comparable(a) === comparable(b);
-  const gone = before.flatMap(page => page.things).filter(thing => !live.some(other => same(other.claim, thing.claim)));
+  const gone = before.flatMap(dated).filter(thing => !live.some(other => same(other.claim, thing.claim)));
   const goneNumbers = new Set([...numbersIn(gone.map(thing => thing.claim).join("\n"))].filter(number => !liveNumbers.has(number)));
   const shut = new Set(now.filter(page => !page.opened).map(page => page.url));
   const kept = points.filter(point => {
     const numbers = [...numbersIn(point.text)];
     return !numbers.some(number => goneNumbers.has(number)) && !(numbers.length && point.url && shut.has(point.url)) && !gone.some(thing => same(thing.claim, point.text));
   });
-  const fresh = now.flatMap(page => holds(page).filter(thing => !before.some(old => old.things.some(other => same(other.claim, thing.claim)))).map(thing => ({ text: thing.claim.slice(0, 300), url: page.url })));
+  const fresh = now.flatMap(page => holds(page).filter(thing => isDated(thing) && !before.some(old => old.things.some(other => same(other.claim, thing.claim)))).map(thing => ({ text: thing.claim.slice(0, 300), url: page.url })));
   return [...kept, ...fresh].slice(0, 8);
 }
 

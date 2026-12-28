@@ -670,9 +670,9 @@ export type OwnerSpend = Pick<SpendSummary, "live" | "capUsd" | "ownerUsd" | "re
 
 // ---------- Conversation and sources ----------
 
-/** Something a page says that can change or end: a price, the terms of an offer, a piece of news. */
+/** Something a page says that can change or end (a price, the terms of an offer, a piece of news), or a detail that makes its subject worth telling about. */
 export const currentThingSchema = z.object({
-  kind: z.enum(["price", "offer", "terms", "news"]),
+  kind: z.enum(["price", "offer", "terms", "news", "detail"]),
   /** In the words of the page, as short as it stays exact. */
   claim: required(400),
   quote: line(500),

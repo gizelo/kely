@@ -1,8 +1,8 @@
 import { languageName, PLATFORMS } from "../../../shared/studio";
 import { fence } from "../brand/prompts";
 import { thumbnail } from "../media/vision";
-import { callModel, STUDIO_MODELS, type ModelContentPart } from "../openai";
-import { isOver } from "../post/material";
+import { callModel, reused, STUDIO_MODELS, type ModelContentPart } from "../openai";
+import { isOver, notedEarlier } from "../post/material";
 import { readAssetBytes } from "../store";
 import { cannedDecision } from "./canned";
 import { ASSISTANT_PROMPT, decisionSchema, type Action, type Decision } from "./prompts";
@@ -26,7 +26,7 @@ function business({ brand }: State): string {
 }
 
 function aboutPost(state: State, today: string): string {
-  const { post, sources, briefing, recent } = state;
+  const { post, sources, site, briefing, recent } = state;
   const lines = [`Today is ${today}.`, "", `The post: for ${PLATFORMS[post.platform]}, ${STATUS[post.status] ?? "not made yet"}.`];
   if (briefing?.points.length) lines.push("Agreed content:", ...briefing.points.map(point => `- ${fence(point.text)}${point.url ? ` (${point.url})` : ""}`));
   if (post.finalText) lines.push("Its text:", "<post>", fence(post.finalText), "</post>");
@@ -36,6 +36,8 @@ function aboutPost(state: State, today: string): string {
     lines.push(`- ${source.url} "${fence(source.title)}", ${source.opened ? `opened ${source.checkedAt.slice(0, 16).replace("T", " ")} UTC` : "did NOT open"}`);
     for (const thing of source.things) lines.push(`  - ${thing.kind}: ${fence(thing.claim)}${thing.starts ? `, from ${thing.starts}` : ""}${thing.ends ? `, until ${thing.ends}${isOver(thing, today) ? " (OVER)" : ""}` : thing.kind === "offer" ? ", no end date given" : ""}`);
   }
+  const earlier = notedEarlier(site, today);
+  if (earlier.length) lines.push("", "Dated notes from the last reading of the site, not checked since. When one matters for this post, such as a closure or an offer for what it is about, open its page:", ...earlier.map(note => `- ${fence(note.text)} (${note.url}, read ${note.read})`));
   if (recent.length) lines.push("", "Recent posts of this business:", ...recent.map(other => `- ${other.createdAt.slice(0, 10)}, ${PLATFORMS[other.platform]}: ${fence(other.title ?? other.idea.slice(0, 80))}. "${fence(other.finalText!.slice(0, 120).replace(/\s+/gu, " "))}"`));
   return lines.join("\n");
 }
@@ -65,7 +67,8 @@ async function pictures({ user, photos, messages }: State): Promise<ModelContent
 export async function decide(state: State, steps: Step[], today: string): Promise<{ decision: Decision; canned: boolean }> {
   const wordless = !ownerWords(state).length;
   const content: ModelContentPart[] = [
-    { type: "input_text", text: `${business(state)}\n\n${aboutPost(state, today)}` },
+    reused(business(state)),
+    { type: "input_text", text: aboutPost(state, today) },
     ...await pictures(state),
     { type: "input_text", text: [
       await conversation(state),
@@ -77,7 +80,7 @@ export async function decide(state: State, steps: Step[], today: string): Promis
   ];
   const { output, canned } = await callModel({
     step: "assistant", ...STUDIO_MODELS.assistant, ownerId: state.user.id, postId: state.post.id, brandId: state.brand.id, cacheKey: `studio-assistant-${state.post.id}`,
-    messages: [{ role: "developer", content: ASSISTANT_PROMPT }, { role: "user", content }], schema: decisionSchema, canned: () => cannedDecision(state, steps),
+    messages: [{ role: "developer", content: [reused(ASSISTANT_PROMPT)] }, { role: "user", content }], schema: decisionSchema, canned: () => cannedDecision(state, steps),
   });
   return { decision: output, canned };
 }
