@@ -1,16 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
-import { api, messageOf } from "./client";
+import type { ReactNode } from "react";
 import { Icon } from "./icons";
 import { postsPath } from "./paths";
 import { PlanProvider } from "./plan";
 import { Popover } from "./select";
-import { Button, Problem } from "./ui";
+import { BrandMark } from "./ui";
 import type { BrandRef } from "./view";
 
 export type ShellUser = { name: string; email: string; guest?: boolean; canRegister?: boolean };
+/** A business in the switch menu; `unfinished` says what it still waits for. */
+export type MenuBrand = BrandRef & { unfinished?: string };
 
 export function Bar({ home = "/", children }: { home?: string; children?: ReactNode }) {
   return (
@@ -21,47 +22,53 @@ export function Bar({ home = "/", children }: { home?: string; children?: ReactN
   );
 }
 
-function Account({ user, brand }: { user: ShellUser; brand?: BrandRef | null }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  async function signOut() {
-    setBusy(true);
-    try { await api.signOut(); window.location.assign("/"); }
-    catch (failure) { setBusy(false); setError(messageOf(failure)); }
-  }
-  return <>
-    <Popover label="Account" align="right" className="k-profile" disabled={busy} trigger={user.guest ? <Icon name="user" size={20}/> : (user.name || user.email).slice(0, 2).toUpperCase()}>
-      {user.guest ? <>
-        <p>Your work stays in this browser for 7 days after your last visit.</p>
-        {user.canRegister && <Link href={brand ? `/studio/sign-up?brand=${brand.id}` : "/studio/sign-up"}><Icon name="user" size={18}/>Create an account</Link>}
-        {user.canRegister && <Link href="/studio/sign-in"><Icon name="leave" size={18}/>Sign in to another account</Link>}
-      </> : <>
-        <p>{user.email.endsWith(".invalid") ? user.name : user.email}</p>
-        <Button variant="link" icon="leave" onClick={() => void signOut()}>Sign out</Button>
-      </>}
-    </Popover>
-    {error && <Problem>{error}</Problem>}
-  </>;
+export function initialsOf({ name, email }: ShellUser) {
+  const words = (name || email).split(/[\s._-]+/u).filter(Boolean);
+  const letters = words.length > 1 ? words.slice(0, 2).map(word => [...word][0]) : [...(words[0] ?? "")].slice(0, 2);
+  return letters.join("").toUpperCase();
 }
 
-export function StudioShell({ user, brand, pictures, at, head, children }: { user: ShellUser; brand?: BrandRef | null; pictures?: string[]; at?: "posts" | "brand" | "businesses"; head?: ReactNode; children: ReactNode }) {
+function BusinessMenu({ brand, brands }: { brand: BrandRef; brands: MenuBrand[] }) {
+  return (
+    <nav className="k-nav" aria-label="Businesses">
+      <Popover label={`Switch business, now ${brand.name}`} className="k-switch" trigger={<><span>{brand.name}</span><Icon name="down" size={16} /></>}>
+        {brands.map(item => (
+          <Link key={item.id} href={item.unfinished ? `/studio/brand/${item.id}` : postsPath(item.id)} prefetch={false} aria-current={item.id === brand.id ? "true" : undefined}>
+            <BrandMark brand={item} size={30} />
+            <span>{item.name}{item.unfinished && <small>{item.unfinished}</small>}</span>
+            {item.id === brand.id && <Icon name="check" size={18} />}
+          </Link>
+        ))}
+        <hr />
+        <Link href="/studio/brand/new"><i><Icon name="plus" size={20} /></i><span>Add business</span></Link>
+      </Popover>
+    </nav>
+  );
+}
+
+type ShellProps = {
+  user: ShellUser;
+  brand?: BrandRef | null;
+  pictures?: string[];
+  /** With it the header is only a way back, `beside` it a word on where one is. Without it: the logo, the businesses and the account. */
+  back?: { href: string; label?: string; beside?: string };
+  brands?: MenuBrand[];
+  children: ReactNode;
+};
+
+export function StudioShell({ user, brand, pictures, back, brands, children }: ShellProps) {
   return (
     <PlanProvider user={user} brand={brand} pictures={pictures}>
       <div className="k-page">
         <a className="k-skip" href="#main">Skip to the page</a>
-        <Bar home={brand ? postsPath(brand.id) : "/studio"}>
-          <nav className="k-nav" aria-label="Main">
-            {brand ? <Popover label={brand.name} trigger={<><span>{brand.name}</span><Icon name="down" size={16} /></>}>
-              {at !== "posts" && <Link href={postsPath(brand.id)}><Icon name="posts" size={18}/>All posts</Link>}
-              <Link href={`/studio/brand/${brand.id}`} aria-current={at === "brand" ? "page" : undefined}><Icon name="pen" size={18}/>Business profile</Link>
-              <Link href="/studio/businesses"><Icon name="slides" size={18}/>Switch business</Link>
-              <Link href="/studio/brand/new"><Icon name="plus" size={18}/>Add business</Link>
-            </Popover> : <Link href="/studio/businesses">Businesses</Link>}
-          </nav>
+        {back ? <header className="k-bar is-back">
+          <Link className="k-back" href={back.href}><Icon name="back" size={20} />{back.label ?? "All posts"}</Link>
+          {back.beside && <span>{back.beside}</span>}
+        </header> : <Bar home="/studio">
+          {brand && brands && <BusinessMenu brand={brand} brands={brands} />}
           <span className="k-space" />
-          <Account user={user} brand={brand} />
-        </Bar>
-        {head}
+          <Link className="k-me" href="/studio/account" aria-label="Your account">{user.guest ? <Icon name="user" size={20} /> : initialsOf(user)}</Link>
+        </Bar>}
         {children}
       </div>
     </PlanProvider>

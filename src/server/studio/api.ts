@@ -19,7 +19,7 @@ import { requestMembership } from "./membership";
 import { changePost, undoChange } from "./post/changes";
 import { ownerSpend } from "./spend";
 import { parseRequest, readJson } from "./request";
-import { brandView, createBrand, failStepsInterruptedBefore, listBrands, listPosts, postView, readAssetBytes } from "./store";
+import { brandView, createBrand, deleteBrand, failStepsInterruptedBefore, listBrands, listPosts, postView, readAssetBytes } from "./store";
 import { exportPost, renderSlides } from "./visual/handlers";
 import { generateIllustration, illustrationQuote } from "./visual/illustration";
 import { updatePostImage, uploadPostImage } from "./visual/uploads";
@@ -82,7 +82,10 @@ export async function handleStudioApi(request: Request, path: string[]): Promise
         parseRequest(uuid, id);
         if (!action && method === "GET") result = { brand: await brandView(user.id, id) };
         else if (!action && method === "PATCH") result = await updateBrandDetails(user, id, await bodyOf(updateBrandRequestSchema));
-        else if (action === "analyze" && method === "POST") result = await analyzeBrand(user, id, await bodyOf(analyzeBrandRequestSchema));
+        else if (!action && method === "DELETE") {
+          await deleteBrand(user.id, id);
+          result = { deleted: true };
+        } else if (action === "analyze" && method === "POST") result = await analyzeBrand(user, id, await bodyOf(analyzeBrandRequestSchema));
         else if (action === "ideas" && method === "POST") result = await suggestIdeas(user, id);
         else if (action === "assets" && method === "POST") result = await uploadBrandAsset(user, id, request);
         else if (action === "references" && method === "GET") result = await listReferences(user, id);

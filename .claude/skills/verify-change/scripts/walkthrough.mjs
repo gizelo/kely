@@ -138,7 +138,7 @@ try {
     await page.getByRole("navigation", { name: "Your posts" }).waitFor();
     await shot("home-posts");
     await page.goto(base + brandPath);
-    await page.getByRole("heading", { name: "Business profile" }).waitFor();
+    await page.getByRole("heading", { name: /^What I know about / }).waitFor();
     await shot("brand-page");
     writeFileSync(stateFile, JSON.stringify({ storage: await context.storageState(), postPath, exports }));
     log("WALKTHROUGH OK");

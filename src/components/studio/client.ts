@@ -18,7 +18,7 @@ export class StudioRequestError extends Error {
 
 const UNREACHABLE = "Kely couldn't be reached. Your saved work is still there; try again in a moment.";
 
-async function send<T>(method: "GET" | "POST" | "PATCH", path: string, body?: unknown): Promise<T> {
+async function send<T>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<T> {
   const isForm = body instanceof FormData;
   const response = await fetch(path, {
     method,
@@ -70,6 +70,8 @@ export const api = {
   signIn: (input: { email: string; password: string; leaveGuest?: true }) => send<unknown>("POST", "/api/auth/sign-in/email", input),
   signInWithCode: (code: string) => send<unknown>("POST", "/api/auth/sign-in/code", { code }),
   signOut: () => send<unknown>("POST", "/api/auth/sign-out", {}),
+  rename: (name: string) => send<unknown>("POST", "/api/auth/update-user", { name }),
+  changePassword: (input: { currentPassword: string; newPassword: string }) => send<unknown>("POST", "/api/auth/change-password", { ...input, revokeOtherSessions: true }),
   /** Starts a guest account bound to this browser; a visitor who already has a session keeps it. */
   startGuest: () => send<unknown>("POST", "/api/auth/sign-in/anonymous", {}),
 
@@ -78,6 +80,7 @@ export const api = {
   getBrand: (brandId: string) => send<BrandResponse>("GET", studio(`brands/${brandId}`)),
   suggestIdeas: (brandId: string) => send<BrandIdeasResponse>("POST", studio(`brands/${brandId}/ideas`), {}),
   updateBrand: (brandId: string, input: UpdateBrandRequest) => send<BrandResponse>("PATCH", studio(`brands/${brandId}`), input),
+  deleteBrand: (brandId: string) => send<unknown>("DELETE", studio(`brands/${brandId}`)),
   analyzeBrand: (brandId: string, input: AnalyzeBrandRequest = {}) => send<BrandResponse>("POST", studio(`brands/${brandId}/analyze`), input),
   uploadBrandImage: (brandId: string, kind: "logo" | "photo", file: File) => send<{ asset: Asset } & BrandResponse>("POST", studio(`brands/${brandId}/assets`), fileForm(file, { kind })),
   listReferences: (brandId: string) => send<ReferencesView>("GET", studio(`brands/${brandId}/references`)),

@@ -4,8 +4,7 @@
 /* On a wide screen the page itself never scrolls: each half does. */
 .k-page:has(> .post-workspace) { height: 100dvh; min-height: 0; background: linear-gradient(90deg, var(--ground) var(--talk), var(--oat) var(--talk)); }
 .k-page:has(> .post-workspace) .k-bar { position: relative; z-index: 2; }
-.k-page:has(> .post-workspace) .k-nav { max-width: calc(var(--talk) - 130px); }
-.k-page:has(> .post-workspace) .k-profile .k-pop-trigger { background: white; }
+.k-page:has(> .post-workspace) .k-bar { padding-right: calc(100% - var(--talk) + 16px); }
 .post-workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--talk) minmax(0, 1fr); font-size: 16px; line-height: 1.45; }
 .post-conversation, .post-visual { min-width: 0; min-height: 0; }
 .post-workspace [hidden] { display: none; }
@@ -179,8 +178,7 @@
 /* One column: the post in short first, the conversation under it, the field always within reach. */
 @media (max-width: 800px) {
   .k-page:has(> .post-workspace) { height: auto; min-height: 100dvh; background: var(--ground); }
-  .k-page:has(> .post-workspace) .k-nav { max-width: none; }
-  .k-page:has(> .post-workspace) .k-profile .k-pop-trigger { background: var(--neutral); }
+  .k-page:has(> .post-workspace) .k-bar { padding-right: 18px; }
   .post-workspace { display: flex; flex-direction: column; }
   .post-visual { order: -1; flex: none; overflow: visible; padding: 14px 16px; background: var(--oat); }
   [data-stage="talk"] .post-visual { display: none; }
@@ -233,24 +231,27 @@
 .k-plan .is-offer .k-btn { width: 100%; min-height: 52px; }
 .k-plan .is-offer .k-link { text-decoration: underline; text-underline-offset: 4px; }
 
-/* ---------- Businesses ---------- */
-.biz { width: min(100% - 44px, 860px); margin: clamp(18px, 6dvh, 60px) auto 0; padding: 0 0 40px; }
-.biz-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 24px; }
-.biz h1 { font-size: clamp(32px, 3.4vw, 46px); font-weight: 800; line-height: 1.14; letter-spacing: -.05em; }
-.biz li { display: flex; align-items: center; gap: 16px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 20px; background: white; }
-.biz ul { display: grid; gap: 12px; }
-.biz .k-mark { border-radius: 50%; }
-.biz li > div { flex: 1; min-width: 0; }
-.biz h2 { font-size: 19px; letter-spacing: -.03em; overflow-wrap: anywhere; }
-.biz h2 a { text-decoration: none; }
-.biz h2 a::after { content: ""; position: absolute; inset: 0; border-radius: 20px; }
-.biz li { position: relative; transition: border-color .15s; }
-.biz li:hover { border-color: #b7aca0; }
-.biz li p { font-size: 14px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.biz li > .k-link { position: relative; padding: 0 10px; font-size: 15px; }
+/* ---------- The account ---------- */
+.acc { flex: 1; display: flex; flex-direction: column; width: min(100% - 44px, 756px); margin: clamp(18px, 4dvh, 36px) auto 0; padding-bottom: 40px; }
+.acc h1 { font-size: clamp(32px, 3.4vw, 44px); font-weight: 800; line-height: 1.12; letter-spacing: -.05em; overflow-wrap: anywhere; }
+.acc h1 + p { margin-top: 5px; color: var(--ink-2); overflow-wrap: anywhere; }
+.acc ul { margin-top: 34px; border-bottom: 1px solid var(--line); }
+.acc li a { display: flex; align-items: center; gap: 16px; min-height: 76px; border-top: 1px solid var(--line); text-decoration: none; }
+.acc li a:hover b { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: .2em; }
+.acc li span { flex: 1; min-width: 0; }
+.acc li b { display: block; font-size: 18px; font-weight: 700; }
+.acc small { font-size: 14px; color: var(--ink-2); }
+.acc-out { display: grid; justify-items: start; gap: 14px; margin-top: 34px; }
+.acc-out .k-btn { background: white; box-shadow: inset 0 0 0 1px #cfc2b5; padding-inline: 18px; font-size: 15px; }
+.acc-out .k-btn:enabled:hover { background: var(--neutral); }
+.acc form { display: grid; justify-items: start; gap: 22px; width: min(100%, 460px); margin-top: 28px; }
+.acc form .k-field { width: 100%; gap: 6px; }
+.acc form .k-label { font-size: 15px; font-weight: 700; }
+.acc form .k-input { border: 1px solid #d5ccc4; border-radius: 14px; background: white; font-size: 16px; }
+.acc form .k-input:focus { outline: 2px solid #94721e; outline-offset: 1px; }
+.acc form .k-bad { font-size: 15px; }
 @media (max-width: 600px) {
-  .biz { width: calc(100% - 36px); }
-  .biz li { flex-wrap: wrap; gap: 4px 12px; }
-  .biz li > div { flex-basis: calc(100% - 60px); }
-  .biz li > .k-link { margin-left: 46px; }
+  .acc { width: calc(100% - 36px); padding-bottom: 24px; }
+  .acc ul { margin-bottom: 34px; }
+  .acc-out { justify-items: stretch; margin-top: auto; }
 }

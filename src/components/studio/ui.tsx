@@ -128,6 +128,33 @@ export function CannedStrip({ canned }: { canned: boolean }) {
   return <p className="k-canned" role="note">Placeholder output: this server runs without model calls, so the text here was not written by a model.</p>;
 }
 
+/** Asks before something that cannot be taken back. The safe answer comes first and gets the focus. */
+export function Confirm({ title, children, keep, act, danger, busy, busyLabel, error, onKeep, onAct }: {
+  title: string; children: ReactNode; keep: string; act: string; danger?: boolean; busy?: boolean; busyLabel?: string; error?: string; onKeep: () => void; onAct: () => void;
+}) {
+  const id = useId();
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog ref={ref} role="alertdialog" className="k-confirm" aria-labelledby={`${id}-title`} aria-describedby={`${id}-text`}
+      onCancel={event => { event.preventDefault(); if (!busy) onKeep(); }} onClick={event => { if (!busy && event.target === ref.current) onKeep(); }}>
+      <div>
+        <h2 id={`${id}-title`}>{title}</h2>
+        <p id={`${id}-text`}>{children}</p>
+        {error && <Problem small>{error}</Problem>}
+        <div>
+          <Button variant="plain" disabled={busy} onClick={onKeep}>{keep}</Button>
+          <Button className={danger ? "is-danger" : undefined} busy={busy} busyLabel={busyLabel} onClick={onAct}>{act}</Button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
 export function Modal({ label, close, children, busy, onStep }: {
   label: string; close: () => void; children: ReactNode; busy?: boolean; onStep?: (amount: number) => void;
 }) {

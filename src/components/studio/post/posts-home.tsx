@@ -8,7 +8,7 @@ import { Icon, PLATFORM_ICON, type IconName } from "../icons";
 import { usePlan } from "../plan";
 import { PLATFORM_OPTIONS } from "../platform";
 import { Select } from "../select";
-import { StudioShell, type ShellUser } from "../shell";
+import { StudioShell, type MenuBrand, type ShellUser } from "../shell";
 import { Button, IconButton, Problem } from "../ui";
 import { usePolling } from "../use-polling";
 import { calendarDay, dayOf, isMaking, POST_STATUS_WORD, titleOf, toPostRowVM, type BrandRef, type PostRowVM } from "../view";
@@ -21,7 +21,7 @@ const MAX_IDEAS = 5;
 type Idea = { idea: string; url?: string; ends?: string | null };
 
 export function NewPost({ brand, topics, withPictures, lastPlatform, posts, empty, heading, pending, fresh, canLook }: {
-  fresh?: BrandIdeas | null; canLook?: boolean; heading?: ReactNode; pending?: boolean; brand: BrandRef; topics: string[]; withPictures: boolean; lastPlatform: Platform | null; posts: PostRowVM[]; empty: boolean }) {
+  fresh?: BrandIdeas | null; canLook?: boolean; heading: ReactNode; pending?: boolean; brand: BrandRef; topics: string[]; withPictures: boolean; lastPlatform: Platform | null; posts: PostRowVM[]; empty: boolean }) {
   const openPlan = usePlan();
   const [text, setText] = useState("");
   const [platform, setPlatform] = useState<Platform>(lastPlatform ?? DEFAULT_PLATFORM);
@@ -127,7 +127,7 @@ export function NewPost({ brand, topics, withPictures, lastPlatform, posts, empt
   const ideas = [...news, ...topics.map((idea): Idea => ({ idea }))].filter((item, index, all) => !used.has(item.idea) && all.findIndex(other => other.idea === item.idea) === index).slice(0, MAX_IDEAS);
   return (
     <section aria-label="New post">
-      {heading === undefined ? <h1>What’s new at {brand.name}?</h1> : heading}
+      {heading}
       <form className="butter-input" onSubmit={event => { event.preventDefault(); void start(); }}
         onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); if (!busy && !queued) void photos.pick(event.dataTransfer.files); }}>
         <textarea ref={field} aria-label="What’s new" value={text} placeholder="Tell me, send a photo, or ask me anything about your posts"
@@ -182,7 +182,7 @@ function PostCard({ post }: { post: PostRowVM }) {
   );
 }
 
-export function PostsHome({ user, brand, topics, fresh, canLook, withPictures, initialPosts, empty, saved }: { fresh: BrandIdeas | null; canLook: boolean; saved?: boolean; user: ShellUser; brand: BrandRef; topics: string[]; withPictures: boolean; initialPosts: PostRowVM[]; empty: boolean }) {
+export function PostsHome({ user, brand, brands, topics, fresh, canLook, withPictures, initialPosts, empty, saved }: { fresh: BrandIdeas | null; canLook: boolean; saved?: boolean; user: ShellUser; brand: BrandRef; brands: MenuBrand[]; topics: string[]; withPictures: boolean; initialPosts: PostRowVM[]; empty: boolean }) {
   const [notice, setNotice] = useState(saved);
   useEffect(() => {
     if (!saved) return;
@@ -195,10 +195,14 @@ export function PostsHome({ user, brand, topics, fresh, canLook, withPictures, i
   const [posts, setPosts] = useState(initialPosts);
   usePolling(posts.some(post => isMaking(post)), () => api.listPosts(brand.id), value => setPosts(value.posts.map(toPostRowVM)), 4000);
   return (
-    <StudioShell user={user} brand={brand} at="posts" pictures={posts.flatMap(post => post.cover ?? [])}>
+    <StudioShell user={user} brand={brand} brands={brands} pictures={posts.flatMap(post => post.cover ?? [])}>
       <main id="main" className="k-main butter-home" tabIndex={-1}>
         {notice && <p className="k-saved" role="status"><Icon name="check" size={16}/>Your work is saved to your account.</p>}
-        <NewPost brand={brand} topics={topics} fresh={fresh} canLook={canLook} withPictures={withPictures} lastPlatform={posts[0]?.platform ?? null} posts={posts} empty={empty} />
+        <NewPost brand={brand} topics={topics} fresh={fresh} canLook={canLook} withPictures={withPictures} lastPlatform={posts[0]?.platform ?? null} posts={posts} empty={empty}
+          heading={<div className="butter-head">
+            <h1>What’s new at {brand.name}?</h1>
+            <Link className="k-round" href={`/studio/brand/${brand.id}`} aria-label={`${brand.name} settings`} title={`${brand.name} settings`}><Icon name="settings" /></Link>
+          </div>} />
         {posts.length > 0 && (
           <nav className="k-sec" aria-label="Your posts">
             <div className="k-sec-head"><h2>Your posts</h2></div>

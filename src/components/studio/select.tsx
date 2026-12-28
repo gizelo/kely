@@ -3,7 +3,7 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 
-/** One keyboard and light-dismiss model for account, business and choice popovers. */
+/** One keyboard and light-dismiss model for the business menu and choice popovers. */
 export function Popover({ label, trigger, children, className = "", disabled, align = "left", listbox = false }: {
   label: string; trigger: ReactNode; children: ReactNode; className?: string; disabled?: boolean;
   align?: "left" | "right"; listbox?: boolean;

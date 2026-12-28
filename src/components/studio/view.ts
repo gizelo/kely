@@ -137,10 +137,13 @@ const PLAIN_CHECK: Partial<Record<SlideCheck["kind"], string>> = {
   contrast: "Some words may be hard to read.", font: "The font did not load.", image: "A photo did not load.",
 };
 
+/** The checks word some notes as orders to the painter; the owner only needs to know where to look. */
+const plainNote = (message: string) => message.replace(/ is hard to read:.*$/su, " may be hard to read.").replace(/^a letter in (.+) is malformed$/su, "Check the letters in $1.").replace(/ stands too close to the edge$/u, " stands close to the edge.");
+
 /** What to look at before publishing, in words for the owner: faults, and what could not be checked. */
 export function thingsToCheck(checks: SlideCheck[][] = []) {
   const said = (wanted: (check: SlideCheck) => boolean) => [...new Set(checks.flatMap((found, index) => found.filter(wanted)
-    .map(check => `${checks.length > 1 ? `Picture ${index + 1}: ` : ""}${PLAIN_CHECK[check.kind] ?? check.message}`)))];
+    .map(check => `${checks.length > 1 ? `Picture ${index + 1}: ` : ""}${PLAIN_CHECK[check.kind] ?? plainNote(check.message)}`)))];
   return { faults: said(check => check.severity === "error"), notes: said(check => check.severity === "warning" && (check.kind === "text" || check.kind === "product")) };
 }
 

@@ -5,6 +5,7 @@ import { MAX_SENT_PHOTOS, PHOTO_ONLY_IDEA, type Platform, type PostResponse } fr
 import { api, messageOf, StudioRequestError } from "../client";
 import { GuestSignup } from "../onboarding/guest-signup";
 import { usePlan } from "../plan";
+import { postsPath } from "../paths";
 import { StudioShell, type ShellUser } from "../shell";
 import { useTabSignal } from "../tab-signal";
 import { Button, Problem, Toast } from "../ui";
@@ -164,5 +165,5 @@ function PostWorkspace({ user, initial, brand }: Props) {
 }
 
 export function PostScreen(props: Props) {
-  return <StudioShell user={props.user} brand={props.brand} pictures={props.initial.slides?.assetIds.map(assetUrl)}><PostWorkspace {...props} /></StudioShell>;
+  return <StudioShell user={props.user} brand={props.brand} back={{ href: postsPath(props.brand.id), beside: props.brand.name }} pictures={props.initial.slides?.assetIds.map(assetUrl)}><PostWorkspace {...props} /></StudioShell>;
 }

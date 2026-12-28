@@ -17,3 +17,8 @@ export async function requireStudioUser(): Promise<StudioViewer> {
   if (!user) redirect(studioGuestEnabled() ? "/" : "/studio/sign-in");
   return user;
 }
+
+/** False for guests and for people who sign in with a personal code. */
+export async function hasPassword(): Promise<boolean> {
+  return (await auth.api.listUserAccounts({ headers: await headers() })).some(account => account.providerId === "credential");
+}

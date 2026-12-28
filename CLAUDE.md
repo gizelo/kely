@@ -55,6 +55,6 @@ Agent `studio-reviewer` checks a diff against the contract. Area rules load by p
 
 - Server: `src/server/studio/` (layout in `docs/studio-architecture.md`); shared outside it are only `auth.ts`, `config.ts`, `runtime-settings.ts`, `db/`, `errors.ts`, `request-boundary.ts`, `rate-limit.ts`.
 - Client: `src/components/studio/`, the landing in `src/components/landing/`, pages in `src/app/` (`/` is the landing, `/studio/*` the app).
-- Schema: `migrations/`; the next migration is `007_*.sql`.
+- Schema: `migrations/`; the next migration is `008_*.sql`.
 - Cloud: `Dockerfile`, `render.yaml`, `scripts/cloud-start.ts`; guide in `docs/studio-deploy.md`.
 - `output/` holds local outputs (ignored by git) and is not part of the app.

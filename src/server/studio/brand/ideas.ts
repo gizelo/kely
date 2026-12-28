@@ -39,6 +39,8 @@ const running = new Map<string, Promise<BrandIdeas>>();
 async function look(ownerId: string, brand: Brand): Promise<BrandIdeas> {
   const now = new Date();
   const site = await newsPages(brand.website);
+  // The business may have been deleted while its pages were read.
+  await requireBrand(ownerId, brand.id);
   const { output, canned } = await callModel({
     step: "brand_ideas", ...STUDIO_MODELS.ideas, webSearches: MAX_SEARCHES, ownerId, brandId: brand.id, schema: outputSchema,
     canned: () => ({ ideas: site.flatMap(page => (page.text.match(/[^\n.!?]{40,160}[.!?]/gu) ?? []).slice(0, 2).map(quote => ({ idea: `[Canned] ${quote.trim()}`, url: page.url, quote: quote.trim(), ends: "" }))).slice(0, 3) }),

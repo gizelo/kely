@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { PoolClient } from "pg";
 import { pool, transaction } from "../db";
@@ -57,13 +57,19 @@ export async function createBrand(ownerId: string, input: NewBrand): Promise<Bra
   return brandFromRow(row);
 }
 
+/** The owner's brands, the one used last first. */
 export async function listBrands(ownerId: string): Promise<Brand[]> {
   await failInterruptedBrands(ownerId);
-  const { rows } = await pool.query("SELECT * FROM studio_brand WHERE owner_id=$1 ORDER BY created_at DESC", [ownerId]);
+  const { rows } = await pool.query("SELECT * FROM studio_brand WHERE owner_id=$1 ORDER BY opened_at DESC, created_at DESC", [ownerId]);
   return rows.map(brandFromRow);
 }
 
-/** The brand the interface opens: the ready one, or the newest while none is. `brands` as `listBrands` gives them. */
+/** Remembers the brand as the one used last. `updated_at` stays: it tells a live reading from a lost one. */
+export async function openBrand(ownerId: string, brandId: string): Promise<void> {
+  await pool.query("UPDATE studio_brand SET opened_at=now() WHERE id=$1 AND owner_id=$2", [brandId, ownerId]);
+}
+
+/** The brand the interface opens: the ready one used last, or any while none is ready. `brands` as `listBrands` gives them. */
 export const currentBrand = (brands: Brand[]): Brand | undefined => brands.find(brand => brand.status === "ready") ?? brands[0];
 
 export async function getBrand(ownerId: string, brandId: string): Promise<Brand | null> {
@@ -151,6 +157,40 @@ const profileBack = ({ kit }: Brand, { style, ...profile }: Profile): BrandPatch
   return { ...profile, kit: { ...rest, ...(style ? { style } : {}) } };
 };
 
+/**
+ * Deletes a brand for good with everything made for it. Its `studio_spend` rows stay, and a `brand_deleted` event keeps
+ * how much of the free allowance it had used, so deleting gives none of it back. A step still running for it finds its
+ * row gone and stops.
+ */
+export async function deleteBrand(ownerId: string, brandId: string): Promise<void> {
+  const remove = () => transaction(async client => {
+    await lockTrial(client, ownerId);
+    await lockBrand(client, ownerId, brandId);
+    const { rows } = await client.query<{ id: string }>("SELECT id FROM studio_post WHERE owner_id=$1 AND brand_id=$2 FOR UPDATE", [ownerId, brandId]);
+    const posts = rows.map(row => row.id);
+    const { rows: [used] } = await client.query<{ edits: number }>(`SELECT count(*)::int AS edits FROM studio_event WHERE owner_id=$1 AND post_id=ANY($2) AND ${TRIAL_EDIT}`, [ownerId, posts]);
+    await appendEvent(ownerId, { type: "brand_deleted", payload: { posts: posts.length, edits: used.edits } }, client);
+
+    const both = [ownerId, brandId, posts];
+    const ofBrand = "owner_id=$1 AND (brand_id=$2 OR post_id=ANY($3))";
+    await client.query("SELECT set_config('kely.deleting_business','on',true)");
+    await client.query(`DELETE FROM studio_event WHERE ${ofBrand}`, both);
+    await client.query("DELETE FROM studio_message WHERE owner_id=$1 AND post_id=ANY($2)", [ownerId, posts]);
+    await client.query(`DELETE FROM studio_source WHERE ${ofBrand}`, both);
+    const blobs = await client.query<{ asset_id: string }>(`DELETE FROM studio_asset_blob WHERE owner_id=$1 AND asset_id IN (SELECT id FROM studio_asset WHERE ${ofBrand}) RETURNING asset_id`, both);
+    const assets = await client.query<{ id: string; storage_key: string }>(`DELETE FROM studio_asset WHERE ${ofBrand} RETURNING id, storage_key`, both);
+    await client.query("UPDATE studio_post SET chosen_variant_id=NULL WHERE owner_id=$1 AND id=ANY($2)", [ownerId, posts]);
+    await client.query("DELETE FROM studio_variant WHERE owner_id=$1 AND post_id=ANY($2)", [ownerId, posts]);
+    await client.query("DELETE FROM studio_post WHERE owner_id=$1 AND id=ANY($2)", [ownerId, posts]);
+    await client.query("DELETE FROM studio_brand WHERE owner_id=$1 AND id=$2", [ownerId, brandId]);
+    const inDb = new Set(blobs.rows.map(row => row.asset_id));
+    return assets.rows.filter(row => !inDb.has(row.id)).map(row => row.storage_key);
+  });
+  // Work on a post locks the post first and the brand second, so the two can deadlock; Postgres then undoes one whole.
+  const files = await remove().catch((error: { code?: string }) => { if (error.code === "40P01") return remove(); throw error; });
+  await removeAssetFiles(files);
+}
+
 // ---------- Posts ----------
 
 function postFromRow(row: Row): Post {
@@ -163,9 +203,11 @@ function postFromRow(row: Row): Post {
   });
 }
 
+const lockTrial = (client: PoolClient, ownerId: string) => client.query("SELECT pg_advisory_xact_lock(hashtextextended('studio_trial:' || $1, 0))", [ownerId]);
+
 /** Refuses work past the free allowance. The lock keeps two parallel requests from both taking the last of it. */
 async function assertTrial(client: PoolClient, ownerId: string, kind: keyof Trial) {
-  await client.query("SELECT pg_advisory_xact_lock(hashtextextended('studio_trial:' || $1, 0))", [ownerId]);
+  await lockTrial(client, ownerId);
   if ((await trialLeft(ownerId, client))?.[kind] === 0) throw trialExhausted();
 }
 
@@ -212,6 +254,11 @@ export async function createVersion(ownerId: string, original: Post, platform: P
 export async function lastPlatform(ownerId: string, brandId: string): Promise<Platform | null> {
   const { rows: [row] } = await pool.query("SELECT platform FROM studio_post WHERE owner_id=$1 AND brand_id=$2 ORDER BY created_at DESC LIMIT 1", [ownerId, brandId]);
   return row ? (row.platform as Platform) : null;
+}
+
+export async function countPosts(ownerId: string, brandId: string): Promise<number> {
+  const { rows: [row] } = await pool.query<{ posts: number }>("SELECT count(*)::int AS posts FROM studio_post WHERE owner_id=$1 AND brand_id=$2", [ownerId, brandId]);
+  return row.posts;
 }
 
 export async function listPosts(ownerId: string, brandId?: string): Promise<ListedPost[]> {
@@ -452,6 +499,7 @@ export async function insertAssets(client: PoolClient, ownerId: string, inputs: 
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended('studio_asset_bytes',0))");
   await assertRoom(client, ownerId, inputs.reduce((sum, input) => sum + input.bytes.byteLength, 0));
   const assets: Asset[] = [];
+  const files: string[] = [];
   for (const input of inputs) {
     const id = randomUUID();
     const storageKey = `${id}.${EXTENSIONS[input.contentType]}`;
@@ -459,11 +507,15 @@ export async function insertAssets(client: PoolClient, ownerId: string, inputs: 
       const root = assetRoot();
       await mkdir(root, { recursive: true, mode: 0o700 });
       await writeFile(path.join(root, storageKey), input.bytes, { flag: "wx", mode: 0o600 });
+      files.push(storageKey);
     }
     const { rows: [row] } = await client.query(
       "INSERT INTO studio_asset(id,owner_id,post_id,brand_id,kind,content_type,storage_key,size_bytes,sha256,meta) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *",
       [id, ownerId, input.postId ?? null, input.brandId ?? null, input.kind, input.contentType, storageKey, input.bytes.byteLength, createHash("sha256").update(input.bytes).digest("hex"), JSON.stringify(assetMetaSchema.parse(input.meta ?? {}))],
-    );
+    ).catch(async error => {
+      await removeAssetFiles(files);
+      throw error;
+    });
     if (inDb) await client.query("INSERT INTO studio_asset_blob(asset_id,owner_id,bytes) VALUES($1,$2,$3)", [id, ownerId, input.bytes]);
     assets.push(assetFromRow(row));
   }
@@ -472,8 +524,8 @@ export async function insertAssets(client: PoolClient, ownerId: string, inputs: 
 
 /**
  * Whether `incoming` more bytes fit under both byte ceilings. Writes call it under the asset lock, so parallel writes
- * cannot jointly pass; callers call it without the lock to stop before paid or wasted work. Nothing an owner can still
- * reach is removed to make room; `retention.ts` frees only the bytes of guests whose session has expired.
+ * cannot jointly pass; callers call it without the lock to stop before paid or wasted work. Nothing is removed to make
+ * room: bytes come free when an owner deletes a business, or in `retention.ts` for guests whose session has expired.
  */
 async function assertRoom(client: Queryable, ownerId: string, incoming: number) {
   const ownerCap = studioOwnerBytesCap();
@@ -517,6 +569,16 @@ export async function updateAssetMeta(ownerId: string, assetId: string, patch: A
 export async function getAsset(ownerId: string, assetId: string): Promise<Asset | null> {
   const { rows: [row] } = await pool.query("SELECT * FROM studio_asset WHERE id=$1 AND owner_id=$2", [assetId, ownerId]);
   return row ? assetFromRow(row) : null;
+}
+
+/** Removes the files of assets whose rows are gone. */
+export async function removeAssetFiles(keys: string[]): Promise<void> {
+  let failed = 0;
+  for (const key of keys) {
+    if (!STORAGE_KEY.test(key)) continue;
+    await unlink(path.join(assetRoot(), key)).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") failed += 1; });
+  }
+  if (failed) console.warn("Studio could not remove some files of deleted assets.", { failed });
 }
 
 /** Bytes stored in Postgres win; otherwise they are read from disk, so assets written under either store stay readable. */
@@ -699,11 +761,16 @@ export async function changeReads(ownerId: string, postId: string): Promise<numb
 
 export const trialExhausted = () => new AppError("trial_exhausted", "You've used your free allowance. Everything you made is saved and can still be downloaded.", 402);
 
-/** Null without an allowance to count. A request that changed nothing does not use one up; an undone change does. */
+/** A request that changed nothing does not use up the allowance; an undone change does. */
+const TRIAL_EDIT = "type='post_changed' AND payload ? 'before' AND NOT payload ? 'part' AND NOT payload->'before' ? 'brand'";
+
+/** Null without an allowance to count. What was used for a business deleted since still counts. */
 export async function trialLeft(ownerId: string, client: Queryable = pool): Promise<Trial | null> {
   if (!studioTrialEnabled()) return null;
   const { rows: [used] } = await client.query<{ posts: number; edits: number }>(
-    "SELECT (SELECT count(*) FROM studio_post WHERE owner_id=$1)::int AS posts, (SELECT count(*) FROM studio_event WHERE owner_id=$1 AND type='post_changed' AND payload ? 'before' AND NOT payload ? 'part' AND NOT payload->'before' ? 'brand')::int AS edits", [ownerId]);
+    `SELECT ((SELECT count(*) FROM studio_post WHERE owner_id=$1) + coalesce(sum((payload->>'posts')::int) FILTER (WHERE type='brand_deleted'),0))::int AS posts,
+            (count(*) FILTER (WHERE ${TRIAL_EDIT}) + coalesce(sum((payload->>'edits')::int) FILTER (WHERE type='brand_deleted'),0))::int AS edits
+       FROM studio_event WHERE owner_id=$1`, [ownerId]);
   return { postsLeft: Math.max(0, TRIAL_POSTS - used.posts), editsLeft: Math.max(0, TRIAL_EDITS - used.edits) };
 }
 

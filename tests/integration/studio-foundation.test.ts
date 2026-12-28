@@ -177,3 +177,60 @@ test("a call with an unknown outcome keeps its worst case, while a settled call 
   assert.equal((await spentMicros()) - base, 601_500);
   await assert.rejects(db.pool.query("UPDATE studio_spend SET cost_micros=0 WHERE id=$1", [unknown]));
 });
+
+test("deleting a business removes all of it, and gives back neither its spend nor its free allowance", async () => {
+  const owner = await user();
+  const fill = async (name: string) => {
+    const brand = await store.createBrand(owner, { name, website: "", language: "en", examples: [] });
+    const post = await store.createPost(owner, { brandId: brand.id, platform: "linkedin", job: "update", idea: "News" });
+    const angle = { id: "A1", idea: "Idea", hook: "Hook", ref_id: "F1", ref_quote: "Quote", takeaway: "Takeaway", missing: "", check: null, passed: true, kept: true, keep_note: "" };
+    const [variant] = await store.replaceVariants(owner, post.id, [{ angle, draft: { post: "Text", used_refs: ["F1"], placeholders: [], voice_note: "" }, spans: [], text: "Text", canned: true }]);
+    await store.updatePost(owner, post.id, { chosenVariantId: variant.id });
+    const version = await store.createVersion(owner, post, "instagram", client => client.query("INSERT INTO studio_message(id,owner_id,post_id,author,text) VALUES($1,$2,$3,'owner','Hello')", [randomUUID(), owner, post.id]));
+    await db.pool.query("INSERT INTO studio_source(id,owner_id,brand_id,url,opened) VALUES($1,$2,$3,'https://example.com/',true)", [randomUUID(), owner, brand.id]);
+    const photo = await store.createAsset(owner, { brandId: brand.id, kind: "photo", contentType: "image/png", bytes: Buffer.from("photo") });
+    const slide = await store.createAsset(owner, { postId: version.post.id, kind: "slide", contentType: "image/png", bytes: Buffer.from("slide") });
+    await store.appendEvent(owner, { postId: post.id, type: "post_changed", payload: { request: "Shorter", result: "Done", before: { finalText: "Text" }, after: { finalText: "T" } } });
+    await spend.reserveSpend({ ownerId: owner, brandId: brand.id, postId: post.id, step: "analyze", model: "gpt-6.1-terra", worstCaseMicros: 1_000 }, 100, null);
+    return { brand, assets: [photo, slide] };
+  };
+  const gone = await fill("Closed shop");
+  const kept = await fill("Open shop");
+  const files = (assets: { id: string }[]) => assets.map(asset => existsSync(path.join(assetRoot, `${asset.id}.png`)));
+
+  await rejectsNotFound(store.deleteBrand(await user(), gone.brand.id));
+  await store.deleteBrand(owner, gone.brand.id);
+
+  const { rows: [left] } = await db.pool.query(
+    `SELECT (SELECT count(*) FROM studio_brand WHERE owner_id=$1)::int AS brands, (SELECT count(*) FROM studio_post WHERE owner_id=$1)::int AS posts, (SELECT count(*) FROM studio_variant WHERE owner_id=$1)::int AS variants,
+            (SELECT count(*) FROM studio_message WHERE owner_id=$1)::int AS messages, (SELECT count(*) FROM studio_source WHERE owner_id=$1)::int AS sources, (SELECT count(*) FROM studio_asset WHERE owner_id=$1)::int AS assets,
+            (SELECT count(*) FROM studio_event WHERE owner_id=$1 AND type='post_changed')::int AS changes, (SELECT count(*) FROM studio_spend WHERE owner_id=$1)::int AS spend`, [owner]);
+  assert.deepEqual(left, { brands: 1, posts: 2, variants: 1, messages: 1, sources: 1, assets: 2, changes: 1, spend: 2 });
+  assert.deepEqual([files(gone.assets), files(kept.assets)], [[false, false], [true, true]]);
+  await assert.rejects(db.pool.query("DELETE FROM studio_event WHERE owner_id=$1", [owner]), /append-only/u);
+
+  await store.deleteBrand(owner, kept.brand.id);
+  process.env.KELY_STUDIO_TRIAL = "true";
+  try {
+    assert.deepEqual(await store.trialLeft(owner), { postsLeft: 0, editsLeft: 0 });
+  } finally {
+    delete process.env.KELY_STUDIO_TRIAL;
+  }
+});
+
+test("the business used last opens next, and an unfinished one only when no other is ready", async () => {
+  const owner = await user();
+  const make = async (name: string, ready: boolean) => {
+    const brand = await store.createBrand(owner, { name, website: "", language: "en", examples: [] });
+    return ready ? store.updateBrand(owner, brand.id, { status: "ready" }) : brand;
+  };
+  const first = await make("First", true);
+  const second = await make("Second", true);
+  const draft = await make("Draft", false);
+  const current = async () => store.currentBrand(await store.listBrands(owner))?.id;
+  assert.equal(await current(), second.id);
+  await store.openBrand(owner, first.id);
+  assert.equal(await current(), first.id);
+  for (const brand of [first, second]) await store.deleteBrand(owner, brand.id);
+  assert.equal(await current(), draft.id);
+});

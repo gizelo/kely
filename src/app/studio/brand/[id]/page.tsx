@@ -4,7 +4,7 @@ import { BrandScreen } from "@/components/studio/brand/brand-screen";
 import { currentThings, toBrandVM } from "@/components/studio/view";
 import { AppError } from "@/server/errors";
 import { listSources } from "@/server/studio/conversation-store";
-import { brandView, listAssets } from "@/server/studio/store";
+import { brandView, countPosts, listAssets, listBrands } from "@/server/studio/store";
 import { requireStudioUser } from "../../session";
 
 export const dynamic = "force-dynamic";
@@ -22,5 +22,6 @@ export default async function StudioBrandPage({ params }: { params: Promise<{ id
     .map(asset => ({ id: asset.id, kind: asset.kind, url: asset.url, meta: asset.meta }));
   const things = currentThings(await listSources(user.id, { brandId: brand.id }), new Date().toISOString().slice(0, 10))
     .filter((thing, index, all) => all.findIndex(other => other.claim === thing.claim) === index);
-  return <BrandScreen key={brand.id} user={user} things={things} initial={toBrandVM(brand)} initialAssets={assets} />;
+  const [posts, brands] = await Promise.all([countPosts(user.id, brand.id), listBrands(user.id)]);
+  return <BrandScreen key={brand.id} user={user} posts={posts} others={brands.some(other => other.id !== brand.id && other.status === "ready")} things={things} initial={toBrandVM(brand)} initialAssets={assets} />;
 }

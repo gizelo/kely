@@ -11,28 +11,32 @@ import { NewPost } from "../post/posts-home";
 import { SourceLink } from "../post/cards";
 import { StudioShell, type ShellUser } from "../shell";
 import { useTabSignal } from "../tab-signal";
+import { useUnsaved } from "../use-unsaved";
 import { Icon, type IconName } from "../icons";
-import { Button, CannedStrip, Problem, Toast } from "../ui";
+import { Button, CannedStrip, Confirm, Problem, Toast } from "../ui";
 import { usePolling } from "../use-polling";
 import { brandRef, calendarDay, errorDetail, toBrandVM, type AssetVM, type BrandVM, type CurrentThingVM } from "../view";
+import { DeleteBusiness } from "./delete-business";
 import { AddFact, BrandBoard, brandImages, BrandPictures, FactList, hostOf, LanguageSelect, styleOf, UploadButton, VoiceControls } from "./parts";
 import { PublishedPosts } from "./post-style";
 import { descriptionOf, suggestions } from "./profile-helpers";
 import { Highlights, Reading } from "./reading";
 import { BrandFields, changedWords, isComplete, wordsOf } from "./sentence";
 
-type Screen = { user: ShellUser; initial: BrandVM; initialAssets: AssetVM[]; things: CurrentThingVM[] };
+/** `posts`: how many the business has. `others`: another business is ready, so there are posts to go back to. */
+type Screen = { user: ShellUser; initial: BrandVM; initialAssets: AssetVM[]; things: CurrentThingVM[]; posts: number; others: boolean };
 type ProfileProps = {
   brand: BrandVM;
   assets: AssetVM[];
   things: CurrentThingVM[];
+  posts: number;
   onBrand: (brand: BrandVM) => void;
   onAssets: Dispatch<SetStateAction<AssetVM[]>>;
   onBack?: () => void;
 };
 
 /** The first post can start while the site is being read. Reviewing the full profile is optional. */
-export function BrandScreen({ user, initial, initialAssets, things }: Screen) {
+export function BrandScreen({ user, initial, initialAssets, things, posts, others }: Screen) {
   const router = useRouter();
   const [brand, setBrand] = useState(initial);
   const [assets, setAssets] = useState(initialAssets);
@@ -100,11 +104,11 @@ export function BrandScreen({ user, initial, initialAssets, things }: Screen) {
   const images = brandImages(assets).length;
   const ideas = brand.status === "ready" ? suggestions(brand) : [];
   return (
-    <StudioShell user={user} brand={brandRef(brand)} at="brand">
+    <StudioShell user={user} brand={brandRef(brand)} back={profile ? { href: postsPath(brand.id) } : others ? { href: "/studio" } : undefined}>
       <main id="main" className={`k-main ob-main ${profile ? "ob-profile" : "butter-home ob-setup"}`} tabIndex={-1}>
-        {profile && <BrandPage brand={brand} assets={assets} things={things} onBrand={setBrand}
+        {profile && <BrandPage brand={brand} assets={assets} things={things} posts={posts} onBrand={setBrand}
           onAssets={setAssets} onBack={showStarter ? () => showProfile(false) : undefined} />}
-        {failed && <ReadFailed brand={brand} onBrand={setBrand} />}
+        {failed && <><ReadFailed brand={brand} onBrand={setBrand} /><DeleteBusiness brand={brand} posts={posts} /></>}
         {/* Leave the composer mounted through polling, inline retries and the optional business review. */}
         {showStarter && <div hidden={failed || profile}>
           {reading ? <>
@@ -212,7 +216,7 @@ function ReadingNotes({ notes, host, concise }: { notes: string[]; host: string;
   );
 }
 
-function BrandPage({ brand, assets, things, onBrand, onAssets, onBack }: ProfileProps) {
+function BrandPage({ brand, assets, things, posts, onBrand, onAssets, onBack }: ProfileProps) {
   const [toast, setToast] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -237,12 +241,7 @@ function BrandPage({ brand, assets, things, onBrand, onAssets, onBack }: Profile
   const valid = isComplete(words, brand) && (!audienceChanged || description.audience.trim()) && (!voiceChanged || description.voice.trim());
   const locked = saving || reading;
 
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  const { leaving, stay, leave } = useUnsaved(dirty);
 
   function reset(next: BrandVM) {
     setWords(wordsOf(next));
@@ -322,8 +321,7 @@ function BrandPage({ brand, assets, things, onBrand, onAssets, onBack }: Profile
     <>
       <div className="ob-top">
         <h1>What I know about {brand.name}</h1>
-        <Button variant="plain" icon="back" small disabled={locked || dirty}
-          onClick={onBack ?? (() => window.location.assign(postsPath(brand.id)))}>{onBack ? "Back to my post" : "Back to posts"}</Button>
+        {onBack && <Button variant="plain" icon="back" small disabled={locked || dirty} onClick={onBack}>Back to my post</Button>}
       </div>
       <p className="ob-intro" suppressHydrationWarning>Updated {updated} · Changes apply to new posts.</p>
       {brand.error?.step === "analyze" && <Problem small>I couldn’t read {host || "the site"} this time. {errorDetail(brand.error)} Your saved details are still here.</Problem>}
@@ -369,6 +367,8 @@ function BrandPage({ brand, assets, things, onBrand, onAssets, onBack }: Profile
         <a className="ob-host" href={brand.website} target="_blank" rel="noreferrer noopener"><Icon name="globe" size={18} /><span>{host}</span><Icon name="outside" size={15} /></a>
         <Button variant="link" icon="again" busy={reading} busyLabel="Starting…" disabled={locked || dirty} onClick={() => void readAgain()}>Read site again</Button>
       </div>}
+      <DeleteBusiness brand={brand} posts={posts} leave={leave} />
+      {leaving && <Confirm title="Leave without saving?" keep="Keep editing" act="Leave" onKeep={stay} onAct={() => leave(leaving)}>Your changes to {brand.name} aren’t saved yet.</Confirm>}
       {(dirty || error) && <div className="ob-save">
         {error && <Problem small>{error}</Problem>}
         {dirty && <>
