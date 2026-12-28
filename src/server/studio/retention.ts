@@ -1,7 +1,5 @@
-import { unlink } from "node:fs/promises";
-import path from "node:path";
 import { transaction } from "../db";
-import { studioAssetRoot } from "./env";
+import { removeAssetFiles } from "./store";
 
 const RETENTION_LOCK = 6381052;
 const PRUNE_EVERY_MS = 60 * 60 * 1000;
@@ -36,19 +34,8 @@ export async function pruneUnreachableGuests(): Promise<PruneResult | null> {
     };
   });
   if (!outcome) return null;
-  await removeFiles(outcome.files);
+  await removeAssetFiles(outcome.files);
   return outcome.result;
-}
-
-async function removeFiles(keys: string[]) {
-  if (keys.length === 0) return;
-  const root = path.resolve(studioAssetRoot());
-  let failed = 0;
-  for (const key of keys) {
-    if (path.basename(key) !== key) continue;
-    await unlink(path.join(root, key)).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") failed += 1; });
-  }
-  if (failed) console.warn("Studio could not remove some files of unreachable guests.", { failed });
 }
 
 /** Runs the prune and logs what it freed; never throws. */

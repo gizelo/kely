@@ -41,21 +41,24 @@ export function CodeScreen({ site: siteParam }: { site: string | null }) {
   }
 
   return (
-    <div className="k-page">
+    <div className="k-page access-page">
       <a className="k-skip" href="#main">Skip to the form</a>
-      <Bar><span className="k-space" /><Link className="k-link" href="/">Back to the start</Link></Bar>
-      <main id="main" className="k-main" tabIndex={-1}>
-        <form className="k-box" onSubmit={event => void submit(event)} noValidate>
-          <h1 className="k-h">
-            My code is <span className="k-nowrap"><input ref={field} className="k-f k-code" style={{ width: "9.6em" }} aria-label="Your code" type="text" name="code" autoComplete="one-time-code" autoCapitalize="characters" autoCorrect="off" spellCheck={false} placeholder="KELY-XXXXX-XXXXX"
-              value={code} maxLength={100} aria-invalid={error ? true : undefined} aria-describedby={error ? "code-error" : "code-help"} onChange={event => { setCode(event.target.value); setError(null); }} />.</span>
-          </h1>
-          {error && <Problem id="code-error">{error.wrongCode ? "That code doesn't open a workspace. Check it letter by letter against your invitation." : error.text}</Problem>}
-          <div className="k-go">
-            <Button type="submit" icon="check" busy={busy} busyLabel="Opening…">{error ? "Try again" : "Open my workspace"}</Button>
-            <p id="code-help">{site ? `Once it opens, I start reading ${siteHost(site)}. The code came with your invitation; if you don't have one, ask whoever told you about Kely.` : "The code came with your invitation. It opens the same workspace on any device. No code yet? Ask whoever told you about Kely."}</p>
-          </div>
-        </form>
+      <Bar><span className="k-space" /><Link className="k-link" href="/">Back home</Link></Bar>
+      <main id="main" className="access-main" tabIndex={-1}>
+        <section className="access-content">
+          <h1>Open your workspace</h1>
+          <p id="code-help">{site ? `Enter your invitation code to start with ${siteHost(site)}.` : "Use the code from your invitation on any device."} No code yet? Ask whoever told you about Kely.</p>
+          <form className="access-fields" onSubmit={submit} method="post" noValidate>
+            <div>
+              <label htmlFor="access-code">Your code</label>
+              <input ref={field} id="access-code" className="k-input" name="code" autoComplete="one-time-code" autoCapitalize="characters"
+                autoCorrect="off" spellCheck={false} placeholder="KELY-XXXXX-XXXXX" value={code} maxLength={100} readOnly={opened || busy}
+                aria-invalid={Boolean(error)} aria-describedby={error ? "code-error" : "code-help"} onChange={event => { setCode(event.target.value); setError(null); }} />
+              {error && <Problem small id="code-error">{error.wrongCode ? "Check that the code matches your invitation." : error.text}</Problem>}
+            </div>
+            <Button type="submit" busy={busy} busyLabel="Opening…">{error ? "Try again" : "Open my workspace"}</Button>
+          </form>
+        </section>
       </main>
     </div>
   );

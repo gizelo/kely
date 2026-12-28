@@ -23,13 +23,13 @@ function postStyleLine(style: PostStyle, currentLook: LookId): string {
   const use = decisions.lookApplied
     ? `New slides use the ${LOOK_NAMES[decisions.look]} look and ${PICTURES[decisions.illustration]}.`
     : `You chose the ${LOOK_NAMES[currentLook]} look, so Kely kept it; pictures follow your posts: ${PICTURES[decisions.illustration]}.`;
-  return `Your posts: ${seen}. ${use}${decisions.colorsApplied ? " Colours taken from your posts, because your site gave none." : ""}`;
+  return `Your posts: ${seen}. ${use}${decisions.colorsApplied ? " Colors taken from your posts, because your site gave none." : ""}`;
 }
 
 type Phase = { kind: "idle" } | { kind: "uploading"; at: number; of: number } | { kind: "reading" } | { kind: "failed" };
 
 /**
- * The owner's published posts, read for their style. Uploads and "Don't use" settle first, then one read runs for the
+ * The owner's published posts, read for their style. Uploads and removals settle first, then one read runs for the
  * whole batch; the brand's look comes back changed through `onBrandChanged`.
  */
 export function PublishedPosts({ brandId, look, onBrandChanged }: { brandId: string; look: LookId; onBrandChanged: () => void }) {
@@ -45,8 +45,7 @@ export function PublishedPosts({ brandId, look, onBrandChanged }: { brandId: str
     return () => { live = false; };
   }, [brandId]);
 
-  const references = (view?.references ?? []).filter(asset => asset.meta.role !== "page");
-  const usable = references.filter(asset => !asset.meta.hidden);
+  const usable = (view?.references ?? []).filter(asset => asset.meta.role !== "page" && !asset.meta.hidden);
   const full = usable.length >= MAX_POSTS;
   const busy = phase.kind === "uploading" || phase.kind === "reading";
 
@@ -87,10 +86,10 @@ export function PublishedPosts({ brandId, look, onBrandChanged }: { brandId: str
     else setPhase({ kind: "idle" });
   }
 
-  async function toggle(assetId: string, hidden: boolean) {
+  async function remove(assetId: string) {
     setError("");
     try {
-      await api.updateAsset(assetId, { hidden });
+      await api.updateAsset(assetId, { hidden: true });
       await read();
     } catch (failure) {
       setError(messageOf(failure));
@@ -103,11 +102,11 @@ export function PublishedPosts({ brandId, look, onBrandChanged }: { brandId: str
       <h2 id="posts-style-title">Your published posts</h2>
       <p>Up to 6 posts you have already published, as screenshots or exported slides. New slides continue their style; the posts themselves are never put on slides.</p>
       <ul className="k-images is-tall">
-        {references.map(asset => (
-          <li key={asset.id} className={asset.meta.hidden ? "is-off" : undefined}>
+        {usable.map(asset => (
+          <li key={asset.id}>
             <figure>
-              <img src={asset.url} alt={asset.meta.hidden ? "A published post, not used" : "A published post"} loading="lazy" />
-              <IconButton icon={asset.meta.hidden ? "eyeOff" : "eye"} label={asset.meta.hidden ? "Use this post again" : "Don't use this post"} disabled={busy || (Boolean(asset.meta.hidden) && full)} onClick={() => void toggle(asset.id, !asset.meta.hidden)} />
+              <img src={asset.url} alt="A published post" loading="lazy" />
+              <IconButton icon="x" label="Remove this post" disabled={busy} onClick={() => void remove(asset.id)} />
             </figure>
           </li>
         ))}
@@ -120,7 +119,7 @@ export function PublishedPosts({ brandId, look, onBrandChanged }: { brandId: str
       <div className="k-row">
         <input ref={input} type="file" hidden multiple accept={PHOTO_TYPES} onChange={event => void add(event.target.files)} />
         {phase.kind === "idle" && view?.stale && usable.length > 0 && <Button variant="plain" small icon="again" onClick={() => void read()}>Read your posts again</Button>}
-        {full && <span className="k-small">Switch one off to add another.</span>}
+        {full && <span className="k-small">Remove one to add another.</span>}
         {status && <span className="k-visually-hidden" aria-live="polite">{status}</span>}
       </div>
     </section>

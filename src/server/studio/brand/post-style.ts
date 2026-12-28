@@ -216,7 +216,7 @@ export async function rerunPostStyle(user: StudioUser, brandId: string): Promise
     if (error instanceof AppError) throw error;
     throw new AppError("post_style_failed", "Kely could not read your posts this time. Your brand is unchanged; try again.", 502);
   });
-  const updated = await updateBrand(user.id, brandId, { kit }, ["draft", "review", "ready", "failed"]);
+  const updated = await updateBrand(user.id, brandId, { kit }, ["draft", "ready", "failed"]);
   await appendEvent(user.id, { brandId, type: "brand_post_style_read", payload: { references: kit.postStyle?.from.assetIds.length ?? 0, look: kit.look, lookApplied: kit.postStyle?.decisions.lookApplied ?? false, illustration: kit.postStyle?.decisions.illustration ?? null } });
   return referencesView(user.id, updated);
 }

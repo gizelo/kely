@@ -18,6 +18,11 @@ export function studioCodesEnabled() {
   return process.env.KELY_STUDIO_CODES === "true";
 }
 
+/** A free allowance per account, then the waitlist. People with a personal code are invited and have none. */
+export function studioTrialEnabled() {
+  return process.env.KELY_STUDIO_TRIAL === "true" && !studioCodesEnabled();
+}
+
 export function studioLive() {
   return process.env.KELY_STUDIO_LIVE === "true";
 }

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { LANGUAGES, PLATFORMS, SLIDE_ICONS, SLIDE_MOTIFS, slotIssues, type Asset, type Brand, type BrandKit, type Platform, type SlideMotif, type SlideSpec } from "../../../shared/studio";
+import { languageName, PLATFORMS, SLIDE_ICONS, SLIDE_MOTIFS, slotIssues, type Asset, type Brand, type BrandKit, type Platform, type SlideMotif, type SlideSpec } from "../../../shared/studio";
 import { AppError } from "../../errors";
 import { oneLine } from "../media/images";
 import { callModel, STUDIO_MODELS, type ModelMessage } from "../openai";
@@ -43,11 +43,14 @@ const NOT_A_LABEL = new Set(["upload", "site", ""]);
 
 /**
  * Images the planner may place: the post's own photos, screenshots and illustrations first, then the brand's photos
- * and website images. Hidden ones are skipped.
+ * and website images. Hidden ones, an owner's examples and sources, and a photo replaced by its
+ * cut-out or lightened copy are skipped.
  */
 export function placeableImages(brandAssets: Asset[], postAssets: Asset[]): Asset[] {
   const usable = (asset: Asset, kinds: string[]) => kinds.includes(asset.kind) && PLACEABLE.has(asset.contentType) && !asset.meta.hidden;
-  return [...postAssets.filter(asset => usable(asset, ["photo", "illustration"])), ...brandAssets.filter(asset => usable(asset, ["photo", "image"]))];
+  const replaced = new Set(postAssets.map(asset => asset.meta.from));
+  const removed = new Set(postAssets.filter(asset => asset.meta.hidden).map(asset => asset.id));
+  return [...postAssets.filter(asset => usable(asset, ["photo", "illustration"]) && !asset.meta.use && !replaced.has(asset.id) && !removed.has(asset.meta.from ?? "")), ...brandAssets.filter(asset => usable(asset, ["photo", "image"]))];
 }
 
 const STOPWORDS = new Set([
@@ -66,7 +69,7 @@ const labelKey = (label: string) => (label.toLowerCase().match(/[\p{L}\p{N}]+/gu
 
 /**
  * Photos for the planner. The post's own images are always offered; a brand or site image only when its label shares
- * a content word with the post text, best match first. Images with the same label are offered once.
+ * a content word with the post text, best match first. Brand images with the same label are offered once.
  */
 export function photosFrom(brandAssets: Asset[], brand: Pick<Brand, "name" | "website">, postAssets: Asset[] = [], finalText = ""): Photo[] {
   const ignore = new Set((`${brand.name} ${brand.website}`.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []));
@@ -77,9 +80,9 @@ export function photosFrom(brandAssets: Asset[], brand: Pick<Brand, "name" | "we
     const fallback = asset.kind === "illustration" ? `${brand.name} illustration` : asset.meta.treatment === "screenshot" ? `${brand.name} screenshot` : `${brand.name} photo`;
     const label = NOT_A_LABEL.has(raw.toLowerCase()) ? fallback : raw;
     const key = labelKey(label);
-    if (seen.has(key)) return [];
-    seen.add(key);
     const own = Boolean(asset.postId);
+    if (!own && seen.has(key)) return [];
+    seen.add(key);
     const overlap = [...stems(label, ignore)].filter(stem => textStems.has(stem)).length;
     return own || overlap > 0 ? [{ asset, label, own, overlap }] : [];
   });
@@ -154,7 +157,7 @@ function userMessage(context: PlanContext) {
     `Brand: ${context.brand.name}`,
     `Brand handle for a cta action: ${handleOf(context)}`,
     `Platform: ${PLATFORMS[context.platform]}`,
-    `Brand language: ${LANGUAGES[context.brand.language]}`,
+    `Brand language: ${languageName(context.brand.language)}`,
     `Pictures: ${photos}`,
     ...(motifsFor(context.brand.kit).length < SLIDE_MOTIFS.length ? [`Motifs that fit this brand's past posts (pick the motif from these only): ${motifsFor(context.brand.kit).join(", ")}`] : []),
     `Post text (data):\n<<<POST\n${context.finalText}\nPOST>>>`,

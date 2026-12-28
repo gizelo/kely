@@ -17,6 +17,7 @@ const environment = {
   KELY_STUDIO_SIGNUP: codes ? "false" : "true",
   KELY_STUDIO_GUEST: guest ? "true" : "false",
   KELY_STUDIO_CODES: codes ? "true" : "false",
+  KELY_STUDIO_TRIAL: guest ? "true" : "false",
   KELY_STUDIO_LIVE: live ? "true" : "false",
   KELY_STUDIO_IMAGES_LIVE: images ? "true" : "false",
   NEXT_TELEMETRY_DISABLED: "1",
@@ -34,4 +35,4 @@ function stop() {
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
 next.on("exit", (code) => { process.exitCode = stopping ? 0 : code ?? 1; });
-console.log(`Kely Studio: http://localhost:3130/studio (database kely, ${codes ? "personal codes on, sign-up off" : "sign-up on"}, guest access ${guest ? "ON: the landing's site field starts a guest account" : "off"}, live model calls ${live ? "ON, spend capped by KELY_STUDIO_SPEND_CAP_USD (default $7)" : "OFF, canned output only"}, generated illustrations ${images ? "LIVE (about $0.035 each)" : "placeholders"}).`);
+console.log(`Kely Studio: http://localhost:3130/studio (database kely, ${codes ? "personal codes on, sign-up off" : "sign-up on"}, guest access ${guest ? "ON: the landing's site field starts a guest account, with the free allowance" : "off"}, live model calls ${live ? "ON, spend capped by KELY_STUDIO_SPEND_CAP_USD (default $7)" : "OFF, canned output only"}, generated illustrations ${images ? "LIVE (about $0.035 each)" : "placeholders"}).`);

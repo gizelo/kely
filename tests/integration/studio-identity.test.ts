@@ -64,7 +64,7 @@ test("a re-read that finds too little leaves the name and language as they were"
   const brief = { audience: "Familien", positioning: [], voice: "Ruhig", phrases: [], avoid: [], constraints: [] };
   await store.updateBrand(ownerId, brand.id, { kit: { ...kit, origin: { ...kit.origin!, name: "site", language: "site" } }, brief, status: "analyzing" });
 
-  const botCheck = reading(website, { lang: "en", siteName: "", title: "Just a moment...", logoAlt: "" }, "Checking your browser before accessing the site.");
+  const botCheck = reading(website, { lang: "en", siteName: "", title: "Just a moment...", companies: [] }, "Checking your browser before accessing the site.");
   await assert.rejects(analyze.runAnalysis(ownerId, brand.id, { readSite: async () => botCheck }), { code: "site_too_thin" });
   const after = await store.requireBrand(ownerId, brand.id);
   assert.equal(after.name, "Praxis Linden");
@@ -78,10 +78,10 @@ test("a name typed at creation survives the first reading of the site, which sti
   const brand = await store.createBrand(ownerId, shared.createBrandRequestSchema.parse({ name: "Acme Dental", website }));
   await store.updateBrand(ownerId, brand.id, { status: "analyzing" });
 
-  const site = reading(website, { lang: "de", siteName: "Acme Smiles", title: "Acme Smiles | Zahnarzt", logoAlt: "" }, GERMAN);
+  const site = reading(website, { lang: "de", siteName: "Acme Smiles", title: "Acme Smiles | Zahnarzt", companies: [] }, GERMAN);
   await analyze.runAnalysis(ownerId, brand.id, { readSite: async () => site });
   const after = await store.requireBrand(ownerId, brand.id);
-  assert.equal(after.status, "review");
+  assert.equal(after.status, "ready");
   assert.equal(after.name, "Acme Dental");
   assert.equal(after.language, "de");
   assert.deepEqual([after.kit?.origin?.name, after.kit?.origin?.language], ["user", "site"]);
@@ -92,14 +92,14 @@ test("a reading on a full store finishes without the site's logo and says why", 
   const website = "https://acme-full.example/";
   const brand = await store.createBrand(ownerId, shared.createBrandRequestSchema.parse({ name: "Acme Dental", website }));
   await store.updateBrand(ownerId, brand.id, { status: "analyzing" });
-  const site = { ...reading(website, { lang: "de", siteName: "Acme", title: "Acme", logoAlt: "" }, GERMAN), logos: [{ kind: "svg" as const, svg: '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#123456"/></svg>' }] };
+  const site = { ...reading(website, { lang: "de", siteName: "Acme", title: "Acme", companies: [] }, GERMAN), logos: [{ kind: "svg" as const, svg: '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#123456"/></svg>' }] };
   process.env.KELY_STUDIO_TOTAL_MAX_MB = String(1 / 1024 / 1024);
   try {
     await analyze.runAnalysis(ownerId, brand.id, { readSite: async () => site });
   } finally {
     delete process.env.KELY_STUDIO_TOTAL_MAX_MB;
   }
-  assert.equal((await store.requireBrand(ownerId, brand.id)).status, "review");
+  assert.equal((await store.requireBrand(ownerId, brand.id)).status, "ready");
   assert.equal((await store.listAssets(ownerId, { brandId: brand.id })).length, 0);
   const analyzed = (await store.listEvents(ownerId, { brandId: brand.id })).find(event => event.type === "brand_analyzed");
   const notes = (analyzed?.payload.notes ?? []) as string[];

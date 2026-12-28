@@ -1,4 +1,4 @@
-// Headless guest walkthrough: landing sentence → brand check → new post → what only the owner knows (0 to 3 questions) → versions → slides → a change by request → text edit → export.
+// Headless guest walkthrough: landing → first screen → idea → chat with 0 to 3 questions → finished post → changes by request and undo → caption edit → export.
 // Usage: node walkthrough.mjs <baseUrl> <site> <stateFile>          full flow, saves cookies and export URLs to stateFile
 //        node walkthrough.mjs <baseUrl> --recheck <stateFile>        after a restart: downloads the saved exports again
 import { chromium } from "@playwright/test";
@@ -60,101 +60,85 @@ try {
     log("landing:", await page.title());
     await shot("landing");
     await page.getByRole("textbox", { name: "Your website" }).fill(site);
-    await button("Read my site").click();
+    await button("Create my first post").click();
     await page.waitForURL(/\/studio\/brand\/[0-9a-f-]+/, { timeout: 120_000 });
     log("brand page:", page.url());
     await shot("reading");
 
-    await button("Looks right").waitFor({ timeout: 300_000 });
-    log("brand check:", (await page.locator("h1").textContent())?.trim());
-    await shot("brand");
-    await button("Looks right").click();
-    await page.waitForURL(/\/studio\/?$/);
-
     const idea = page.getByRole("textbox", { name: "What the post says" });
-    await idea.waitFor();
-    await shot("home");
+    await page.locator(".ob-result").waitFor({ timeout: 300_000 });
+    log("first screen:", (await page.locator("h1").textContent())?.trim());
+    await shot("first");
+    const brandPath = new URL(page.url()).pathname;
     await idea.fill("a six-slide carousel now downloads as one PDF in a few seconds");
     await button("Start the post").click();
-    await page.waitForURL(/\/studio\/post\/[0-9a-f-]+/);
+    await page.waitForURL(/\/studio\/post\/[0-9a-f-]+/, { timeout: 120_000 });
     const postPath = new URL(page.url()).pathname;
     log("post page:", postPath);
 
-    const answers = [
-      "three customers asked for it in October, and one of them exported 40 carousels by hand last month",
-      "export went from about 25 seconds to 4 seconds on a six-slide post",
-    ];
-    // Kely asks 0 to 3 questions: the first two are answered, a third is left out, and with none the writing starts by itself.
-    const block = page.locator("section[aria-label^='Detail ']");
-    await block.or(button("Use this post")).or(page.getByText("Writing your post")).first().waitFor({ timeout: 120_000 });
-    const asked = await block.count() ? Number((await block.getAttribute("aria-label")).split(" of ")[1]) : 0;
-    log("questions asked:", asked);
-    for (let index = 0; index < asked; index++) {
-      await page.locator(`section[aria-label="Detail ${index + 1} of ${asked}"]`).waitFor({ timeout: 120_000 });
-      if (answers[index]) await page.locator("textarea.k-big").fill(answers[index]);
-      await shot(`question-${index + 1}`);
-      const skip = button("Skip");
-      await (answers[index] || !await skip.count() ? button(index === asked - 1 ? "Write the post" : "Next") : skip).click();
-      log(answers[index] ? "answered" : "left out", index + 1);
-    }
-
-    await button("Use this post").waitFor({ timeout: 300_000 });
-    await shot("version");
-    await button("Write it").click();
-    await page.getByText("I'm writing another version").waitFor({ timeout: 10_000 }).catch(() => log("writing state not observed (fast)"));
-    await page.getByRole("article", { name: "Version 2" }).waitFor({ timeout: 300_000 });
-    await button("Take this one").first().waitFor();
-    await shot("versions");
-    log("versions shown:", await page.getByRole("article").count());
-    await page.getByRole("article", { name: "Version 2" }).getByRole("button", { name: "Take this one" }).click();
-
-    const editor = page.locator("#post-text");
-    const download = page.getByRole("link", { name: /^Download/ }).first();
-    await editor.waitFor({ timeout: 120_000 });
-    // Slides are drawn once the text has no gaps left, so a post with one waits for the owner here.
-    await page.waitForFunction(() => document.querySelector("a.k-btn[download], input[id^=gap-]"), null, { timeout: 400_000, polling: 500 });
-    if (await page.locator("input[id^=gap-]").count()) {
-      await shot("gap");
-      while (await page.locator("input[id^=gap-]").count()) {
-        await page.locator("input[id^=gap-]").first().fill("a customer in Leipzig now exports every Friday");
-        await button("Put it in").first().click();
+    // Kely asks 0 to 3 questions: the first is answered, the rest are left out. A detail missing from the caption is left out too.
+    const preview = page.locator(".post-preview");
+    const question = page.locator("section[aria-label^='Detail ']");
+    const gap = button("Leave it out");
+    for (let step = 0; ; step++) {
+      await preview.or(question).or(gap).first().waitFor({ timeout: 400_000 });
+      if (await preview.count()) break;
+      await shot(`chat-${step + 1}`);
+      const label = await question.count() ? await question.getAttribute("aria-label") : null;
+      if (!label) {
+        await gap.click();
+        await gap.waitFor({ state: "detached" });
+        log("missing detail left out");
+        continue;
       }
-      await button(/^Save and /).click();
-      await page.waitForTimeout(700);
-      await shot("drawing");
-      await download.waitFor({ timeout: 400_000 });
+      if (label.startsWith("Detail 1 ")) {
+        await page.getByRole("textbox", { name: "Reply to Kely" }).fill("three customers asked for it in October");
+        await page.keyboard.press("Enter");
+      } else await button("Skip").click();
+      await page.locator(`section[aria-label="${label}"]`).waitFor({ state: "detached", timeout: 120_000 });
+      log("answered", label);
     }
-    log("slides drawn:", await button(/^Change slide/).count());
     await shot("result");
+    log("slides drawn:", await page.locator(".post-dots i").count() || 1);
 
-    const slideOne = () => page.locator(".k-car img").first().getAttribute("src");
-    const before = await slideOne();
-    await page.getByRole("textbox", { name: "What to change on the slide" }).fill("make the headline shorter");
+    const field = page.getByRole("textbox", { name: "Ask for a change" });
+    const undo = button("Undo");
+    const ask = async (request, reply) => {
+      await field.fill(request);
+      await button("Change it").click();
+      await page.getByText(reply, { exact: true }).waitFor({ timeout: 400_000 });
+      await undo.waitFor();
+      log("changed:", reply);
+    };
+    await ask("make the caption shorter", "I changed the caption. The slides are as they were.");
+    await ask("make the headline on slide 1 shorter", "I changed slide 1.");
+    await page.locator('.post-field input[type="file"]').setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: await page.screenshot() });
     await button("Change it").click();
-    await page.waitForFunction(src => document.querySelector("a.k-btn[download]") && document.querySelector(".k-car img")?.getAttribute("src") !== src, before, { timeout: 400_000, polling: 500 });
-    log("slide changed by request");
+    await button("Put it on slide 1").click();
+    await page.getByText("I put your photo on slide 1.", { exact: true }).waitFor();
+    await undo.waitFor();
+    log("photo placed after a question");
+    await shot("changed");
+    await undo.click();
+    await page.getByText("Undone. I put back what was there before.").waitFor();
+    log("slide change undone");
 
-    await button(/^Change slide 1 of/).click();
-    await page.getByRole("heading", { name: "Words on this slide" }).waitFor();
-    await shot("slide");
-    await button("Back to the post").click();
+    await button("Edit caption").click();
+    const caption = page.getByRole("textbox", { name: "Caption" });
+    await caption.fill(`${await caption.inputValue()}\n\nEdited in the walkthrough.`);
+    await button("Save caption only").click();
+    await caption.waitFor({ state: "detached" });
+    log("caption edited by hand");
 
-    await editor.fill((await editor.inputValue()) + "\n\nEdited in the walkthrough.");
-    await button("Save and redraw the slides").click();
-    await download.waitFor({ state: "detached", timeout: 10_000 }).catch(() => log("redraw state not observed (fast render)"));
-    await download.waitFor({ timeout: 400_000 });
-    log("text edited, slides redrawn");
-
-    await page.getByText("Other formats").click();
-    const exports = await page.locator("a[download]").evaluateAll(links => links.map(link => link.getAttribute("href")));
+    await button("Other formats").click();
+    const exports = [...new Set(await page.locator("a[download]").evaluateAll(links => links.map(link => link.getAttribute("href"))))];
     log("export links:", exports.join(" "));
     await fetchExports(page, exports);
     await page.goto(base + "/studio");
     await page.getByRole("navigation", { name: "Your posts" }).waitFor();
     await shot("home-posts");
-    await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /^Brand/ }).click();
-    await page.getByText(/facts? I can quote/).waitFor();
-    await page.waitForLoadState("networkidle");
+    await page.goto(base + brandPath);
+    await page.getByRole("heading", { name: /^What I know about / }).waitFor();
     await shot("brand-page");
     writeFileSync(stateFile, JSON.stringify({ storage: await context.storageState(), postPath, exports }));
     log("WALKTHROUGH OK");

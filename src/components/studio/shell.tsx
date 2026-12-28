@@ -1,13 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
-import { api } from "./client";
+import type { ReactNode } from "react";
 import { Icon } from "./icons";
-import { BrandMark, Button } from "./ui";
+import { postsPath } from "./paths";
+import { PlanProvider } from "./plan";
+import { Popover } from "./select";
+import { BrandMark } from "./ui";
 import type { BrandRef } from "./view";
 
-export type ShellUser = { name: string; email: string; guest?: boolean };
+export type ShellUser = { name: string; email: string; guest?: boolean; canRegister?: boolean };
+/** A business in the switch menu; `unfinished` says what it still waits for. */
+export type MenuBrand = BrandRef & { unfinished?: string };
 
 export function Bar({ home = "/", children }: { home?: string; children?: ReactNode }) {
   return (
@@ -18,46 +22,55 @@ export function Bar({ home = "/", children }: { home?: string; children?: ReactN
   );
 }
 
-/** A guest has nothing to sign back in with, so signing out would only lose the work. */
-function Account({ user }: { user: ShellUser }) {
-  const [busy, setBusy] = useState(false);
-  if (user.guest) return <span>Your work stays in this browser for 7 days after your last visit.</span>;
-  async function signOut() {
-    setBusy(true);
-    await api.signOut().catch(() => undefined);
-    window.location.assign("/");
-  }
+export function initialsOf({ name, email }: ShellUser) {
+  const words = (name || email).split(/[\s._-]+/u).filter(Boolean);
+  const letters = words.length > 1 ? words.slice(0, 2).map(word => [...word][0]) : [...(words[0] ?? "")].slice(0, 2);
+  return letters.join("").toUpperCase();
+}
+
+function BusinessMenu({ brand, brands }: { brand: BrandRef; brands: MenuBrand[] }) {
   return (
-    <>
-      <span className="k-foot-who"><Icon name="user" size={18} />{user.name || user.email}</span>
-      <Button variant="link" icon="leave" busy={busy} busyLabel="Signing out…" onClick={() => void signOut()}>Sign out</Button>
-    </>
+    <nav className="k-nav" aria-label="Businesses">
+      <Popover label={`Switch business, now ${brand.name}`} className="k-switch" trigger={<><span>{brand.name}</span><Icon name="down" size={16} /></>}>
+        {brands.map(item => (
+          <Link key={item.id} href={item.unfinished ? `/studio/brand/${item.id}` : postsPath(item.id)} prefetch={false} aria-current={item.id === brand.id ? "true" : undefined}>
+            <BrandMark brand={item} size={30} />
+            <span>{item.name}{item.unfinished && <small>{item.unfinished}</small>}</span>
+            {item.id === brand.id && <Icon name="check" size={18} />}
+          </Link>
+        ))}
+        <hr />
+        <Link href="/studio/brand/new"><i><Icon name="plus" size={20} /></i><span>Add business</span></Link>
+      </Popover>
+    </nav>
   );
 }
 
-/**
- * The studio frame. The links to posts and the brand appear once the brand is confirmed: before that every one of them
- * would lead back to the same screen. `head` is a row of the page's own under the navigation.
- */
-export function StudioShell({ user, brand, at, head, children }: { user: ShellUser; brand?: BrandRef | null; at?: "posts" | "brand"; head?: ReactNode; children: ReactNode }) {
+type ShellProps = {
+  user: ShellUser;
+  brand?: BrandRef | null;
+  pictures?: string[];
+  /** With it the header is only a way back, `beside` it a word on where one is. Without it: the logo, the businesses and the account. */
+  back?: { href: string; label?: string; beside?: string };
+  brands?: MenuBrand[];
+  children: ReactNode;
+};
+
+export function StudioShell({ user, brand, pictures, back, brands, children }: ShellProps) {
   return (
-    <div className="k-page">
-      <a className="k-skip" href="#main">Skip to the page</a>
-      <Bar home="/studio">
-        {brand && (
-          <>
-            <nav className="k-nav" aria-label="Main">
-              <Link href="/studio" aria-current={at === "posts" ? "page" : undefined}><Icon name="posts" />Posts</Link>
-              <Link href={`/studio/brand/${brand.id}`} aria-current={at === "brand" ? "page" : undefined} aria-label={`Brand: ${brand.name}`}><BrandMark brand={brand} size={26} /><span className="k-nav-brand">{brand.name}</span></Link>
-            </nav>
-            {/* A full load, so the composer starts empty even from the page it stands on. */}
-            <a className="k-new" href="/studio?new"><Icon name="plus" /><span>New post</span></a>
-          </>
-        )}
-      </Bar>
-      {head}
-      {children}
-      <footer className="k-foot"><Account user={user} /></footer>
-    </div>
+    <PlanProvider user={user} brand={brand} pictures={pictures}>
+      <div className="k-page">
+        <a className="k-skip" href="#main">Skip to the page</a>
+        {back ? <header className="k-bar is-back">
+          <Link className="k-back" href={back.href}><Icon name="back" size={20} />{back.label ?? "All posts"}</Link>
+          {back.beside && <span>{back.beside}</span>}
+        </header> : <Bar home="/studio">
+          {brand && brands && <BusinessMenu brand={brand} brands={brands} />}
+          <span className="k-space" />
+          <Link className="k-me" href="/studio/account" aria-label="Your account">{user.guest ? <Icon name="user" size={20} /> : initialsOf(user)}</Link>
+        </Bar>}
+        {children}
+      </div>
+    </PlanProvider>
   );
 }

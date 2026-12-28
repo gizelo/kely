@@ -70,7 +70,7 @@ export type Resolver = (hostname: string) => Promise<ResolvedAddress[]>;
 
 const BLOCKED_HOST = /(?:^|\.)(?:localhost|local|internal|intranet|lan|home|corp|localdomain|svc|arpa|invalid|test|example)$/iu;
 
-const unsafe = () => new AppError("site_blocked", "That address is not a public website, so Kely did not open it.", 422);
+const unsafe = () => new AppError("site_blocked", "That address is not a public website, so Kely did not open it. Check the spelling.", 422);
 
 /** Normalises what the owner typed into an https URL Kely may open; http is upgraded, anything else is refused. */
 export function siteUrl(value: string): URL {
@@ -246,7 +246,7 @@ export class SafeFetcher {
       const request = httpsRequest(url, {
         method: "GET",
         agent,
-        headers: { Accept: options.accept, "Accept-Encoding": "gzip, deflate, br", "User-Agent": USER_AGENT, "Accept-Language": "en,de;q=0.8" },
+        headers: { Accept: options.accept, "Accept-Encoding": "gzip, deflate, br", "User-Agent": USER_AGENT, "Accept-Language": "*" },
       }, response => {
         const status = response.statusCode ?? 0;
         const type = String(response.headers["content-type"] ?? "");
@@ -304,6 +304,12 @@ export class SafeFetcher {
     for (const agent of this.agents.values()) agent.destroy();
     this.agents.clear();
   }
+}
+
+/** Uses the caller's fetcher, or one of its own that is closed afterwards. */
+export async function withFetcher<T>(given: SafeFetcher | undefined, work: (fetcher: SafeFetcher) => Promise<T>): Promise<T> {
+  const fetcher = given ?? new SafeFetcher();
+  try { return await work(fetcher); } finally { if (!given) fetcher.close(); }
 }
 
 export function decodeText(fetched: Pick<Fetched, "bytes" | "charset">) {

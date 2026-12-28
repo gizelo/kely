@@ -1,12 +1,12 @@
 import { zipSync } from "fflate";
 import { PDFDocument } from "pdf-lib";
-import { isDesign, type Asset, type Brand, type ExportQuery, type LookId, type PostResponse, type RenderRequest, type SlideSpec } from "../../../shared/studio";
+import { isDesign, isPlan, type Asset, type Brand, type ExportQuery, type LookId, type PostResponse, type RenderRequest, type SlideSpec } from "../../../shared/studio";
 import { AppError } from "../../errors";
 import { isBudgetStop } from "../spend";
 import { heartbeat, logFailure, newRunId, reportCount, reportStage, runPostStepInBackground, startableFrom, startProgress, type StudioUser } from "../background";
 import { studioLive, studioNewPictures } from "../env";
 import { appendEvent, assertAssetRoom, createAssets, isStorageFull, listAssets, postView, readAssetBytes, requireBrand, requirePost, updatePost } from "../store";
-import { renderDesignSlides } from "./design-run";
+import { renderDrawnSlides } from "./design-run";
 import { createIllustration } from "./illustration";
 import { awaitsIllustration, MAX_NEW_PICTURES, photosFrom, placeableImages, planSlides } from "./plan";
 import { renderSlideSet, SLIDE_HEIGHT, SLIDE_WIDTH, type Resource } from "./renderer";
@@ -52,14 +52,14 @@ async function renderForPost(ownerId: string, postId: string, brand: Brand, bran
 
 /**
  * POST /api/studio/posts/:id/render. text_final | ready | failed(render) → rendering, returns at once. A post whose
- * slides were made with the templates is redrawn from its plan; every new set of slides is a design (design-run.ts).
+ * slides were made with the templates is redrawn from its plan; every other set is painted or designed (design-run.ts).
  */
 export async function renderSlides(user: StudioUser, postId: string, input: RenderRequest): Promise<PostResponse> {
   const post = await requirePost(user.id, postId);
   startableFrom(post, ["text_final", "ready"], "render");
   if (!post.finalText) throw new AppError("invalid_state", "Choose a variant before rendering slides.", 409);
-  if (post.slides && !isDesign(post.slides) && !post.slides.stale && !input.replan) return renderPlannedSlides(user, postId, input);
-  return renderDesignSlides(user, post, input);
+  if (isPlan(post.slides) && !post.slides.stale && !input.replan) return renderPlannedSlides(user, postId, input);
+  return renderDrawnSlides(user, post, input);
 }
 
 /**
@@ -73,7 +73,7 @@ async function renderPlannedSlides(user: StudioUser, postId: string, input: Rend
   const from = startableFrom(post, ["text_final", "ready"], "render");
   const finalText = post.finalText;
   if (!finalText) throw new AppError("invalid_state", "Choose a variant before rendering slides.", 409);
-  if (isDesign(post.slides) || input.texts) throw new AppError("invalid_input", "These slides are edited slot by slot.", 400);
+  if ((post.slides && !isPlan(post.slides)) || input.texts) throw new AppError("invalid_input", "These slides are edited slot by slot.", 400);
   const current = post.slides;
   if (input.slides && (!current || current.stale)) throw new AppError("invalid_state", "Plan the slides before editing their text.", 409);
   if (input.slides && input.replan) throw new AppError("invalid_input", "Edit the text or plan again, not both at once.", 400);
@@ -156,6 +156,9 @@ async function fillIllustrations(ownerId: string, postId: string, brand: Brand, 
   return { slides, made, dropped, costUsd };
 }
 
+/** "Café Alba: new hours" → "cafe-alba-new-hours"; empty when nothing survives in ASCII. */
+const fileSlug = (text: string) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/gu, "-").slice(0, 60).replace(/^-+|-+$/gu, "");
+
 export type ExportFile = { bytes: Buffer; contentType: string; filename: string };
 
 /** GET /api/studio/posts/:id/export?format=png|zip|pdf|caption[&slide=n]. Only a ready post exports; nothing here calls a model. */
@@ -163,7 +166,7 @@ export async function exportPost(user: StudioUser, postId: string, query: Export
   const post = await requirePost(user.id, postId);
   if (post.status !== "ready" || !post.slides || !post.finalText || !post.slides.assetIds.length) throw new AppError("invalid_state", "Render the slides before exporting.", 409);
   const plan = post.slides;
-  const base = `kely-${post.id.slice(0, 8)}`;
+  const base = fileSlug(`${(await requireBrand(user.id, post.brandId)).name} ${post.title ?? ""}`) || `kely-${post.id.slice(0, 8)}`;
   const caption = Buffer.from(`${post.finalText}\n`, "utf8");
   const slideBytes = async () => Promise.all(plan.assetIds.map(async id => (await readAssetBytes(user.id, id)).bytes));
   let file: ExportFile;

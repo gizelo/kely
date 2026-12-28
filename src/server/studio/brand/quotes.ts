@@ -33,7 +33,8 @@ export function quoteOccursIn(quote: string, pageText: string) {
   return segments.every(segment => page.includes(segment));
 }
 
-export type CandidateFact = { claim: string; url: string; quote: string };
+/** `source` is absent for a fact from the brand's own site. */
+export type CandidateFact = { claim: string; url: string; quote: string; source?: "web" };
 export type SourcePage = { url: string; text: string };
 
 /**
@@ -62,4 +63,35 @@ export function phrasesFoundIn(phrases: string[], texts: string[]) {
     const needle = comparable(phrase);
     return needle.length >= 3 && haystacks.some(text => text.includes(needle));
   });
+}
+
+const LATIN: Record<string, string> = {
+  а: "a", б: "b", в: "v", г: "g", ґ: "g", д: "d", е: "e", є: "ie", ж: "zh", з: "z", и: "i", і: "i", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r", с: "s", т: "t", у: "u",
+  ф: "f", х: "h", ц: "ts", ч: "ch", ш: "sh", щ: "sh", ъ: "", ы: "i", ь: "", э: "e", ю: "iu", я: "ia", ß: "ss", ø: "o", ł: "l", æ: "ae", œ: "oe", đ: "d", ı: "i",
+};
+/** Spellings of one sound are made equal, because addresses write the same word in several ways. */
+const SAME_SOUND: [RegExp, string][] = [[/shch/gu, "sh"], [/[kg]h|g/gu, "h"], [/[yj]/gu, "i"], [/w/gu, "v"], [/ck|q|c(?!h)/gu, "k"], [/(.)\1+/gu, "$1"]];
+
+/** The words of a text in a form in which "Кераміка" and "keramika" are one word. Letters and digits are kept apart: "iPhone17" is two words. */
+export function foldWords(text: string): string[] {
+  const plain = text.toLowerCase().normalize("NFKD").replace(/[\p{M}'’ʼ`]/gu, "").replace(/[\u0400-\u04ffßøłæœđı]/gu, letter => LATIN[letter] ?? letter);
+  return (plain.match(/\p{L}+|\p{N}+/gu) ?? []).map(word => (/^\p{N}/u.test(word) ? word : SAME_SOUND.reduce((sounds, [from, to]) => sounds.replace(from, to), word))).filter(Boolean);
+}
+
+const EMPTY_WORDS = new Set(foldWords("the a an and or for with about from our your new now of in on at to is are we this that my post"));
+
+/** What `query` is about, without filler and the words in `except`, such as the brand's own name. */
+export function subjectWords(query: string, except = ""): string[] {
+  const dull = new Set(foldWords(except));
+  const words = [...new Set(foldWords(query))].filter(word => !EMPTY_WORDS.has(word) && (word.length > 1 || /\p{N}/u.test(word)));
+  const telling = words.filter(word => !dull.has(word));
+  return telling.length ? telling : words;
+}
+
+/** The share of `words` found in `text`; endings may differ, numbers may not. */
+export function shareFound(words: string[], text: string): number {
+  if (!words.length) return 0;
+  const there = foldWords(text);
+  const has = (word: string) => /^\p{N}/u.test(word) || word.length <= 4 ? there.includes(word) : there.some(other => other.startsWith(word.slice(0, Math.max(4, word.length - 2))));
+  return words.filter(has).length / words.length;
 }

@@ -4,6 +4,7 @@ import { contrast, luminance, mix, toHex, type Rgb } from "../media/color";
 /** Families the owner can pick; each must have a file in `FONT_FACES` (visual/fonts.ts) covering Latin Extended and Cyrillic. */
 export const STUDIO_FONTS = ["Inter", "Manrope", "Montserrat", "Source Serif 4", "Unbounded"] as const;
 export type StudioFont = (typeof STUDIO_FONTS)[number];
+export const isStudioFont = (family: string): family is StudioFont => (STUDIO_FONTS as readonly string[]).includes(family);
 
 const FONT_MAP: [RegExp, StudioFont][] = [
   [/^inter\b/iu, "Inter"],

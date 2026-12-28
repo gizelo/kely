@@ -1,25 +1,26 @@
 import type { AnalyzeBrandRequest, Asset, AssetResponse, Brand, BrandKit, BrandResponse, BrandStatus, BrandView, UpdateAssetRequest, UpdateBrandRequest } from "../../../shared/studio";
 import { AppError, requireCondition } from "../../errors";
 import { newRunId, runBrandStepInBackground, startableFrom, startProgress, type StudioUser } from "../background";
-import { appendEvent, brandView, createAsset, getAsset, listAssets, requireBrand, updateAssetMeta, updateBrand, withReadingNotes } from "../store";
+import { appendEvent, brandView, createAsset, getAsset, listAssets, profileOf, requireBrand, updateAssetMeta, updateBrand, withReadingNotes, type BrandPatch, type Profile } from "../store";
 import { runAnalysis, withStyle } from "./analyze";
 import { identityOrigin } from "./identity";
 import { buildKit } from "./kit";
+import { translateProfile } from "./profile";
 import { assertUploadRoom, MAX_UPLOAD_BYTES, oneLine, prepareImage, type ImagePurpose } from "../media/images";
 import { readForm } from "../request";
 
 /**
  * POST /api/studio/brands/:id/analyze. Moves the brand to `analyzing` and returns at once; the analysis reads the
- * site, checks every quote, extracts the kit and writes the brief in the background, ending in `review` or `failed`.
+ * site, checks every quote, extracts the kit and writes the brief in the background, ending in `ready` or `failed`.
  */
 export async function analyzeBrand(user: StudioUser, brandId: string, input: AnalyzeBrandRequest): Promise<BrandResponse> {
   const current = await requireBrand(user.id, brandId);
-  const from = startableFrom(current, ["draft", "review", "ready"], "analyze");
+  const from = startableFrom(current, ["draft", "ready"], "analyze");
   const runId = newRunId();
-  const keep = current.status === "ready" || (current.status === "review" && current.brief) ? current.status : undefined;
-  const progress = startProgress("analyze", keep ? { counts: { [`was_${keep}`]: 1 } } : {});
+  const keep = current.status === "ready";
+  const progress = startProgress("analyze", keep ? { counts: { was_ready: 1 } } : {});
   await updateBrand(user.id, brandId, { status: "analyzing", runId, error: null, progress, ...(input.style ? { kit: withStyle(current, input.style) } : {}) }, from);
-  void runBrandStepInBackground(user.id, brandId, runId, () => runAnalysis(user.id, brandId, { runId, keepOnShortfall: keep !== undefined }), { progress, keep });
+  void runBrandStepInBackground(user.id, brandId, runId, () => runAnalysis(user.id, brandId, { runId, keepOnShortfall: keep }), { progress, keep });
   return { brand: await brandView(user.id, brandId) };
 }
 
@@ -27,7 +28,7 @@ export async function analyzeBrand(user: StudioUser, brandId: string, input: Ana
  * The kit a PATCH stores, or null to leave it. A name or language the owner changes becomes theirs, and one that already
  * is theirs stays theirs whatever copy of the kit the client sends, so a stale tab cannot hand it back to the site.
  */
-export function ownedIdentity(current: Brand, patch: Omit<UpdateBrandRequest, "confirm">): BrandKit | null {
+export function ownedIdentity(current: Brand, patch: UpdateBrandRequest): BrandKit | null {
   const owners = identityOrigin(current);
   const nameChanged = patch.name !== undefined && patch.name !== current.name;
   const languageChanged = patch.language !== undefined && patch.language !== current.language;
@@ -46,19 +47,24 @@ export function ownedIdentity(current: Brand, patch: Omit<UpdateBrandRequest, "c
 }
 
 /**
- * PATCH /api/studio/brands/:id. Name, website, language, facts and examples can change while the brand is being set up;
- * the brief and kit only after an analysis, and `confirm` moves a reviewed brand to ready.
+ * PATCH /api/studio/brands/:id. Name, website, language, facts and examples can change at any time but during a reading;
+ * the brief and kit only after one. A new language takes the whole profile with it.
  */
 export async function updateBrandDetails(user: StudioUser, brandId: string, input: UpdateBrandRequest): Promise<BrandResponse> {
   const current = await requireBrand(user.id, brandId);
-  const { confirm, ...patch } = input;
-  const touchesReview = confirm || patch.brief || patch.kit;
-  const from: BrandStatus[] = touchesReview ? ["review", "ready"] : ["draft", "review", "ready", "failed"];
-  if (confirm) requireCondition((patch.brief ?? current.brief) && (patch.kit ?? current.kit), "invalid_state", "Analyse the brand before confirming it.", 409);
-  const kit = ownedIdentity(current, patch);
-  const brand = await updateBrand(user.id, brandId, { ...patch, ...(kit ? { kit } : {}), ...(confirm ? { status: "ready" as const, error: null } : {}) }, from);
-  if (confirm) await appendEvent(user.id, { brandId, type: "brand_confirmed", payload: { canned: brand.canned } });
+  const from: BrandStatus[] = input.brief || input.kit ? ["ready"] : ["draft", "ready", "failed"];
+  const next = { ...current, ...input };
+  const translated = input.language && input.language !== current.language && next.brief && from.includes(current.status)
+    ? await translateProfile(user.id, brandId, { ...profileOf(next), language: current.language }, input.language) : null;
+  const kit = ownedIdentity(current, input);
+  const brand = await updateBrand(user.id, brandId, { ...input, ...(translated ? { facts: translated.facts, brief: translated.brief } : {}), ...(kit ? { kit } : {}) }, from);
   return { brand: await withReadingNotes(user.id, brand) };
+}
+
+/** The patch that stores a changed profile. */
+export function profilePatch(brand: Brand, { style, ...profile }: Profile): BrandPatch {
+  const kit = ownedIdentity(brand, { name: profile.name, language: profile.language }) ?? brand.kit;
+  return { ...profile, ...(kit && (style || kit !== brand.kit) ? { kit: { ...kit, ...(style ? { style } : {}) } } : {}) };
 }
 
 const LIMITS: Record<Exclude<ImagePurpose, "site">, number> = { logo: 5, photo: 12 };
@@ -86,7 +92,7 @@ export async function uploadBrandAsset(user: StudioUser, brandId: string, reques
   if (kind === "logo" && brand.kit) {
     const lightOnly = prepared.contentType !== "image/svg+xml" || !prepared.singleColour;
     const origin = brand.kit.origin ? { ...brand.kit.origin, logo: "upload" as const } : undefined;
-    updated = await updateBrand(user.id, brandId, { kit: { ...brand.kit, logo: { ...brand.kit.logo, assetId: asset.id, lightOnly }, ...(origin ? { origin } : {}) } }, ["review", "ready", "failed"])
+    updated = await updateBrand(user.id, brandId, { kit: { ...brand.kit, logo: { ...brand.kit.logo, assetId: asset.id, lightOnly }, ...(origin ? { origin } : {}) } }, ["ready", "failed"])
       .catch(error => { if (error instanceof AppError && error.code === "invalid_state") return brand; throw error; });
   }
   await appendEvent(user.id, { brandId, type: "brand_asset_uploaded", payload: { kind, assetId: asset.id, contentType: asset.contentType, width: prepared.width, height: prepared.height } });

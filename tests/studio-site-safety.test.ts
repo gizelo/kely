@@ -83,7 +83,7 @@ test("links, navigation, title and share image are read from static HTML", () =>
     <body><HEADER><a class="b" href="/about">About</a></HEADER><a href='/shop?a=1&amp;b=2'>Shop</a><nav><a href="/faq">FAQ</a></nav><a name="x">no link</a><!-- <a> --> 3</body></html>`;
   assert.deepEqual(staticLinks(html), [{ href: "/about", nav: true }, { href: "/shop?a=1&b=2", nav: false }, { href: "/faq", nav: true }]);
   assert.equal(pageText(html).text, "Acme About Shop FAQ no link 3");
-  assert.deepEqual(staticIdentity(html), { lang: "de", siteName: "", title: "Acme" });
+  assert.deepEqual(staticIdentity(html), { lang: "de", siteName: "", title: "Acme", companies: [] });
   assert.equal(staticIdentity('<!--[if IE 8]><html class="ie8"><![endif]--><html data-lang="en" lang="de">').lang, "de");
   assert.deepEqual(staticLinks('<a data-href="/x" href="/about">'), [{ href: "/about", nav: false }]);
   assert.equal(shareImage(html, new URL("https://acme.com")), "https://acme.com/share.png");

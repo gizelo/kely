@@ -8,7 +8,7 @@ import { cannedCritique, cannedPost } from "./canned";
 import { materialItems, sharedContext, type MaterialItem } from "./material";
 import { clip, LENGTH_TOLERANCE, rewriteSpans, step, toDraft, toSpans, withStyleSpans, type Context } from "./pipeline";
 import { anotherPrompt, composeDeveloper, composeOutputSchema, composePrompt, critiqueOutputSchema, critiquePrompt, type Prompt } from "./prompts";
-import { applySpans, keepingLength } from "./spans";
+import { applySpans, keepingLength, withoutGaps } from "./spans";
 import { lengthRange, wordCount } from "./style";
 
 type Composed = z.output<typeof composeOutputSchema>;
@@ -42,14 +42,15 @@ function openDirections(output: Composed, items: MaterialItem[], after: number):
 /** One call writes the finished post; a second model checks it, and only what it flags is changed. */
 async function compose(context: Context, id: string, number: number, promptFor: (writer: string) => Prompt, wish?: VersionWish) {
   const { brand, post } = context;
-  const items = materialItems(post, brand);
-  const shared = sharedContext({ brand, post, withInterview: true });
-  const writer = composeDeveloper(post.platform, brand.language, brand.examples.length > 0);
+  const { talk } = context;
+  const items = materialItems(post, brand, talk);
+  const shared = sharedContext({ brand, post: talk && post.jobInferred ? { ...post, job: null } : post, withInterview: !talk || post.questions.length > 0, talk });
+  const writer = composeDeveloper(post.platform, brand.language, brand.examples.length > 0, !talk);
   const style = brandStyle(brand);
   const range = lengthRange(style, post.platform);
   const floor = Math.round(range[0] * LENGTH_TOLERANCE);
 
-  const composed = await step(context, "write", id, STUDIO_MODELS.compose, shared, promptFor(writer), composeOutputSchema, () => cannedPost(items, number));
+  const composed = await step(context, "write", id, STUDIO_MODELS.compose, shared, promptFor(writer), composeOutputSchema, () => cannedPost(items, number, !talk));
   const draft = toDraft(composed.output);
   reportStage("check");
 
@@ -78,6 +79,7 @@ async function compose(context: Context, id: string, number: number, promptFor: 
     }
   }
 
+  if (talk) text = withoutGaps(text);
   const words = wordCount(text);
   const short = words < floor && wish !== "shorter"
     ? { length_note: `${words} words, below the ${range[0]} to ${range[1]} your brand asks for: Kely kept it shorter rather than add filler.` }

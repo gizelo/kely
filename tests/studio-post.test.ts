@@ -6,7 +6,7 @@ import type { ModelCall } from "../src/server/studio/openai";
 import type { Brand, CritiqueSpan, PostJob } from "../src/shared/studio";
 import { materialItems, sharedContext } from "../src/server/studio/post/material";
 import { normalisedEditDistance } from "../src/server/studio/post/measure";
-import { withStyleSpans } from "../src/server/studio/post/pipeline";
+import { toSpans, withStyleSpans } from "../src/server/studio/post/pipeline";
 import { applySpans, keepingLength } from "../src/server/studio/post/spans";
 
 const span = (id: string, text: string, replacement: string | null): CritiqueSpan => ({
@@ -28,6 +28,13 @@ test("filler is cut only while the post stays long enough; other flags are alway
   const post = "One two three four five. Six seven. Eight nine ten.";
   const flags = [span("S1", "Six seven.", null), span("S2", "Eight nine ten.", null), { ...span("S3", "One two three four five.", null), category: "unsupported" as const }];
   assert.deepEqual(keepingLength(post, flags, 7).map(item => [item.id, item.text]), [["S1", "Six seven."], ["S2", "One two three four five."]]);
+});
+
+test("a flag inside a longer one is joined to it, so neither problem is lost", () => {
+  const sentence = "Because every master trained in Paris, you get the best cut in town.";
+  const flag = (text: string, type: "cliche" | "unsupported", reason: string) => ({ text, type, category: type === "cliche" ? "hype_word" as const : "unsupported" as const, reason, closest_ref: "" });
+  const spans = toSpans({ spans: [flag("trained in Paris", "unsupported", "Nobody said Paris."), flag(sentence, "cliche", "Empty praise.")] }, sentence);
+  assert.deepEqual(spans.map(({ id, text, type, reason }) => [id, text, type, reason]), [["S1", sentence, "unsupported", "Empty praise. Nobody said Paris."]]);
 });
 
 test("a span not present verbatim is ignored and marked unapplied", () => {

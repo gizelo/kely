@@ -4,16 +4,20 @@ import { AppError } from "../../errors";
 import { MIN_FACTS, type Asset, type Brand, type BrandBrief, type BrandFact, type BrandKit, type BrandStyle } from "../../../shared/studio";
 import { callModel, STUDIO_MODELS } from "../openai";
 import { heartbeat, logFailure, reportStage } from "../background";
+import { isBudgetStop } from "../spend";
 import { appendEvent, createAsset, isStorageFull, listAssets, readAssetBytes, requireBrand, StaleRun, updateBrand } from "../store";
 import { cannedBrief, cannedFacts } from "./canned";
 import { cleanLabel, differenceHash, hashDistance, prepareImage } from "../media/images";
 import { identityOrigin, resolveIdentity } from "./identity";
 import { refreshPostStyle } from "./post-style";
 import { readIdentity, storeSitePage } from "./look";
-import { describeSiteImages } from "./vision";
+import { describeSiteImages, looksLikeBanner } from "./vision";
 import { buildKit } from "./kit";
 import { SafeFetcher } from "./net";
 import { briefMessages, briefOutputSchema, factsMessages, factsOutputSchema, promptPages, type BriefOutput } from "./prompts";
+import { notePages } from "./pages";
+import { webFacts } from "./web";
+import { useSiteFonts } from "./site-fonts";
 import { phrasesFoundIn, verifyFacts, type CandidateFact } from "./quotes";
 import { fetchImage, readSite, siteNotesForOwner, type ImageCandidate, type LogoCandidate, type SiteReading } from "./site";
 
@@ -31,9 +35,9 @@ const NEAR_DUPLICATE_BITS = 3;
 const NEAR_DUPLICATE_ASPECT = 0.02;
 const SITE_IMAGE_BUDGET_MS = 30_000;
 
-export function numberFacts(site: CandidateFact[], user: BrandFact[]): BrandFact[] {
+export function numberFacts(found: CandidateFact[], user: BrandFact[]): BrandFact[] {
   return [
-    ...site.map(fact => ({ ...fact, source: "site" as const })),
+    ...found.map(fact => ({ ...fact, source: fact.source ?? ("site" as const) })),
     ...user.map(fact => ({ claim: fact.claim, url: fact.url, quote: fact.quote, source: "user" as const })),
   ].slice(0, 60).map((fact, index) => ({ id: `F${index + 1}`, ...fact }));
 }
@@ -164,6 +168,7 @@ export async function collectSiteImages(ownerId: string, brand: Pick<Brand, "id"
         await heartbeat();
         stored.push(await createAsset(ownerId, { brandId: brand.id, kind: "image", contentType: prepared.contentType, bytes: prepared.bytes, meta: {
           width: prepared.width, height: prepared.height, label: context || fallbackLabel(brand.name, home), labelBy: "site", ...(context ? { context } : {}), source: "site", ...(inline || url.href.length > 2000 ? {} : { url: url.href }),
+          ...(!candidate.graphic && looksLikeBanner(src, context) ? { hidden: true, hiddenBy: "model" as const, hiddenReason: "It looks like a banner for an offer or a season." } : {}),
         } }));
         room -= 1;
         break;
@@ -242,7 +247,9 @@ export async function runAnalysis(ownerId: string, brandId: string, options: { r
 
   const original = brand;
   const owners = identityOrigin(original);
-  brand = { ...brand, ...resolveIdentity(original, reading) };
+  const { note: aboutLanguage, ...identity } = await resolveIdentity(ownerId, original, reading);
+  brand = { ...brand, ...identity };
+  if (aboutLanguage) note(aboutLanguage);
 
   reportStage("pictures", { pages: reading?.pages.length ?? 0 });
   // A full store must not cost the owner the whole reading: it finishes without pictures from the site.
@@ -260,7 +267,11 @@ export async function runAnalysis(ownerId: string, brandId: string, options: { r
     logFailure("reading the published posts", { step: "analyze", brandId }, error);
     note("Kely could not read your published posts this time; the look comes from the site.");
     return siteKit;
-  });
+  }).then(read => (storageFull ? read : useSiteFonts(ownerId, brandId, read, brand.language, (reading?.pages ?? []).map(page => page.text).join("\n")).catch(error => {
+    if (error instanceof StaleRun) throw error;
+    logFailure("fetching the site's fonts", { step: "analyze", brandId }, error);
+    return read;
+  })));
   const siteImages = reading?.images.length && !storageFull
     ? await collectSiteImages(ownerId, brand, reading.home, reading.images, logo?.assetId ?? null).catch(error => {
       if (error instanceof StaleRun) throw error;
@@ -302,8 +313,28 @@ export async function runAnalysis(ownerId: string, brandId: string, options: { r
     siteFacts = verifyFacts(candidates, pages).kept.slice(0, MAX_SITE_FACTS);
   }
 
-  const facts = numberFacts(siteFacts, userFacts);
-  const summary = { canned, siteImages: siteImages.length, imagesDescribed: described, imageCandidates: reading?.images.length ?? 0, pages: pages.length, rendered: pages.filter(page => page.via === "rendered").length, proposed, verified: siteFacts.length, userFacts: userFacts.length, notes: reading?.notes ?? [], ownerNotes };
+  let publicFacts: CandidateFact[] = [];
+  if (reading && siteFacts.length) {
+    reportStage("web", { facts: siteFacts.length });
+    publicFacts = await webFacts(ownerId, { ...brand, website: reading.home }, pages[0]?.text ?? "", siteFacts).catch(error => {
+      if (error instanceof StaleRun || isBudgetStop(error)) throw error;
+      logFailure("looking the business up", { step: "analyze", brandId }, error);
+      note("Kely could not look your business up on the internet this time; what it knows comes from your site.");
+      return [];
+    });
+  }
+
+  let dated = 0;
+  if (reading && siteFacts.length) {
+    dated = await notePages({ ownerId, brand }, pages).catch(error => {
+      if (error instanceof StaleRun || isBudgetStop(error)) throw error;
+      logFailure("noting prices and offers", { step: "analyze", brandId }, error);
+      return 0;
+    });
+  }
+
+  const facts = numberFacts([...siteFacts, ...publicFacts], userFacts);
+  const summary = { canned, siteImages: siteImages.length, imagesDescribed: described, imageCandidates: reading?.images.length ?? 0, pages: pages.length, rendered: pages.filter(page => page.via === "rendered").length, proposed, verified: siteFacts.length, webFacts: publicFacts.length, dated, userFacts: userFacts.length, notes: reading?.notes ?? [], ownerNotes };
   if (facts.length < MIN_FACTS) {
     // A brand an earlier reading finished keeps what it had when a re-read finds too little.
     if (!options.keepOnShortfall) {
@@ -338,6 +369,6 @@ export async function runAnalysis(ownerId: string, brandId: string, options: { r
   });
   canned ||= briefResult.canned;
   const brief = finishBrief(briefResult.output, { examples: brand.examples, facts, pages });
-  await updateBrand(ownerId, brandId, { name: brand.name, language: brand.language, facts, brief, kit: { ...kit, origin: { ...kit.origin!, ...owners } }, canned, status: "review", progress: null }, ["analyzing"], options.runId);
+  await updateBrand(ownerId, brandId, { name: brand.name, language: brand.language, facts, brief, kit: { ...kit, origin: { ...kit.origin!, ...owners } }, canned, status: "ready", error: null, progress: null }, ["analyzing"], options.runId);
   await appendEvent(ownerId, { brandId, type: "brand_analyzed", payload: { ...summary, canned, logo: kit.origin?.logo ?? "none" } });
 }

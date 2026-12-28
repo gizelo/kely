@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type Ref, type TextareaHTMLAttributes } from "react";
 import { Icon, type IconName } from "./icons";
-import { clock, useElapsed, useNotificationOffer } from "./tab-signal";
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   /** primary: the one next step, in the accent. plain: a smaller choice beside it. link: a quiet way out. */
@@ -23,43 +22,6 @@ export function Button({ variant = "primary", small, busy, busyLabel, icon, chil
   );
 }
 
-const flat = (text: string) => text.replace(/\s+/gu, " ");
-
-/**
- * An underlined part of the sentence that the owner types over; it wraps with the sentence, which an input cannot do.
- * The browser owns the text while it is edited, so React renders only the first value and later ones are written by hand.
- */
-export function Blank({ label, value, onChange, placeholder, onEnter, maxLength, disabled, invalid, describedBy, id }: { label: string; value: string; onChange: (value: string) => void; maxLength: number; placeholder?: string; onEnter?: () => void; disabled?: boolean; invalid?: boolean; describedBy?: string; id?: string }) {
-  const field = useRef<HTMLSpanElement>(null);
-  const first = useRef(value);
-  // Plain-text editing only while typing: in that mode the browser also underlines the space a line breaks at.
-  const editAs = (mode: "true" | "plaintext-only") => {
-    try { if (field.current && !disabled) field.current.contentEditable = mode; } catch { /* Without plaintext-only it stays "true". */ }
-  };
-  useEffect(() => {
-    if (field.current && flat(field.current.textContent ?? "") !== flat(value)) field.current.textContent = value;
-  }, [value]);
-  return (
-    <span ref={field} id={id} className="k-f k-blank" role="textbox" tabIndex={disabled ? -1 : 0} contentEditable={!disabled} suppressContentEditableWarning spellCheck={false}
-      aria-label={label} aria-placeholder={placeholder} aria-disabled={disabled || undefined} aria-invalid={invalid || undefined} aria-describedby={describedBy} data-placeholder={placeholder}
-      onFocus={() => editAs("plaintext-only")} onBlur={() => editAs("true")}
-      onInput={event => {
-        const typed = flat(event.currentTarget.textContent ?? "");
-        const text = typed.slice(0, maxLength);
-        if (text !== typed) {
-          event.currentTarget.textContent = text;
-          window.getSelection()?.selectAllChildren(event.currentTarget);
-          window.getSelection()?.collapseToEnd();
-        }
-        // A leftover <br> would keep the placeholder away.
-        if (!text.trim()) event.currentTarget.textContent = "";
-        onChange(text.trim() ? text : "");
-      }}
-      onPaste={event => { event.preventDefault(); document.execCommand("insertText", false, flat(event.clipboardData.getData("text/plain"))); }}
-      onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); onEnter?.(); } }}>{first.current}</span>
-  );
-}
-
 /** A textarea as tall as its text; browsers without `field-sizing` are measured by hand. */
 export function GrowingText({ fieldRef, ...rest }: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "ref"> & { fieldRef?: Ref<HTMLTextAreaElement> }) {
   const own = useRef<HTMLTextAreaElement>(null);
@@ -71,24 +33,8 @@ export function GrowingText({ fieldRef, ...rest }: Omit<TextareaHTMLAttributes<H
   return <textarea rows={1} {...rest} ref={node => { own.current = node; if (typeof fieldRef === "function") fieldRef(node); else if (fieldRef) fieldRef.current = node; }} />;
 }
 
-/** An underlined part of the sentence with a few fixed choices: the system's own list opens over the words. */
-export function Pick<V extends string>({ label, value, options, onChange, disabled }: { label: string; value: V; options: { value: V; label: string }[]; onChange: (value: V) => void; disabled?: boolean }) {
-  return (
-    <span className="k-f k-pick">
-      <span aria-hidden="true">{options.find(option => option.value === value)?.label ?? value}</span>
-      <select aria-label={label} value={value} disabled={disabled} onChange={event => onChange(event.target.value as V)}>
-        {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-      </select>
-    </span>
-  );
-}
-
 export function IconButton({ icon, label, ...rest }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "aria-label" | "title" | "children"> & { icon: IconName; label: string }) {
   return <button type="button" className="k-round" {...rest} aria-label={label} title={label}><Icon name={icon} /></button>;
-}
-
-export function Switch({ icon, on, onChange, disabled, children }: { icon: IconName; on: boolean; onChange: (on: boolean) => void; disabled?: boolean; children: ReactNode }) {
-  return <button type="button" role="switch" aria-checked={on} className="k-chip k-switch" disabled={disabled} onClick={() => onChange(!on)}><Icon name={icon} />{children}<i aria-hidden="true" /></button>;
 }
 
 /** The brand's logo in a small square. A missing, broken or very wide logo would be unreadable there, so its initial stands in. */
@@ -125,42 +71,11 @@ export function Steps({ stages }: { stages: Stage[] }) {
   );
 }
 
-/** A long step: what Kely does now, its real stages, and beside them an empty shape of what will come out. */
-export function Wait({ title, stages, since, usually, art, children }: { title: string; stages: Stage[]; since: number | null; usually: string; art: ReactNode; children?: ReactNode }) {
-  return (
-    <section className="k-box k-wait" aria-label="Work under way">
-      <div>
-        <h2 className="k-h is-s">{title}</h2>
-        <Steps stages={stages} />
-        <WaitActions since={since} usually={usually}>{children}</WaitActions>
-      </div>
-      <div className="k-art" aria-hidden="true">{art}</div>
-    </section>
-  );
-}
-
 export function SiteFrame({ host, children }: { host: string; children?: ReactNode }) {
   return (
     <div className="k-site">
       <div className="k-site-bar"><i /><i /><i /><span><Icon name="globe" size={16} /><b>{host}</b></span></div>
       {children ?? <div className="k-bones"><i className="is-pic" /><i style={{ width: "72%" }} className="is-title" /><i /><i style={{ width: "88%" }} /><i style={{ width: "46%" }} /></div>}
-    </div>
-  );
-}
-
-/**
- * Under a wait: how long it has run and usually takes, that the owner may leave, and the browser notification while it can
- * still be offered. The start time comes from the server, so it survives a reload. `slow` replaces `usually` once true.
- */
-export function WaitActions({ since, usually, slow, children }: { since: number | null; usually: string; slow?: { after: number; text: string }; children?: ReactNode }) {
-  const elapsed = useElapsed(since);
-  const notify = useNotificationOffer();
-  const expected = slow && elapsed !== null && elapsed >= slow.after ? slow.text : usually;
-  return (
-    <div className="k-row">
-      {notify && <Button variant="plain" small icon="bell" onClick={() => void notify()}>Tell me when it&apos;s done</Button>}
-      {children}
-      <p className="k-small"><span suppressHydrationWarning>{elapsed === null ? "" : `${clock(elapsed)} so far, `}{expected}.</span> You can close this page; the work goes on.</p>
     </div>
   );
 }
@@ -175,13 +90,13 @@ export function Problem({ children, small, live = true, id }: { children: ReactN
 }
 
 /** A short confirmation that goes away after a few seconds; `message` changing to a new value shows it again. */
-export function Toast({ message, onDone }: { message: string; onDone: () => void }) {
+export function Toast({ message, onDone, undo }: { message: string; onDone: () => void; undo?: () => void }) {
   useEffect(() => {
     if (!message) return;
-    const timer = setTimeout(onDone, 4000);
+    const timer = setTimeout(onDone, undo ? 8000 : 4000);
     return () => clearTimeout(timer);
-  }, [message, onDone]);
-  return <div className="k-toast-region" role="status" aria-live="polite">{message ? <div className="k-toast">{message}</div> : null}</div>;
+  }, [message, onDone, undo]);
+  return <div className="k-toast-region" role="status" aria-live="polite">{message ? <div className="k-toast">{message}{undo && <button type="button" onClick={() => { undo(); onDone(); }}>Undo</button>}</div> : null}</div>;
 }
 
 export function Segmented<V extends string>({ label, quiet, value, options, disabled, onChange }: { label: string; quiet?: boolean; value: V; options: { value: V; label: string; icon?: IconName }[]; disabled?: boolean; onChange: (value: V) => void }) {
@@ -211,4 +126,58 @@ export function Segmented<V extends string>({ label, quiet, value, options, disa
 export function CannedStrip({ canned }: { canned: boolean }) {
   if (!canned) return null;
   return <p className="k-canned" role="note">Placeholder output: this server runs without model calls, so the text here was not written by a model.</p>;
+}
+
+/** Asks before something that cannot be taken back. The safe answer comes first and gets the focus. */
+export function Confirm({ title, children, keep, act, danger, busy, busyLabel, error, onKeep, onAct }: {
+  title: string; children: ReactNode; keep: string; act: string; danger?: boolean; busy?: boolean; busyLabel?: string; error?: string; onKeep: () => void; onAct: () => void;
+}) {
+  const id = useId();
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog ref={ref} role="alertdialog" className="k-confirm" aria-labelledby={`${id}-title`} aria-describedby={`${id}-text`}
+      onCancel={event => { event.preventDefault(); if (!busy) onKeep(); }} onClick={event => { if (!busy && event.target === ref.current) onKeep(); }}>
+      <div>
+        <h2 id={`${id}-title`}>{title}</h2>
+        <p id={`${id}-text`}>{children}</p>
+        {error && <Problem small>{error}</Problem>}
+        <div>
+          <Button variant="plain" disabled={busy} onClick={onKeep}>{keep}</Button>
+          <Button className={danger ? "is-danger" : undefined} busy={busy} busyLabel={busyLabel} onClick={onAct}>{act}</Button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
+export function Modal({ label, close, children, busy, onStep }: {
+  label: string; close: () => void; children: ReactNode; busy?: boolean; onStep?: (amount: number) => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  // Closed before it leaves the page, the dialog gives the focus back to the button that opened it.
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    dialog.querySelector("textarea")?.focus();
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog className={onStep ? "post-dialog is-image" : "post-dialog"} aria-label={label} ref={ref}
+      onCancel={event => { event.preventDefault(); if (!busy) close(); }}
+      onClick={event => { if (!busy && event.target === ref.current) close(); }}
+      onKeyDown={event => {
+        if (event.key === "ArrowLeft") onStep?.(-1);
+        if (event.key === "ArrowRight") onStep?.(1);
+      }}>
+      <div>
+        <header><h2>{label}</h2><IconButton icon="x" label="Close" disabled={busy} onClick={close} /></header>
+        {children}
+      </div>
+    </dialog>
+  );
 }

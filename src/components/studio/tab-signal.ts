@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
 const BASE_TITLE = "Kely";
 
@@ -27,24 +27,3 @@ export function useTabSignal(running: boolean, runningTitle: string, doneTitle: 
     return () => clearInterval(timer);
   }, []);
 }
-
-/** Offers the browser notification once per tab; returns null when the browser has none or the owner already answered. */
-export function useNotificationOffer() {
-  const [state, setState] = useState<NotificationPermission | "unsupported">("unsupported");
-  useEffect(() => setState(typeof Notification === "undefined" ? "unsupported" : Notification.permission), []);
-  if (state !== "default") return null;
-  return async () => setState(await Notification.requestPermission());
-}
-
-/** Seconds since `since`, ticking every second; null without a start time. */
-export function useElapsed(since: number | null) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (since === null) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [since]);
-  return since === null ? null : Math.max(0, Math.floor((now - since) / 1000));
-}
-
-export const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;

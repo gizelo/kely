@@ -20,6 +20,8 @@ export function GET(request: Request) {
 
 const GUEST_PATH = "/api/auth/sign-in/anonymous";
 const CODE_PATH = "/api/auth/sign-in/code";
+const RENAME_PATH = "/api/auth/update-user";
+const PASSWORD_PATH = "/api/auth/change-password";
 
 function failure(error: unknown) {
   if (!(error instanceof AppError)) {
@@ -61,6 +63,22 @@ async function signInWithCode(request: Request) {
   }
 }
 
+/** The signed-in person's own name and password. The library would also take a picture with the name, so only the name goes on. */
+async function changeAccount(request: Request, pathname: string) {
+  try {
+    await enforceRateLimit(clientRateKey("account", request), 10);
+    const body = await readSmallBody(request);
+    if (body === null) return tooLarge();
+    if (pathname !== RENAME_PATH) return await handlers.POST(replay(request, body));
+    let name: unknown;
+    try { name = JSON.parse(body)?.name; } catch { /* Refused below. */ }
+    if (typeof name !== "string" || !name.trim() || name.length > 100) return Response.json({ message: "Enter a name of up to 100 characters." }, { status: 400 });
+    return await handlers.POST(replay(request, JSON.stringify({ name: name.trim() })));
+  } catch (error) {
+    return failure(error);
+  }
+}
+
 const tooLarge = () => Response.json({ message: "Request too large." }, { status: 413 });
 
 /** The body as text, or null above 8 KB. */
@@ -83,21 +101,34 @@ export async function POST(request: Request) {
   const pathname = new URL(request.url).pathname;
   if (pathname === GUEST_PATH) return startGuest(request);
   if (pathname === CODE_PATH) return signInWithCode(request);
+  if (pathname === RENAME_PATH || pathname === PASSWORD_PATH) return changeAccount(request, pathname);
   const isSignUp = pathname === "/api/auth/sign-up/email";
-  if (isSignUp && !studioSignupEnabled()) return Response.json({ message: "Account creation is currently closed." }, { status: 403 });
-  if (!config.cloud) return handlers.POST(request);
-  if (!["/api/auth/sign-in/email", "/api/auth/sign-up/email", "/api/auth/sign-out"].includes(pathname)) return localHostDenied();
+  const isUpgrade = pathname === "/api/auth/upgrade-guest";
+  if (((isSignUp || isUpgrade) && (!studioSignupEnabled() || studioCodesEnabled())) || (isUpgrade && !studioGuestEnabled())) {
+    return Response.json({ message: "Account creation is currently closed." }, { status: 403 });
+  }
+  const isEmail = pathname === "/api/auth/sign-in/email" || isSignUp;
+  if (!config.cloud && !isUpgrade && !isEmail) return handlers.POST(request);
+  if (!isEmail && !isUpgrade && pathname !== "/api/auth/sign-out") return localHostDenied();
   try {
     const body = await readSmallBody(request);
     if (body === null) return tooLarge();
-    if (pathname === "/api/auth/sign-in/email" || isSignUp) {
-      const input = JSON.parse(body);
-      if (typeof input.email !== "string" || input.email.length > 254) return Response.json({ message: "Check your sign-in details." }, { status: 400 });
+    let forwarded = body;
+    if (isEmail || isUpgrade) {
+      let input;
+      try { input = JSON.parse(body); } catch { return Response.json({ message: "Check your sign-in details." }, { status: 400 }); }
+      if (typeof input?.email !== "string" || input.email.length > 254) return Response.json({ message: "Check your sign-in details." }, { status: 400 });
       await enforceRateLimit(accessRateKey("sign-in", input.email), 10);
       await enforceRateLimit(clientRateKey("sign-in", request), 30);
       await enforceRateLimit("sign-in-global", 300);
+      // `leaveGuest` is the visitor’s own choice on the sign-in page, which says the guest work stays behind.
+      const { leaveGuest, ...fields } = input;
+      forwarded = JSON.stringify(fields);
+      if (isEmail && (isSignUp || leaveGuest !== true) && (await auth.api.getSession({ headers: request.headers }))?.user.isAnonymous) {
+        return Response.json({ code: "SAVE_GUEST_FIRST", message: "Save this guest workspace before switching accounts." }, { status: 409 });
+      }
     }
-    return handlers.POST(replay(request, body));
+    return handlers.POST(replay(request, forwarded));
   } catch (error) {
     return failure(error);
   }

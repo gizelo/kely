@@ -3,6 +3,13 @@ import { wordCount } from "./style";
 
 export const placeholdersIn = (text: string) => text.match(/\[NEEDS:[^\]]*\]/gu) ?? [];
 
+/** Drops every sentence that still waits for a detail: a finished post is written around what nobody has given. */
+export function withoutGaps(text: string): string {
+  if (!placeholdersIn(text).length) return text;
+  const lines = text.split("\n").map(line => (placeholdersIn(line).length ? (line.match(/(?:\[NEEDS:[^\]]*\]|[^.!?…]|[.!?…](?!\s|$))+[.!?…]*\s*/gu) ?? []).filter(sentence => !sentence.includes("[NEEDS:")).join("") : line));
+  return tidy(lines.join("\n"));
+}
+
 const SENTENCE_START = /(^|[.!?…]\s+|\n\s*)$/u;
 const WORD = /[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu;
 const MIN_REPEAT_WORDS = 3;

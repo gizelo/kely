@@ -5,7 +5,7 @@ import { FALLBACK_KIT } from "./tokens";
 export const CANNED = "[Canned]";
 
 /** Cuts at a word boundary and marks the cut, so canned slides stay inside their limits without hiding that they were cut. */
-function shorten(text: string, max: number): string {
+export function shorten(text: string, max: number): string {
   const chars = [...text.replace(/\s+/gu, " ").trim()];
   if (chars.length <= max) return chars.join("");
   const head = chars.slice(0, max - 1).join("");
@@ -13,7 +13,7 @@ function shorten(text: string, max: number): string {
   return `${(space > max / 2 ? head.slice(0, space) : head).replace(/[\s,.;:–—-]+$/u, "")}…`;
 }
 
-const sentences = (paragraph: string) => paragraph.match(/[^.!?…]+[.!?…]*/gu)?.map(sentence => sentence.trim()).filter(Boolean) ?? [];
+export const sentences = (paragraph: string) => paragraph.match(/[^.!?…]+[.!?…]*/gu)?.map(sentence => sentence.trim()).filter(Boolean) ?? [];
 
 /**
  * Stands in for the slide-plan model when live calls are off: slides cut from the final text in order and labelled
@@ -63,8 +63,10 @@ export function cannedDesign({ brand, post, caption, images }: DesignBrief): Des
 
 export const cannedRevision = (): RevisionOutput => ({ problems: [], extra_css: "", replaced: [] });
 
-/** Stands in for a change in the owner's words: the request is written on the first slide, so the change can be seen. */
-export function cannedWordEdit(slides: string[], request: string): RevisionOutput {
+/** Stands in for a change in the owner's words: the request is written on the requested slide, so the change can be seen. */
+export function cannedWordEdit(slides: string[], request: string, index = 0, photos: string[] = []): RevisionOutput {
   const note = `<p class="canned" style="position:absolute;left:80px;top:190px;max-width:900px">${CANNED} asked: ${escape(shorten(request, 90))}</p>`;
-  return { problems: [], extra_css: "", replaced: [{ slide: 1, html: `${slides[0]}${note}` }] };
+  const width = 920 / photos.length;
+  const picture = photos.map((photo, at) => `<img src="assets/${photo}" alt="" style="position:absolute;left:${80 + at * width}px;bottom:80px;width:${width}px;height:760px;object-fit:cover">`).join("");
+  return { problems: [], extra_css: "", replaced: [{ slide: index + 1, html: `${slides[index]}${picture}${note}` }] };
 }

@@ -1,242 +1,289 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
-import type { BrandFact, BrandKit, BrandStyle, Language, UpdateBrandRequest } from "../../../shared/studio";
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import type { BrandFact, BrandKit, Language, UpdateBrandRequest } from "../../../shared/studio";
 import { api, messageOf } from "../client";
 import { SiteStep } from "../onboarding/site-step";
-import { startedAtOf, stagesFor } from "../progress";
+import { postsPath } from "../paths";
+import { NewPost } from "../post/posts-home";
+import { SourceLink } from "../post/cards";
 import { StudioShell, type ShellUser } from "../shell";
 import { useTabSignal } from "../tab-signal";
-import { Icon } from "../icons";
-import { Button, CannedStrip, Problem, SiteFrame, Toast, Wait } from "../ui";
+import { useUnsaved } from "../use-unsaved";
+import { Icon, type IconName } from "../icons";
+import { Button, CannedStrip, Confirm, Problem, Toast } from "../ui";
 import { usePolling } from "../use-polling";
-import { brandRef, errorDetail, toBrandVM, type AssetVM, type BrandVM } from "../view";
-import { AddFact, BrandBoard, brandImages, BrandPictures, FactList, hostOf, styleOf, UploadButton, VoiceControls } from "./parts";
-import { plain } from "./plain";
+import { brandRef, calendarDay, errorDetail, toBrandVM, type AssetVM, type BrandVM, type CurrentThingVM } from "../view";
+import { DeleteBusiness } from "./delete-business";
+import { AddFact, BrandBoard, brandImages, BrandPictures, FactList, hostOf, LanguageSelect, styleOf, UploadButton, VoiceControls } from "./parts";
 import { PublishedPosts } from "./post-style";
-import { BrandSentence, changedWords, isComplete, wordsOf } from "./sentence";
+import { descriptionOf, suggestions } from "./profile-helpers";
+import { Highlights, Reading } from "./reading";
+import { BrandFields, changedWords, isComplete, wordsOf } from "./sentence";
 
-const FACTS_SHOWN = 6;
+/** `posts`: how many the business has. `others`: another business is ready, so there are posts to go back to. */
+type Screen = { user: ShellUser; initial: BrandVM; initialAssets: AssetVM[]; things: CurrentThingVM[]; posts: number; others: boolean };
+type ProfileProps = {
+  brand: BrandVM;
+  assets: AssetVM[];
+  things: CurrentThingVM[];
+  posts: number;
+  onBrand: (brand: BrandVM) => void;
+  onAssets: Dispatch<SetStateAction<AssetVM[]>>;
+  onBack?: () => void;
+};
 
-/** One brand page for the whole life of a brand: reading, a failed read, the first check, and the settled brand. */
-export function BrandScreen({ user, initial, initialAssets, asked = "" }: { user: ShellUser; initial: BrandVM; initialAssets: AssetVM[]; asked?: string }) {
+/** The first post can start while the site is being read. Reviewing the full profile is optional. */
+export function BrandScreen({ user, initial, initialAssets, things, posts, others }: Screen) {
   const router = useRouter();
   const [brand, setBrand] = useState(initial);
   const [assets, setAssets] = useState(initialAssets);
-  const analyzing = brand.status === "analyzing";
-  const wasAnalyzing = useRef(analyzing);
+  const [review, setReview] = useState(false);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [pollError, setPollError] = useState("");
+  const reading = brand.status === "analyzing";
+  const failed = brand.status === "draft" || brand.status === "failed";
+  const wasReading = useRef(reading);
+  // Whoever watched the reading starts with a post; on every later visit this address is the profile.
+  const [arriving] = useState(initial.status !== "ready");
+  const showStarter = arriving || brand.status !== "ready";
+  const profile = brand.status === "ready" && (review || !arriving);
+  const host = hostOf(brand.website);
+  const sawPictures = reading && Boolean(brand.progress?.done.includes("pictures"));
 
   useEffect(() => setAssets(initialAssets), [initialAssets]);
-  usePolling(analyzing, () => api.getBrand(brand.id), value => setBrand(toBrandVM(value.brand)));
+  usePolling(reading, async () => {
+    try {
+      return await api.getBrand(brand.id);
+    } catch (failure) {
+      return { failure: messageOf(failure) };
+    }
+  }, next => {
+    if ("failure" in next) return setPollError(next.failure);
+    setPollError("");
+    setBrand(toBrandVM(next.brand));
+  });
+  // Refresh only at real milestones. Asset URLs are on the server-rendered page, not the progress endpoint.
+  useEffect(() => { if (sawPictures) router.refresh(); }, [sawPictures, router]);
   useEffect(() => {
-    if (analyzing) wasAnalyzing.current = true;
-    else if (wasAnalyzing.current) {
-      wasAnalyzing.current = false;
+    if (reading) {
+      wasReading.current = true;
+      setError("");
+      setReview(false);
+    } else if (wasReading.current) {
+      wasReading.current = false;
       router.refresh();
     }
-  }, [analyzing, brand.id, router]);
-  useTabSignal(analyzing, `Reading ${hostOf(brand.website) || brand.name}…`, `${brand.name} is ready to check`, `${brand.name} is ready to check: ${brand.facts.length} facts and your colours.`);
+  }, [reading, router]);
+  const result = failed || brand.error ? "I need a little more information" : `${brand.name} is ready`;
+  useTabSignal(reading, `Reading ${host || brand.name}…`, result, result);
 
-  const reading = analyzing;
-  const failed = !analyzing && (brand.status === "draft" || (brand.status === "failed" && !brand.brief));
-  const checking = brand.status === "review";
+  async function changeLanguage(language: Language) {
+    if (language === brand.language) return;
+    setSaving(true);
+    setError("");
+    try {
+      setBrand(toBrandVM((await api.updateBrand(brand.id, { language })).brand));
+    } catch (failure) {
+      setError(`I couldn’t change the language. ${messageOf(failure)}`);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function showProfile(open: boolean) {
+    setReview(open);
+    setError("");
+    window.scrollTo(0, 0);
+    document.getElementById("main")?.focus({ preventScroll: true });
+  }
+
+  const images = brandImages(assets).length;
+  const ideas = brand.status === "ready" ? suggestions(brand) : [];
   return (
-    <StudioShell user={user} brand={reading || failed || checking ? null : brandRef(brand)} at="brand">
-      <main id="main" className="k-main" tabIndex={-1}>
-        {reading ? <Reading brand={brand} /> : failed ? <ReadFailed brand={brand} asked={asked} onBrand={setBrand} /> : checking ? <BrandCheck brand={brand} assets={assets} asked={asked} onBrand={setBrand} />
-          : <BrandPage brand={brand} assets={assets} asked={asked} onBrand={setBrand} onAssets={setAssets} />}
+    <StudioShell user={user} brand={brandRef(brand)} back={profile ? { href: postsPath(brand.id) } : others ? { href: "/studio" } : undefined}>
+      <main id="main" className={`k-main ob-main ${profile ? "ob-profile" : "butter-home ob-setup"}`} tabIndex={-1}>
+        {profile && <BrandPage brand={brand} assets={assets} things={things} posts={posts} onBrand={setBrand}
+          onAssets={setAssets} onBack={showStarter ? () => showProfile(false) : undefined} />}
+        {failed && <><ReadFailed brand={brand} onBrand={setBrand} /><DeleteBusiness brand={brand} posts={posts} /></>}
+        {/* Leave the composer mounted through polling, inline retries and the optional business review. */}
+        {showStarter && <div hidden={failed || profile}>
+          {reading ? <>
+            <Reading brand={brand} assets={assets} />
+            {pollError && <Problem small>{pollError} I’ll keep checking.</Problem>}
+          </> : <div className="ob-result">
+            <Highlights assets={assets} />
+            <div>
+              <strong>{brand.name}</strong>
+              <button type="button" disabled={saving} onClick={() => showProfile(true)}>See what I found</button>
+              <Link href="/studio/brand/new">Not your business?</Link>
+            </div>
+          </div>}
+          <NewPost brand={brandRef(brand)} topics={ideas} canLook={Boolean(host)} withPictures={brand.kit?.postStyle?.decisions.picturesDefault ?? true}
+            lastPlatform={null} posts={[]} empty={false} pending={reading || failed || saving}
+            heading={reading ? <h2>Already have a post in mind?</h2> : <>
+              <h1>What’s new at {brand.name}?</h1>
+              <p className="ob-intro">
+                {images ? `I found ${images} ${images === 1 ? "image" : "images"} you can use. ` : ""}
+                {ideas.length ? "Pick an idea or tell me your own." : "Share a little news or add a photo to get started."}
+              </p>
+              {brand.error?.step === "analyze" && <Problem small>I couldn’t read {host || "the site"} again. {errorDetail(brand.error)} What I found before is still here.</Problem>}
+              <ReadingNotes notes={brand.readingNotes} host={host} concise />
+            </>} />
+          {reading ? <p className="ob-hint">You can also wait for ideas. This usually takes a minute or two.</p> :
+            <div className="ob-language">
+              <Icon name="globe" size={18} /> Post language
+              <LanguageSelect language={brand.language} onChange={next => void changeLanguage(next)} disabled={saving} />
+              {saving && <span role="status">Translating…</span>}
+            </div>}
+          {error && <Problem>{error}</Problem>}
+        </div>}
       </main>
       <CannedStrip canned={brand.canned} />
     </StudioShell>
   );
 }
 
-function Reading({ brand }: { brand: BrandVM }) {
-  const host = hostOf(brand.website);
-  return (
-    <Wait title={host ? `Reading ${host}` : `Reading what you wrote about ${brand.name}`} since={startedAtOf(brand.progress)} usually="usually 1 to 2 minutes" art={<SiteFrame host={host || brand.name} />}
-      stages={host ? stagesFor("analyze", brand.progress, brand.name) : [
-        { label: "Split what you wrote into facts", state: brand.progress?.done.includes("facts") ? "done" : brand.progress?.stage === "facts" ? "now" : "todo" },
-        { label: `Write down who ${brand.name} is for and how it sounds`, state: brand.progress?.stage === "brief" ? "now" : "todo" },
-      ]} />
-  );
-}
-
-function ReadFailed({ brand, asked, onBrand }: { brand: BrandVM; asked: string; onBrand: (brand: BrandVM) => void }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+function ReadFailed({ brand, onBrand }: { brand: BrandVM; onBrand: (brand: BrandVM) => void }) {
   const kept = brand.facts.length;
-  async function finish() {
-    setBusy(true);
-    setError("");
-    try {
-      onBrand(toBrandVM((await api.analyzeBrand(brand.id)).brand));
-    } catch (failure) {
-      setError(messageOf(failure));
-      setBusy(false);
-    }
-  }
-  if (brand.status === "draft" || asked) return <SiteStep brand={brand} initialSite={asked} />;
-  const code = brand.error?.code;
-  if (kept > 0 && (code === "interrupted" || code === "site_timeout" || code === "site_busy")) {
-    return (
-      <>
-        <section className="k-box" aria-label="Reading stopped">
-          <h1 className="k-h is-m">Reading stopped halfway. I kept the {kept === 1 ? "one fact" : `${kept} facts`} I&apos;d found.</h1>
-          {error && <Problem>{error}</Problem>}
-          <div className="k-go"><Button icon="again" busy={busy} busyLabel="Starting…" onClick={() => void finish()}>Finish reading</Button></div>
-        </section>
-        <Facts facts={brand.facts} title="Kept so far" open />
-      </>
-    );
-  }
+  const failed = brand.status === "draft" ? "" : kept ? "I need a little more to go on" : "I couldn’t finish the analysis";
   return (
     <>
-      <SiteStep brand={brand} failed={kept > 0 ? "I need a bit more to go on." : brand.website ? "That site didn't open." : "I couldn't finish reading."} detail={errorDetail(brand.error)} />
-      {kept > 0 && <Facts facts={brand.facts} title="Kept so far" open />}
+      <SiteStep brand={brand} onReading={onBrand} failed={failed} detail={errorDetail(brand.error)} />
+      {kept > 0 && <KeptFacts facts={brand.facts} />}
     </>
   );
 }
 
-function Facts({ facts, title, open, onRemove, disabled, children }: { facts: BrandFact[]; title?: string; open?: boolean; onRemove?: (id: string) => void; disabled?: boolean; children?: ReactNode }) {
-  const [all, setAll] = useState(false);
+function Section({ title, icon, children }: { title: string; icon: IconName; children: ReactNode }) {
   return (
-    <details className="k-tile k-fold" open={open}>
-      <summary><Icon name="text" /><h2>{title ?? `${facts.length} fact${facts.length === 1 ? "" : "s"} I can quote`}</h2><Icon name="down" /></summary>
-      <FactList facts={facts} limit={all ? undefined : FACTS_SHOWN} disabled={disabled} onRemove={onRemove} />
-      {facts.length > FACTS_SHOWN && <div><Button variant="plain" small aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${facts.length}`}</Button></div>}
-      {children}
+    <details className="ob-section">
+      <summary><Icon name={icon} size={20} />{title}<Icon name="down" size={18} /></summary>
+      <div>{children}</div>
     </details>
   );
 }
 
-// ---------- First check ----------
+function KeptFacts({ facts }: { facts: BrandFact[] }) {
+  return <Section title="Kept so far" icon="text"><FactList facts={facts} /></Section>;
+}
 
-function BrandCheck({ brand, assets, asked, onBrand }: { brand: BrandVM; assets: AssetVM[]; asked: string; onBrand: (brand: BrandVM) => void }) {
-  const router = useRouter();
-  // Another site is another company, so it is read into a new brand and nothing found on this one follows it.
-  const [another, setAnother] = useState(Boolean(asked));
-  const [words, setWords] = useState(() => wordsOf(brand));
-  const [style, setStyle] = useState<BrandStyle>(() => styleOf(brand));
-  const [language, setLanguage] = useState<Language>(brand.language);
-  const [facts, setFacts] = useState(brand.facts);
-  const [hidden, setHidden] = useState<Record<string, boolean>>({});
-  const [colors, setColors] = useState(brand.kit?.colors);
-  const [busy, setBusy] = useState<"" | "confirm" | "again" | "logo">("");
-  const [error, setError] = useState("");
-  const host = hostOf(brand.website);
+const FACTS_SHOWN = 6;
 
-  const recoloured = JSON.stringify(colors) !== JSON.stringify(brand.kit?.colors);
-  const kit: BrandKit | null = brand.kit && colors ? { ...brand.kit, style, colors, ...(recoloured && brand.kit.origin ? { origin: { ...brand.kit.origin, colors: "user" as const } } : {}) } : null;
-  const savePictures = async () => { for (const [assetId, value] of Object.entries(hidden)) await api.updateAsset(assetId, { hidden: value }); };
-
-  async function confirm() {
-    setBusy("confirm");
-    setError("");
-    try {
-      await savePictures();
-      await api.updateBrand(brand.id, {
-        facts,
-        ...changedWords(words, brand),
-        ...(language !== brand.language ? { language } : {}),
-        ...(kit ? { kit } : {}),
-        confirm: true,
-      });
-      window.location.assign("/studio");
-    } catch (failure) {
-      setError(`That didn't save. ${messageOf(failure)}`);
-      setBusy("");
-    }
-  }
-  /** A new reading writes the description and the facts anew; the owner's name, language, colours, voice and picture choices are stored first and survive it. */
-  async function readAgain() {
-    const { name, brief } = changedWords(words, brand);
-    if (brief && !window.confirm("Read the site again? What you changed in the description is written anew.")) return;
-    setBusy("again");
-    setError("");
-    try {
-      await savePictures();
-      const kept = { ...(name ? { name } : {}), ...(language !== brand.language ? { language } : {}), ...(kit && recoloured ? { kit } : {}) };
-      if (Object.keys(kept).length) await api.updateBrand(brand.id, kept);
-      await api.analyzeBrand(brand.id, { style });
-      window.location.assign(`/studio/brand/${brand.id}`);
-    } catch (failure) {
-      setError(messageOf(failure));
-      setBusy("");
-    }
-  }
-
-  if (another) return <SiteStep initialSite={asked} detail={`I read ${host || "what you wrote"} before. Another site starts afresh.`} onCancel={() => setAnother(false)} />;
-  const shown = assets.map(asset => (asset.id in hidden ? { ...asset, meta: { ...asset.meta, hidden: hidden[asset.id], hiddenBy: hidden[asset.id] ? asset.meta.hiddenBy ?? ("owner" as const) : undefined } } : asset));
+function LastingFacts({ facts, children, ...actions }: { facts: BrandFact[]; onRemove: (id: string) => void; onCorrect: (id: string, claim: string) => Promise<boolean>; disabled: boolean; children: ReactNode }) {
+  const [all, setAll] = useState(false);
   return (
-    <>
-      <section className="k-box" aria-label="Check the brand">
-        <BrandSentence brand={brand} words={words} disabled={Boolean(busy)} onChange={setWords} />
-        {brand.error?.step === "analyze" && !error && <Problem small>I couldn&apos;t read {host || "it"} again. {errorDetail(brand.error)} What I found before is still here.</Problem>}
-        {error && <Problem>{error}</Problem>}
-        <div className="k-go">
-          <Button icon="check" busy={busy === "confirm"} busyLabel="Saving…" disabled={Boolean(busy) || facts.length === 0 || !isComplete(words, brand)} onClick={() => void confirm()}>Looks right</Button>
-          {host && <Button variant="plain" icon="again" busy={busy === "again"} busyLabel="Starting…" disabled={Boolean(busy)} onClick={() => void readAgain()}>Read the site again</Button>}
-          <Button variant="link" icon="globe" disabled={Boolean(busy)} onClick={() => setAnother(true)}>{host ? "Wrong site" : "Give a site instead"}</Button>
-          <p>Change anything that&apos;s wrong, here or below.</p>
-        </div>
-      </section>
-      <ReadingNotes notes={brand.readingNotes} host={host} />
-      <BrandBoard brand={brand.kit && colors ? { ...brand, kit: { ...brand.kit, colors } } : brand} assets={assets} disabled={Boolean(busy)} onColor={(role, value) => setColors(current => current && { ...current, [role]: value })}
-        logoAction={<div><UploadButton label={brand.kit?.logo.assetId ? "Replace logo" : "Add your logo"} kind="logo" brandId={brand.id} onError={setError} onBusy={on => setBusy(on ? "logo" : "")} onUploaded={({ brand: next }) => { setError(""); onBrand(next); router.refresh(); }} /></div>} />
-      {brandImages(assets).length > 0 && <BrandPictures assets={shown} onToggle={asset => setHidden(current => ({ ...current, [asset.id]: !asset.meta.hidden }))} />}
-      <Facts open facts={facts} disabled={Boolean(busy)} onRemove={id => setFacts(list => list.filter(item => item.id !== id))}>
-        {facts.length === 0 && <Problem small live={false}>I need at least one fact to write from. Read the site again to get them back.</Problem>}
-      </Facts>
-      <section className="k-sec" aria-labelledby="voice-title">
-        <h2 id="voice-title">How posts are written</h2>
-        <VoiceControls brand={brand} style={style} language={language} onStyle={setStyle} onLanguage={setLanguage} />
-      </section>
-    </>
+    <section aria-labelledby="facts-title">
+      <h2 id="facts-title">Always true</h2>
+      <p className="ob-intro">Not right? Click a line to correct it, or tell me in a conversation.</p>
+      <FactList facts={facts} limit={all ? undefined : FACTS_SHOWN} {...actions} />
+      {facts.length > FACTS_SHOWN && <Button variant="link" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${facts.length}`}</Button>}
+      {children}
+    </section>
   );
 }
 
-// ---------- The settled brand ----------
+const THINGS_SHOWN = 8;
 
-const descriptionOf = (brand: BrandVM) => ({ audience: plain(brand.brief?.audience ?? ""), voice: plain(brand.brief?.voice ?? "") });
+/** Offers, prices and news: they come from a page and stop being used when they end. */
+function ForNow({ things }: { things: CurrentThingVM[] }) {
+  if (!things.length) return null;
+  return (
+    <section className="ob-now" aria-labelledby="now-title">
+      <h2 id="now-title">True for now</h2>
+      <ul>{things.slice(0, THINGS_SHOWN).map((thing, index) => (
+        <li key={index}><b>{thing.claim}</b><p><span>{thing.ends ? `until ${calendarDay(thing.ends)}` : "no end date found"}</span><SourceLink url={thing.url} /></p></li>
+      ))}</ul>
+      <p className="ob-intro">I stop using these when they end.</p>
+    </section>
+  );
+}
 
-/** Fields after a save: the saved form and every untouched field take the stored value, the rest keep what was typed. */
-const following = <T extends Record<string, string>>(typed: T, before: T, after: T, saved: boolean): T =>
-  Object.fromEntries(Object.keys(typed).map(key => [key, saved || typed[key] === before[key] ? after[key] : typed[key]])) as T;
+function ReadingNotes({ notes, host, concise }: { notes: string[]; host: string; concise?: boolean }) {
+  if (!notes.length) return null;
+  const title = host ? `Notes from reading ${host}` : "Notes from reading";
+  return (
+    <div className="k-readnotes" role="note" aria-label={title}>
+      <Icon name="globe" size={17} />
+      <div>
+        <p>{notes[0]}</p>
+        {notes.length > 1 && <details open={!concise}><summary>More details</summary>{notes.slice(1).map((note, i) => <p key={i}>{note}</p>)}</details>}
+      </div>
+    </div>
+  );
+}
 
-function BrandPage({ brand, assets, asked, onBrand, onAssets }: { brand: BrandVM; assets: AssetVM[]; asked: string; onBrand: (brand: BrandVM) => void; onAssets: Dispatch<SetStateAction<AssetVM[]>> }) {
-  const router = useRouter();
+function BrandPage({ brand, assets, things, posts, onBrand, onAssets, onBack }: ProfileProps) {
   const [toast, setToast] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const [busyImage, setBusyImage] = useState("");
+  const [busyImage, setBusyImage] = useState(false);
+  const [deleted, setDeleted] = useState<AssetVM>();
   const [reading, setReading] = useState(false);
   const [words, setWords] = useState(() => wordsOf(brand));
-  const [brief, setBrief] = useState(() => descriptionOf(brand));
+  const [description, setDescription] = useState(() => descriptionOf(brand));
+  const [colors, setColors] = useState<BrandKit["colors"]>();
+  const [style, setStyle] = useState(() => styleOf(brand));
+  const [language, setLanguage] = useState(brand.language);
   const host = hostOf(brand.website);
-  const style = styleOf(brand);
-  const clearToast = useCallback(() => setToast(""), []);
+  const clearToast = useCallback(() => { setToast(""); setDeleted(undefined); }, []);
   const wordChanges = changedWords(words, brand);
-  const stored = descriptionOf(brand);
-  const briefDirty = brief.audience !== stored.audience || brief.voice !== stored.voice;
-  const wordsDirty = Object.keys(wordChanges).length > 0;
+  const previous = descriptionOf(brand);
+  const brief = wordChanges.brief ?? brand.brief;
+  const audienceChanged = description.audience !== previous.audience;
+  const voiceChanged = description.voice !== previous.voice;
+  const changedStyle = JSON.stringify(style) !== JSON.stringify(styleOf(brand));
+  const changedColors = colors && JSON.stringify(colors) !== JSON.stringify(brand.kit?.colors);
+  const dirty = Boolean(changedStyle || changedColors || language !== brand.language || voiceChanged || audienceChanged || JSON.stringify(words) !== JSON.stringify(wordsOf(brand)));
+  const valid = isComplete(words, brand) && (!audienceChanged || description.audience.trim()) && (!voiceChanged || description.voice.trim());
+  const locked = saving || reading;
 
-  async function patch(input: UpdateBrandRequest, done: string, saved?: "words" | "description") {
+  const { leaving, stay, leave } = useUnsaved(dirty);
+
+  function reset(next: BrandVM) {
+    setWords(wordsOf(next));
+    setDescription(descriptionOf(next));
+    setColors(undefined);
+    setStyle(styleOf(next));
+    setLanguage(next.language);
+    setError("");
+  }
+
+  async function patch(input: UpdateBrandRequest, done: string, resetFields = false) {
     setSaving(true);
     setError("");
     try {
       const next = toBrandVM((await api.updateBrand(brand.id, input)).brand);
       onBrand(next);
-      // The sentence and the full description are saved apart: what is still being typed in the other one stays.
-      setWords(typed => following(typed, wordsOf(brand), wordsOf(next), saved === "words"));
-      setBrief(typed => following(typed, descriptionOf(brand), descriptionOf(next), saved === "description"));
+      if (resetFields) reset(next);
       setToast(done);
+      return true;
     } catch (failure) {
-      setError(`That didn't save. ${messageOf(failure)}`);
+      setError(`That didn’t save. ${messageOf(failure)}`);
+      return false;
     } finally {
       setSaving(false);
     }
+  }
+
+  async function save() {
+    const changes: UpdateBrandRequest = { ...wordChanges };
+    if (language !== brand.language) changes.language = language;
+    if (brief && (audienceChanged || voiceChanged)) changes.brief = {
+      ...brief,
+      ...(audienceChanged ? { audience: description.audience.trim() } : {}),
+      ...(voiceChanged ? { voice: description.voice.trim() } : {}),
+    };
+    if (brand.kit && (changedColors || changedStyle)) changes.kit = {
+      ...brand.kit,
+      ...(changedStyle ? { style } : {}),
+      ...(colors && changedColors ? { colors, origin: brand.kit.origin ? { ...brand.kit.origin, colors: "user" } : undefined } : {}),
+    };
+    if (!Object.keys(changes).length) return reset(brand);
+    await patch(changes, "Saved. Kely will use these details for new posts.", true);
   }
 
   async function readAgain() {
@@ -251,93 +298,86 @@ function BrandPage({ brand, assets, asked, onBrand, onAssets }: { brand: BrandVM
     }
   }
 
-  async function toggleImage(asset: AssetVM) {
-    setBusyImage(asset.id);
+  async function hideImage(asset: AssetVM, hidden: boolean) {
+    setBusyImage(true);
+    setError("");
     try {
-      const { asset: next } = await api.updateAsset(asset.id, { hidden: !asset.meta.hidden });
+      const { asset: next } = await api.updateAsset(asset.id, { hidden });
       onAssets(current => current.map(item => (item.id === next.id ? { ...item, meta: next.meta } : item)));
+      setToast(hidden ? "Picture deleted." : "Picture restored.");
+      setDeleted(hidden ? asset : undefined);
+      return true;
     } catch (failure) {
       setError(messageOf(failure));
+      return false;
     } finally {
-      setBusyImage("");
+      setBusyImage(false);
     }
   }
+  const restore = useMemo(() => (deleted ? () => void hideImage(deleted, false) : undefined), [deleted]);
 
-  const setColor = (role: keyof BrandKit["colors"], value: string) => {
-    if (!brand.kit) return;
-    onBrand({ ...brand, kit: { ...brand.kit, colors: { ...brand.kit.colors, [role]: value } } });
-  };
-  const saveColors = () => brand.kit && void patch({ kit: { ...brand.kit, origin: brand.kit.origin ? { ...brand.kit.origin, colors: "user" } : undefined } }, "Colours saved. New slides will use them.");
   const updated = new Date(brand.updatedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-  const failedRead = brand.status === "failed" || (brand.status === "ready" && brand.error?.step === "analyze");
-
   return (
     <>
-      <section className="k-box" aria-label="The brand">
-        <BrandSentence brand={brand} words={words} disabled={saving} onChange={setWords} />
-        {asked && <Problem small live={false}>This workspace already writes for {brand.name}, so I didn&apos;t read {asked}. One workspace holds one brand.</Problem>}
-        {failedRead && <Problem small>I couldn&apos;t read {host || "the site"} this time. {errorDetail(brand.error)} Your facts, voice and pictures are as they were.</Problem>}
-        {error && <Problem small>{error}</Problem>}
-        <div className="k-go">
-          {wordsDirty && <Button icon="check" busy={saving} busyLabel="Saving…" disabled={!isComplete(words, brand)} onClick={() => void patch(wordChanges, "Saved. New posts will use it.", "words")}>Save the change</Button>}
-          {host && <Button variant="plain" icon="again" busy={reading} busyLabel="Starting…" onClick={() => void readAgain()}>Read the site again</Button>}
-          {host && <a className="k-link" href={brand.website} target="_blank" rel="noreferrer noopener"><Icon name="outside" size={20} />{host}</a>}
-          <p suppressHydrationWarning>Last changed {updated}. Changes apply to new posts.</p>
-        </div>
-      </section>
-      <ReadingNotes notes={brand.readingNotes} host={host} />
+      <div className="ob-top">
+        <h1>What I know about {brand.name}</h1>
+        {onBack && <Button variant="plain" icon="back" small disabled={locked || dirty} onClick={onBack}>Back to my post</Button>}
+      </div>
+      <p className="ob-intro" suppressHydrationWarning>Updated {updated} · Changes apply to new posts.</p>
+      {brand.error?.step === "analyze" && <Problem small>I couldn’t read {host || "the site"} this time. {errorDetail(brand.error)} Your saved details are still here.</Problem>}
+      <ReadingNotes notes={brand.readingNotes} host={host} concise />
+      <div className={`ob-known${things.length ? " has-now" : ""}`}>
+        <LastingFacts facts={brand.facts} disabled={locked} onRemove={id => void patch({ facts: brand.facts.filter(fact => fact.id !== id) }, "Fact removed from future posts.")}
+          onCorrect={(id, claim) => patch({ facts: brand.facts.map(fact => (fact.id === id ? { ...fact, claim, edited: true } : fact)) }, "Corrected. New posts will use it.")}>
+          <details className="ob-add"><summary><Icon name="plus" size={18} />Add a fact</summary><AddFact brand={brand} disabled={locked} onAdded={facts => patch({ facts }, "Fact added.")} /></details>
+        </LastingFacts>
+        <ForNow things={things} />
+      </div>
 
-      <BrandBoard brand={brand} assets={assets} onColor={setColor} disabled={saving}
-        logoAction={<div><UploadButton label={brand.kit?.logo.assetId ? "Replace logo" : "Add your logo"} kind="logo" brandId={brand.id} onError={setError} onUploaded={() => { router.refresh(); void api.getBrand(brand.id).then(next => onBrand(toBrandVM(next.brand))); setToast("Logo saved. New slides will use it."); }} /></div>}
-        colorAction={<ColourSave brand={brand} onSave={saveColors} saving={saving} />} />
+      <h2>In short</h2>
+      <BrandFields brand={brand} words={words} disabled={locked} onChange={setWords} />
 
-      <BrandPictures assets={assets} busyId={busyImage} onToggle={asset => void toggleImage(asset)}
-        add={<UploadButton tile label="Add photos" kind="photo" multiple brandId={brand.id} onError={setError} onUploaded={({ asset }) => { onAssets(current => [...current, asset]); setToast("Photo added. Kely can put it on slides."); }} />} />
-
-      <section className="k-sec" aria-labelledby="voice-title">
-        <h2 id="voice-title">How posts are written</h2>
+      <Section title="Language and writing style" icon="answer">
+        <VoiceControls brand={brand} style={style} language={language} disabled={locked} onStyle={setStyle} onLanguage={setLanguage} />
+        {brand.brief && <div className="k-pair">
+          <label className="k-field"><span className="k-label">Audience details</span>
+            <textarea className="k-textarea" disabled={locked} maxLength={600} value={description.audience} onChange={event => setDescription({ ...description, audience: event.target.value })} /></label>
+          <label className="k-field"><span className="k-label">Voice and tone</span>
+            <textarea className="k-textarea" disabled={locked} maxLength={600} value={description.voice} onChange={event => setDescription({ ...description, voice: event.target.value })} /></label>
+        </div>}
         {(brand.voiceSample ?? brand.brief?.sample) && <blockquote className="k-quote">{brand.voiceSample ?? brand.brief?.sample}</blockquote>}
-        <VoiceControls brand={brand} style={style} language={brand.language} disabled={saving}
-          onStyle={next => brand.kit && void patch({ kit: { ...brand.kit, style: next } }, "Voice saved. New posts will use it.")}
-          onLanguage={next => void patch({ language: next }, "Language saved. New posts will use it.")} />
-        {brand.brief && (
-          <div className="k-pair">
-            <div className="k-field"><label className="k-label" htmlFor="b-audience"><Icon name="people" size={20} />Who it&apos;s for</label><textarea className="k-textarea" id="b-audience" maxLength={600} value={brief.audience} onChange={event => setBrief({ ...brief, audience: event.target.value })} /></div>
-            <div className="k-field"><label className="k-label" htmlFor="b-voice"><Icon name="answer" size={20} />How posts should sound</label><textarea className="k-textarea" id="b-voice" maxLength={600} value={brief.voice} onChange={event => setBrief({ ...brief, voice: event.target.value })} /></div>
-            {briefDirty && <div><Button variant="plain" small icon="check" disabled={saving || !brief.audience.trim() || !brief.voice.trim()}
-              onClick={() => brand.brief && void patch({ brief: { ...brand.brief, audience: brief.audience.trim(), voice: brief.voice.trim() } }, "Saved. Check that the sentence at the top still fits.", "description")}>Save the description</Button></div>}
-          </div>
-        )}
-      </section>
+      </Section>
 
-      <Facts facts={brand.facts} disabled={saving} onRemove={id => void patch({ facts: brand.facts.filter(fact => fact.id !== id) }, "Fact removed. New posts won't use it.")}>
-        <AddFact brand={brand} disabled={saving} onAdded={facts => patch({ facts }, "Fact added. New posts can use it.")} />
-      </Facts>
-      <PublishedPosts brandId={brand.id} look={brand.kit?.look ?? "editorial"} onBrandChanged={() => void api.getBrand(brand.id).then(next => onBrand(toBrandVM(next.brand))).catch(() => undefined)} />
-      <Toast message={toast} onDone={clearToast} />
+      <Section title="Photos and graphics" icon="picture">
+        <BrandPictures assets={assets} busy={busyImage} onDelete={asset => hideImage(asset, true)}
+          add={<UploadButton tile label="Add photos" kind="photo" multiple brandId={brand.id} onError={setError}
+            onUploaded={({ asset }) => { onAssets(current => [...current, asset]); setToast("Photo added."); }} />} />
+      </Section>
+      <Section title="Logo, colors and fonts" icon="pen">
+        <BrandBoard brand={colors && brand.kit ? { ...brand, kit: { ...brand.kit, colors } } : brand} assets={assets} disabled={locked}
+          onColor={(role, value) => { if (brand.kit) setColors({ ...(colors ?? brand.kit.colors), [role]: value }); }}
+          logoAction={<div><UploadButton label={brand.kit?.logo.assetId ? "Replace logo" : "Add logo"} kind="logo" brandId={brand.id} onError={setError}
+            onUploaded={({ brand: next, asset }) => { if (next) onBrand(next); onAssets(current => [...current, asset]); setToast("Logo saved."); }} /></div>} />
+      </Section>
+      <Section title="Style references" icon="posts">
+        <PublishedPosts brandId={brand.id} look={brand.kit?.look ?? "editorial"}
+          onBrandChanged={() => void api.getBrand(brand.id).then(next => onBrand(toBrandVM(next.brand))).catch(failure => setError(messageOf(failure)))} />
+      </Section>
+      {host && <div className="ob-source">
+        <a className="ob-host" href={brand.website} target="_blank" rel="noreferrer noopener"><Icon name="globe" size={18} /><span>{host}</span><Icon name="outside" size={15} /></a>
+        <Button variant="link" icon="again" busy={reading} busyLabel="Starting…" disabled={locked || dirty} onClick={() => void readAgain()}>Read site again</Button>
+      </div>}
+      <DeleteBusiness brand={brand} posts={posts} leave={leave} />
+      {leaving && <Confirm title="Leave without saving?" keep="Keep editing" act="Leave" onKeep={stay} onAct={() => leave(leaving)}>Your changes to {brand.name} aren’t saved yet.</Confirm>}
+      {(dirty || error) && <div className="ob-save">
+        {error && <Problem small>{error}</Problem>}
+        {dirty && <>
+          <p>{valid ? "Unsaved changes" : "Complete the empty fields to save."}</p>
+          <Button small variant="link" disabled={locked} onClick={() => reset(brand)}>Discard</Button>
+          <Button small busy={saving} busyLabel="Saving…" disabled={locked || !valid} onClick={() => void save()}>Save changes</Button>
+        </>}
+      </div>}
+      <Toast message={toast} onDone={clearToast} undo={restore} />
     </>
-  );
-}
-
-function ReadingNotes({ notes, host }: { notes: string[]; host: string }) {
-  if (!notes.length) return null;
-  return (
-    <div className="k-readnotes" role="note" aria-label={host ? `Notes from reading ${host}` : "Notes from reading"}>
-      <Icon name="globe" />
-      <div>{notes.map(note => <p key={note}>{note}</p>)}</div>
-    </div>
-  );
-}
-
-/** Colour changes stay local until saved, so dragging through the picker doesn't send a request per step. */
-function ColourSave({ brand, onSave, saving }: { brand: BrandVM; onSave: () => void; saving: boolean }) {
-  const saved = useRef(JSON.stringify(brand.kit?.colors));
-  const dirty = JSON.stringify(brand.kit?.colors) !== saved.current;
-  if (!dirty) return null;
-  return (
-    <div className="k-row">
-      <Button small icon="check" busy={saving} busyLabel="Saving…" onClick={() => { saved.current = JSON.stringify(brand.kit?.colors); onSave(); }}>Save colours</Button>
-      <span className="k-small">New slides use them; slides already drawn keep theirs.</span>
-    </div>
   );
 }

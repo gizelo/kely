@@ -10,7 +10,8 @@ const siteParam = (value: string | string[] | undefined) => (typeof value === "s
 
 export default async function StudioSignInPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const site = siteParam((await searchParams).site);
-  if (await studioUser()) redirect(site ? `/studio/brand/new?site=${encodeURIComponent(site)}` : "/studio");
+  const user = await studioUser();
+  if (user && !user.canRegister) redirect(site ? `/studio/brand/new?site=${encodeURIComponent(site)}` : "/studio");
   if (studioCodesEnabled()) return <CodeScreen site={site} />;
-  return <AccountScreen mode="sign-in" site={site} signupEnabled={studioSignupEnabled()} guest={studioGuestEnabled()} />;
+  return <AccountScreen mode="sign-in" site={site} signupEnabled={studioSignupEnabled()} guest={studioGuestEnabled()} leavingWork={Boolean(user)} />;
 }

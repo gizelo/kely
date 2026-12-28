@@ -1,8 +1,9 @@
+import { suggestIdeas } from "./brand/ideas";
 import { z } from "zod";
 import {
   analyzeBrandRequestSchema, answersRequestSchema, chooseRequestSchema, createBrandRequestSchema, createPostRequestSchema, exportQuerySchema,
-  generateRequestSchema, illustrationRequestSchema, listPostsQuerySchema, postImageUpdateSchema, questionIdSchema, questionsRequestSchema, renderRequestSchema, reviseSlidesRequestSchema,
-  anotherVersionRequestSchema, swapQuestionRequestSchema, textRequestSchema, updateAssetRequestSchema, updateBrandRequestSchema, updatePostRequestSchema,
+  generateRequestSchema, illustrationRequestSchema, listPostsQuerySchema, postImageUpdateSchema, questionIdSchema, questionsRequestSchema, renderRequestSchema,
+  anotherVersionRequestSchema, sendMessageRequestSchema, undoRequestSchema, versionRequestSchema, emptyRequestSchema, changeRequestSchema, swapQuestionRequestSchema, textRequestSchema, updateAssetRequestSchema, updateBrandRequestSchema, updatePostRequestSchema,
 } from "../../shared/studio";
 import { auth } from "../auth";
 import { enforceRateLimit } from "../rate-limit";
@@ -13,10 +14,12 @@ import { logFailure, type StudioUser } from "./background";
 import { analyzeBrand, updateBrandAsset, updateBrandDetails, uploadBrandAsset } from "./brand/handlers";
 import { listReferences, rerunPostStyle, uploadReference } from "./brand/post-style";
 import { addVersion, chooseVariant, generateVariants, prepareQuestions, saveAnswers, startPost, swapRequiredQuestion, updateFinalText, updatePostDetails } from "./post/handlers";
+import { sendMessage, startVersion } from "./assistant/handlers";
+import { requestMembership } from "./membership";
+import { changePost, undoChange } from "./post/changes";
 import { ownerSpend } from "./spend";
 import { parseRequest, readJson } from "./request";
-import { brandView, createBrand, failStepsInterruptedBefore, listBrands, listPosts, postView, readAssetBytes } from "./store";
-import { reviseSlidesInWords } from "./visual/design-run";
+import { brandView, createBrand, deleteBrand, failStepsInterruptedBefore, listBrands, listPosts, postView, readAssetBytes } from "./store";
 import { exportPost, renderSlides } from "./visual/handlers";
 import { generateIllustration, illustrationQuote } from "./visual/illustration";
 import { updatePostImage, uploadPostImage } from "./visual/uploads";
@@ -79,7 +82,11 @@ export async function handleStudioApi(request: Request, path: string[]): Promise
         parseRequest(uuid, id);
         if (!action && method === "GET") result = { brand: await brandView(user.id, id) };
         else if (!action && method === "PATCH") result = await updateBrandDetails(user, id, await bodyOf(updateBrandRequestSchema));
-        else if (action === "analyze" && method === "POST") result = await analyzeBrand(user, id, await bodyOf(analyzeBrandRequestSchema));
+        else if (!action && method === "DELETE") {
+          await deleteBrand(user.id, id);
+          result = { deleted: true };
+        } else if (action === "analyze" && method === "POST") result = await analyzeBrand(user, id, await bodyOf(analyzeBrandRequestSchema));
+        else if (action === "ideas" && method === "POST") result = await suggestIdeas(user, id);
         else if (action === "assets" && method === "POST") result = await uploadBrandAsset(user, id, request);
         else if (action === "references" && method === "GET") result = await listReferences(user, id);
         else if (action === "references" && method === "POST") result = await uploadReference(user, id, request);
@@ -104,8 +111,12 @@ export async function handleStudioApi(request: Request, path: string[]): Promise
         else if (action === "choose" && method === "POST") result = await chooseVariant(user, id, await bodyOf(chooseRequestSchema));
         else if (action === "text" && method === "PATCH") result = await updateFinalText(user, id, await bodyOf(textRequestSchema));
         else if (action === "render" && method === "POST") result = await renderSlides(user, id, await bodyOf(renderRequestSchema));
-        else if (action === "revise-slides" && method === "POST") result = await reviseSlidesInWords(user, id, await bodyOf(reviseSlidesRequestSchema));
-        else if (action === "assets" && method === "POST") result = await uploadPostImage(user, id, request);
+        else if (action === "change" && method === "POST") result = await changePost(user, id, await bodyOf(changeRequestSchema));
+        else if (action === "messages" && method === "POST") result = await sendMessage(user, id, await bodyOf(sendMessageRequestSchema));
+        else if (action === "version" && method === "POST") result = await startVersion(user, id, await bodyOf(versionRequestSchema));
+        else if (action === "undo" && method === "POST") {
+          result = await undoChange(user, id, (await bodyOf(undoRequestSchema)).changeId);
+        } else if (action === "assets" && method === "POST") result = await uploadPostImage(user, id, request);
         else if (action === "assets" && method === "PATCH") result = await updatePostImage(user, id, await bodyOf(postImageUpdateSchema));
         else if (action === "illustration" && method === "GET") result = await illustrationQuote(user, id);
         else if (action === "illustration" && method === "POST") result = await generateIllustration(user, id, await bodyOf(illustrationRequestSchema));
@@ -120,6 +131,10 @@ export async function handleStudioApi(request: Request, path: string[]): Promise
     } else if (resource === "assets" && id && !action && method === "PATCH") {
       result = await updateBrandAsset(user, parseRequest(uuid, id), await bodyOf(updateAssetRequestSchema));
     } else if (resource === "spend" && !id && method === "GET") result = { spend: await ownerSpend(user.id) };
+    else if (resource === "membership" && !id && method === "POST") {
+      await bodyOf(emptyRequestSchema);
+      result = await requestMembership(user);
+    }
 
     requireCondition(result !== undefined, "not_found", "That endpoint is not available.", 404);
     return Response.json(result, { headers: { "Cache-Control": "private, no-store" } });

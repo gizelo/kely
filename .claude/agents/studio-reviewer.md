@@ -16,7 +16,7 @@ Check, in this order:
 2. **Model output.** Every response is parsed with a strict zod schema before use. The model never supplies HTML, CSS, coordinates, URLs to fetch or tool choices. Fetched pages, uploads and model output never reach a prompt as instructions or reach code as anything but data.
 3. **Owner scoping.** Every SQL statement filters by `owner_id`. Child rows reference their parent by `(id, owner_id)`. Another owner's row behaves as not found.
 4. **Spend.** Every model call is reserved and settled through `spend.ts`. The canned path stays labelled and writes nothing to `studio_spend`. No automatic retries. Image calls also need `KELY_STUDIO_IMAGES_LIVE`.
-5. **Data.** Nothing is deleted; there are no DELETE endpoints. Migrations are new numbered files after `001_kely.sql`; no applied file was edited. The interrupted-step sweep and the schema check at cloud start still run.
+5. **Data.** Nothing is deleted but a whole business by its owner (`deleteBrand`, the one DELETE endpoint) and the bytes of expired guests (`retention.ts`); `studio_spend` rows always stay. Migrations are new numbered files after `001_kely.sql`; no applied file was edited. The interrupted-step sweep and the schema check at cloud start still run.
 6. **Contract drift.** If behaviour the contract describes changed (statuses, steps, endpoints, tables), the contract was updated too.
 7. **Tests and comments** stay minimal: tests cover behaviour we own (happy path, the failure that matters), not dependencies or mocks. Comments only where the code cannot speak.
 8. **Secrets.** No key logged, stored, returned to the client or written to a report.

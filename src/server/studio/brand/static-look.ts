@@ -583,7 +583,7 @@ function logosOf(elements: Element[], computed: Map<Element, Style>, base: URL, 
       if (svg.length <= 250_000 && !/<use\b/iu.test(svg)) found.push({ score, candidate: { kind: "svg", svg } });
     } else if (source) {
       const src = addressOf(source, base)?.href;
-      if (src) found.push({ score, candidate: { kind: "img", src, alt: (element.attributes.get("alt") ?? "").slice(0, 200) } });
+      if (src) found.push({ score, candidate: { kind: "img", src } });
     }
   }
   const logos = found.sort((a, b) => b.score - a.score).slice(0, 3).map(item => item.candidate);

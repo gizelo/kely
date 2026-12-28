@@ -23,7 +23,7 @@ description: Verify a Kely code change before reporting it done - type check, un
    node .claude/skills/verify-change/scripts/walkthrough.mjs http://127.0.0.1:3130 --recheck <state.json>   # after a restart: exports still download
    ```
 
-   The script needs the server started with `--guest`. It goes landing → brand check → new post → zero to three questions → versions → slides → a change by request → text edit → export, and takes about 35 s. `WALK_SHOTS=<path prefix>` saves every screen at 1280 and 390 px. Locally all guests share one client key, so the 6th guest within an hour is refused (`guest_rate_limited`).
+   The script needs the server started with `--guest`. It goes landing → first screen → idea → chat with zero to three questions → finished post → changes by request and undo → caption edit → export, and takes about 35 s. `WALK_SHOTS=<path prefix>` saves every screen at 1280 and 390 px. Locally all guests share one client key, so the 6th guest within an hour is refused (`guest_rate_limited`).
 
    Cloud image: build it, run it with `KELY_RUNTIME=cloud`, `KELY_BASE_URL=https://kely.test`, the lite values from `render.yaml` and a throwaway database, put `scripts/tls-front.mjs <port> <container port>` in front of it (it reads `proxy-key.pem` and `proxy-cert.pem` beside itself: `openssl req -x509 -newkey rsa:2048 -nodes -keyout proxy-key.pem -out proxy-cert.pem -days 2 -subj /CN=kely.test -addext subjectAltName=DNS:kely.test`), and run the walkthrough with `WALK_RESOLVE="MAP kely.test:443 127.0.0.1:<port>"` against `https://kely.test`. Remove the container, image and database afterwards.
 
