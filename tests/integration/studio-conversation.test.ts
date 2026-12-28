@@ -205,6 +205,11 @@ test("trying again after the drawing was cut off keeps the text, and the owner i
   await press(viewer, cut, "failed", "retry");
   const again = await idle(viewer, ready.id);
   assert.deepEqual([again.status, again.finalText], ["ready", ready.finalText]);
+
+  await store.updatePost(viewer.id, ready.id, { status: "failed", slides: null, error: { step: "render", code: "owner_spend_cap_reached", message: "Refused." } });
+  await write(viewer, ready.id, "Try again");
+  const written = await idle(viewer, ready.id);
+  assert.deepEqual([written.status, written.chosenVariantId], ["ready", ready.chosenVariantId]);
 });
 
 test("content agreed after the drawing failed is written anew instead of drawing the old text", async () => {

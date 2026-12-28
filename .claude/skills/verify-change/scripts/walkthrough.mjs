@@ -1,10 +1,11 @@
-// Headless guest walkthrough: landing → first screen → idea → chat with 0 to 3 questions → finished post → changes by request and undo → caption edit → export.
+// Headless guest walkthrough: landing → first screen → idea → chat → finished post → changes by request and undo → export.
 // Usage: node walkthrough.mjs <baseUrl> <site> <stateFile>          full flow, saves cookies and export URLs to stateFile
 //        node walkthrough.mjs <baseUrl> --recheck <stateFile>        after a restart: downloads the saved exports again
 import { chromium } from "@playwright/test";
 import { readFileSync, writeFileSync } from "node:fs";
 
 // WALK_SHOTS=<path prefix> saves a picture of every step on a desktop and a phone width.
+// WALK_CODE=<personal code> signs in with it, for a server that asks for codes.
 const [base, site, stateFile] = process.argv.slice(2);
 const log = (...args) => console.log(new Date().toISOString().slice(11, 19), ...args);
 const proxied = process.env.WALK_RESOLVE; // e.g. "MAP kely.test:443 127.0.0.1:8443" to reach the container through the TLS front
@@ -53,7 +54,7 @@ try {
     const button = name => page.getByRole("button", { name });
     // A dev server compiles a route on its first request and then reloads open pages, which would cancel a step under way.
     const unknown = "00000000-0000-4000-8000-000000000000";
-    await Promise.all(["/", "/studio", `/studio/post/${unknown}`, `/studio/brand/${unknown}`, "/api/studio/brands", "/api/auth/get-session"].map(path => context.request.get(new URL(path, base).href)));
+    if (!proxied) await Promise.all(["/", "/studio", `/studio/post/${unknown}`, `/studio/brand/${unknown}`, "/api/studio/brands", "/api/auth/get-session"].map(path => context.request.get(new URL(path, base).href)));
     await page.goto(base + "/");
     await page.waitForTimeout(3_000);
     await page.goto(base + "/");
@@ -61,78 +62,60 @@ try {
     await shot("landing");
     await page.getByRole("textbox", { name: "Your website" }).fill(site);
     await button("Create my first post").click();
+    if (process.env.WALK_CODE) {
+      await page.waitForURL(/\/studio\/sign-in/);
+      await page.getByRole("textbox").first().fill(process.env.WALK_CODE);
+      await page.keyboard.press("Enter");
+    }
     await page.waitForURL(/\/studio\/brand\/[0-9a-f-]+/, { timeout: 120_000 });
     log("brand page:", page.url());
     await shot("reading");
 
-    const idea = page.getByRole("textbox", { name: "What the post says" });
-    await page.locator(".ob-result").waitFor({ timeout: 300_000 });
-    log("first screen:", (await page.locator("h1").textContent())?.trim());
+    const say = page.getByRole("textbox", { name: "What’s new" });
+    await say.waitFor({ timeout: 300_000 });
+    log("first screen:", (await page.locator("h1").first().textContent())?.trim());
     await shot("first");
     const brandPath = new URL(page.url()).pathname;
-    await idea.fill("a six-slide carousel now downloads as one PDF in a few seconds");
-    await button("Start the post").click();
-    await page.waitForURL(/\/studio\/post\/[0-9a-f-]+/, { timeout: 120_000 });
+    await say.fill("make the post: a six-slide carousel now downloads as one PDF in a few seconds");
+    await button("Send").click();
+    await page.waitForURL(/\/studio\/post\/[0-9a-f-]{36}/, { timeout: 120_000 });
     const postPath = new URL(page.url()).pathname;
+    const postId = postPath.split("/").at(-1);
     log("post page:", postPath);
 
-    // Kely asks 0 to 3 questions: the first is answered, the rest are left out. A detail missing from the caption is left out too.
-    const preview = page.locator(".post-preview");
-    const question = page.locator("section[aria-label^='Detail ']");
-    const gap = button("Leave it out");
-    for (let step = 0; ; step++) {
-      await preview.or(question).or(gap).first().waitFor({ timeout: 400_000 });
-      if (await preview.count()) break;
-      await shot(`chat-${step + 1}`);
-      const label = await question.count() ? await question.getAttribute("aria-label") : null;
-      if (!label) {
-        await gap.click();
-        await gap.waitFor({ state: "detached" });
-        log("missing detail left out");
-        continue;
+    // The page keeps itself up to date; the state is read beside it, so that the script does not depend on wording.
+    const until = async (done, what) => {
+      for (const start = Date.now(); Date.now() - start < 60_000; await page.waitForTimeout(700)) {
+        const { post } = await page.evaluate(async id => (await fetch(`/api/studio/posts/${id}`)).json(), postId);
+        if (post.error) throw new Error(`${what}: ${JSON.stringify(post.error)}`);
+        if (done(post)) return post;
       }
-      if (label.startsWith("Detail 1 ")) {
-        await page.getByRole("textbox", { name: "Reply to Kely" }).fill("three customers asked for it in October");
-        await page.keyboard.press("Enter");
-      } else await button("Skip").click();
-      await page.locator(`section[aria-label="${label}"]`).waitFor({ state: "detached", timeout: 120_000 });
-      log("answered", label);
-    }
-    await shot("result");
-    log("slides drawn:", await page.locator(".post-dots i").count() || 1);
-
-    const field = page.getByRole("textbox", { name: "Ask for a change" });
-    const undo = button("Undo");
-    const ask = async (request, reply) => {
-      await field.fill(request);
-      await button("Change it").click();
-      await page.getByText(reply, { exact: true }).waitFor({ timeout: 400_000 });
-      await undo.waitFor();
-      log("changed:", reply);
+      throw new Error(`${what}: no result in time`);
     };
-    await ask("make the caption shorter", "I changed the caption. The slides are as they were.");
-    await ask("make the headline on slide 1 shorter", "I changed slide 1.");
-    await page.locator('.post-field input[type="file"]').setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: await page.screenshot() });
-    await button("Change it").click();
-    await button("Put it on slide 1").click();
-    await page.getByText("I put your photo on slide 1.", { exact: true }).waitFor();
-    await undo.waitFor();
-    log("photo placed after a question");
+    const talked = await until(post => !post.thinking && post.messages.some(message => message.author === "kely"), "the first answer");
+    await shot("chat");
+    if (talked.status === "draft") await button(/^(Make|Yes, make)/).first().click();
+    await until(post => post.status === "ready" && !post.thinking, "making the post");
+    log("post ready");
+    await shot("result");
+
+    const field = page.getByRole("textbox", { name: "Message to Kely" });
+    const undo = button("Undo this change");
+    const changes = post => post.messages.filter(message => message.card?.kind === "change").length;
+    for (const request of ["Make the caption shorter", "Make the headline on the picture shorter"]) {
+      const before = changes(await until(post => !post.thinking, "waiting"));
+      await field.fill(request);
+      await button("Send").click();
+      const { messages } = await until(post => changes(post) > before && post.status === "ready" && !post.thinking, request);
+      await page.getByText(messages.at(-1).text, { exact: true }).last().waitFor(); // the page polls, so it can be a step behind
+      log("changed:", request);
+    }
     await shot("changed");
-    await undo.click();
-    await page.getByText("Undone. I put back what was there before.").waitFor();
-    log("slide change undone");
+    await undo.last().click();
+    await until(post => post.messages.findLast(message => message.card?.kind === "change").card.undone, "undo");
+    log("last change undone");
 
-    await button("Edit caption").click();
-    const caption = page.getByRole("textbox", { name: "Caption" });
-    await caption.fill(`${await caption.inputValue()}\n\nEdited in the walkthrough.`);
-    await button("Save caption only").click();
-    await caption.waitFor({ state: "detached" });
-    log("caption edited by hand");
-
-    await button("Other formats").click();
-    const exports = [...new Set(await page.locator("a[download]").evaluateAll(links => links.map(link => link.getAttribute("href"))))];
-    log("export links:", exports.join(" "));
+    const exports = [`/api/studio/posts/${postId}/export`];
     await fetchExports(page, exports);
     await page.goto(base + "/studio");
     await page.getByRole("navigation", { name: "Your posts" }).waitFor();

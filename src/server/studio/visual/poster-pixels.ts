@@ -174,6 +174,7 @@ export async function pasteChange(original: Buffer, edited: Buffer, places: Box[
 // ---------- A photo that is printed as it is ----------
 
 const PHOTO_HEIGHT = 790;
+const BLOCK = "#dcdad6";
 
 /** Where the photo stands: whole, at the bottom right. It is never cropped, since a crop can lose the person; the words have the rest. */
 async function photoSpot(photo: Buffer): Promise<{ spot: Spot; pixels: Buffer }> {
@@ -192,11 +193,41 @@ export async function photoArea(photo: Buffer): Promise<Box> {
   return [(spot.left / W) * 100, (spot.top / H) * 100, 100, 100];
 }
 
+/** The block is drawn a little smaller than the photo, so that the photo covers its rim. */
+const BLOCK_INSET = 14;
+
+/** An empty slide with a flat block where the photo will stand. Told only in words, a painter fills that place with an object of its own. */
+export async function photoLayout(photo: Buffer): Promise<Buffer> {
+  const { spot } = await photoSpot(photo);
+  const block = await sharp({ create: { width: spot.width - BLOCK_INSET, height: spot.height - BLOCK_INSET, channels: 3, background: BLOCK } }).png().toBuffer();
+  return sharp({ create: { width: W, height: H, channels: 3, background: "#f3f1ec" } }).composite([{ input: block, left: spot.left + BLOCK_INSET, top: spot.top + BLOCK_INSET }]).png().toBuffer();
+}
+
 /** A painted slide with the photo's place made plain, so that a painter who starts from it finds nobody there to repaint. */
 export async function withoutPhoto(painting: Buffer, photo: Buffer): Promise<Buffer> {
   const { spot } = await photoSpot(photo);
-  const plain = await sharp({ create: { width: spot.width, height: spot.height, channels: 3, background: "#dcdad6" } }).png().toBuffer();
+  const plain = await sharp({ create: { width: spot.width, height: spot.height, channels: 3, background: BLOCK } }).png().toBuffer();
   return sharp(painting).composite([{ input: plain, left: spot.left, top: spot.top }]).png().toBuffer();
+}
+
+/** What part of the photo's place may show edges, and what part another shade than the rest, before it counts as painted over. Plaster, cloth or a soft shadow stay below. */
+const PAINTED = { edges: 0.12, shades: 0.3 };
+
+/** Whether the painter filled the photo's place with a picture or a panel of its own, whose rim would show beside the photo. */
+export async function paintedUnder(painting: Buffer, photo: Buffer): Promise<boolean> {
+  const { spot } = await photoSpot(photo);
+  const width = Math.round(spot.width / 4);
+  const height = Math.round(spot.height / 4);
+  const grey = await sharp(await pixels(painting), { raw: { width: W, height: H, channels: 3 } }).extract(spot).resize(width, height, { fit: "fill" }).greyscale().raw().toBuffer({ resolveWithObject: true });
+  const at = (x: number, y: number) => grey.data[(y * width + x) * grey.info.channels];
+  const middle = [...grey.data].filter((_, index) => index % grey.info.channels === 0).sort((a, b) => a - b)[Math.floor((width * height) / 2)];
+  let edges = 0;
+  let shades = 0;
+  for (let y = 1; y < height; y += 1) for (let x = 1; x < width; x += 1) {
+    if (Math.abs(at(x, y) - at(x - 1, y)) + Math.abs(at(x, y) - at(x, y - 1)) > 24) edges += 1;
+    if (Math.abs(at(x, y) - middle) > 28) shades += 1;
+  }
+  return edges > width * height * PAINTED.edges || shades > width * height * PAINTED.shades;
 }
 
 /** Lays the photo's own pixels over the painted ones. */
@@ -326,4 +357,47 @@ export async function samplePainting(lines: PosterLine[], colors: BrandKit["colo
   const picture = photo && await sharp(photo).resize(560, 420, { fit: "inside" }).png().toBuffer({ resolveWithObject: true });
   const layers = picture ? [{ input: picture.data, left: Math.round((width - picture.info.width) / 2), top: Math.round(height * 0.93 - picture.info.height) }] : [];
   return sharp(Buffer.from(svg)).composite(layers).png().toBuffer();
+}
+
+// ---------- Measuring a line that looked hard to read ----------
+
+/** About 11 px on a phone 390 px wide, from the top of the tallest letter to the foot of the lowest. */
+const READABLE_HEIGHT = 0.022 * H;
+const READABLE_CONTRAST = 4.5;
+
+/**
+ * Whether the printed line in `box` is readable by measure: high enough, with strong contrast, on an even ground. False
+ * whenever the pixels do not show it clearly, so that only a line that is certainly fine is spared another painting.
+ */
+export async function measuredReadable(painting: Buffer, box: Box): Promise<boolean> {
+  const [left, top, right, bottom] = [box[0] / 100 * W, box[1] / 100 * H, box[2] / 100 * W, box[3] / 100 * H].map(Math.round);
+  const spot = { left: Math.max(0, left), top: Math.max(0, top - 4), width: Math.min(W, right) - Math.max(0, left), height: Math.min(H, bottom + 4) - Math.max(0, top - 4) };
+  if (spot.width < 20 || spot.height < READABLE_HEIGHT) return false;
+  const raw = await sharp(await pixels(painting), { raw: { width: W, height: H, channels: 3 } }).extract(spot).raw().toBuffer();
+  const count = spot.width * spot.height;
+  const grey = new Uint8Array(count);
+  const levels = new Uint32Array(256);
+  for (let at = 0; at < count; at += 1) { grey[at] = Math.round(raw[at * 3] * 0.299 + raw[at * 3 + 1] * 0.587 + raw[at * 3 + 2] * 0.114); levels[grey[at]] += 1; }
+  let middle = 0;
+  for (let seen = 0; seen + levels[middle] < count / 2; middle += 1) seen += levels[middle];
+  const sum: Rgb = [0, 0, 0];
+  let even = 0;
+  for (let at = 0; at < count; at += 1) if (Math.abs(grey[at] - middle) <= 24) { even += 1; for (let channel = 0; channel < 3; channel += 1) sum[channel] += raw[at * 3 + channel]; }
+  if (even < count * 0.55) return false;
+  const ground = sum.map(value => value / even) as Rgb;
+  const light = luminance(ground) > 0.18;
+  const inkIn = new Uint32Array(spot.height);
+  let ink = 0;
+  for (let at = 0; at < count; at += 1) {
+    if (light ? grey[at] >= middle : grey[at] <= middle) continue;
+    if (contrast([raw[at * 3], raw[at * 3 + 1], raw[at * 3 + 2]], ground) < READABLE_CONTRAST) continue;
+    ink += 1;
+    inkIn[Math.floor(at / spot.width)] += 1;
+  }
+  if (ink < count * 0.04) return false;
+  // One line of text is one unbroken run of inked rows, apart from dots and accents; two lines, or a line with a piece of its neighbour, prove nothing.
+  const runs: number[] = [];
+  inkIn.forEach((inked, row) => { if (inked >= 2) { if (row && inkIn[row - 1] >= 2) runs[runs.length - 1] += 1; else runs.push(1); } });
+  const [tallest = 0, next = 0] = runs.sort((a, b) => b - a);
+  return tallest >= READABLE_HEIGHT && next <= tallest * 0.3;
 }

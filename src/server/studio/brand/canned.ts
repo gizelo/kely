@@ -20,7 +20,7 @@ export function cannedFacts(pages: ReturnType<typeof promptPages>): FactsOutput 
       if (item && facts.length < 8) facts.push({ ...item, claim: `${CANNED} The site says this; no model wrote the claim.` });
     }
   }
-  return { facts };
+  return { facts, address: "unclear" };
 }
 
 export function cannedBrief(name: string, examples: BrandExample[]): BriefOutput {

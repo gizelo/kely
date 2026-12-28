@@ -1,6 +1,6 @@
 import type { Answer, Post, Question } from "../../../shared/studio";
 import type { MaterialItem } from "./material";
-import type { captionChangeOutputSchema, composeOutputSchema, critiqueOutputSchema, questionsOutputSchema, rewriteOutputSchema, swapOutputSchema } from "./prompts";
+import type { captionChangeOutputSchema, Composed, critiqueOutputSchema, Fix, questionsOutputSchema, swapOutputSchema } from "./prompts";
 import type { z } from "zod";
 
 // Canned model outputs, returned by callModel when live calls are off. Each is labelled so nobody
@@ -42,7 +42,7 @@ export function cannedSwap(asked: Pick<Question, "question" | "purpose">): z.inp
 }
 
 /** `number` counts the versions of the post, so each canned one differs. `gaps`: one detail is left open. */
-export function cannedPost(items: MaterialItem[], number: number, gaps = true): z.input<typeof composeOutputSchema> {
+export function cannedPost(items: MaterialItem[], number: number, gaps = true): Composed {
   const direction = (index: number) => {
     const item = items[index % items.length];
     return { idea: `${CANNED} Idea ${index + 1} built on ${item.id}.`, first_line: `${CANNED} Hook ${index + 1}: ${item.text.slice(0, 80)}`, ref_id: item.id };
@@ -70,8 +70,8 @@ export function cannedCritique(post: string): z.input<typeof critiqueOutputSchem
     : { spans: [] };
 }
 
-export function cannedRewrite(spanIds: string[]): z.input<typeof rewriteOutputSchema> {
-  return { replacements: spanIds.map(span_id => ({ span_id, replacement: "", note: `${CANNED} Removed the opener.` })) };
+export function cannedFixes(spans: { id: string; text: string }[]): Fix[] {
+  return spans.map(({ id, text }) => ({ span_ids: [id], passage: text, replacement: "" }));
 }
 
 export function knownQuestionIds(post: Pick<Post, "questions">, answers: Answer[]) {

@@ -6,8 +6,9 @@ import { findPictures, recheckPages } from "../brand/pages";
 import { listMessages, listSources } from "../conversation-store";
 import { writePost } from "../post/compose";
 import { photoHints } from "../post/photos";
+import { assertRoomForPost } from "../spend";
 import { appendEvent, firstSlides, getVariant, listAssets, listVariants, replaceVariants, requireBrand, requirePost, updatePost } from "../store";
-import { drawSlides } from "../visual/draw";
+import { drawSlides, paintsSlides } from "../visual/draw";
 import type { DrawNote } from "../visual/poster-run";
 import { numbersIn } from "./numbers";
 import { withCurrent } from "./rules";
@@ -102,6 +103,7 @@ export async function startMake(user: StudioUser, postId: string, handOver: Hand
   const to: Listener = { ownerId: user.id, postId, language: languageOf(await listMessages(user.id, postId)) };
 
   void runPostStepInBackground(user.id, postId, runId, written ? "render" : "generate", async () => {
+    if (!written) await assertRoomForPost(user.id, paintsSlides(post) ? "painted" : "designed");
     let state = await readState(user, postId);
     const { brand, briefing } = state;
     const scope = { ownerId: user.id, brand, postId };

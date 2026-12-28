@@ -14,11 +14,21 @@ export type Talk = {
   brief: { title: string; points: { text: string; url: string | null }[] } | null;
   /** The latest check of every page opened for this post. */
   pages: PageSource[];
+  /** Dated notes from an earlier reading of the site, not checked again for this post. */
+  earlier: EarlierNote[];
   /** The same post, finished for another network. */
   twin?: { platform: Platform; text: string };
 };
 
 export const isOver = (thing: { ends: string | null }, today: string) => thing.ends !== null && thing.ends < today;
+
+export type EarlierNote = { text: string; url: string; read: string };
+const MAX_EARLIER = 12;
+const EARLIER_DAYS = 60;
+/** What the site said about days and terms when the business was read and what may still hold: closures, events, offers. Prices are too many and too short-lived. */
+export const notedEarlier = (site: PageSource[], today: string): EarlierNote[] => site.filter(page => page.opened && Date.parse(today) - Date.parse(page.checkedAt) < EARLIER_DAYS * 86_400_000)
+  .flatMap(page => page.things.filter(thing => (thing.kind === "news" || thing.kind === "offer" || (thing.kind === "terms" && (thing.starts || thing.ends))) && !isOver(thing, today))
+    .map(thing => ({ text: `${thing.claim}${thing.starts ? ` (from ${thing.starts})` : ""}${thing.ends ? ` (until ${thing.ends})` : ""}`, url: page.url, read: page.checkedAt.slice(0, 10) }))).slice(0, MAX_EARLIER);
 
 const MAX_REFS = 99;
 const saidItems = (post: Pick<Post, "questions">, talk?: Talk): MaterialItem[] => (talk?.said ?? []).slice(-(MAX_REFS - post.questions.length))
@@ -93,11 +103,12 @@ function talkLines(post: Pick<Post, "questions">, talk: Talk): string[] {
     lines.push("", "The owner agreed to a post made from this:", `Subject: ${talk.brief.title}`, ...talk.brief.points.map(point => `- ${point.text}${point.url ? ` (${point.url})` : ""}`));
   }
   const things = pageItems(talk);
-  if (things.length) lines.push("", "What the pages opened for this post say today. Where an older fact says something else about a price, date or term, these are right, unless the owner's words decide it.", ...things.map(item => `[${item.id}] ${item.text}\n  Source: ${item.url}`));
+  if (things.length) lines.push("", "What the pages opened for this post say today. The details among them are often what makes a reader stop. Where an older fact says something else about a price, date or term, these are right, unless the owner's words decide it.", ...things.map(item => `[${item.id}] ${item.text}\n  Source: ${item.url}`));
   const over = talk.pages.flatMap(page => page.things.filter(thing => isOver(thing, talk.today)));
   if (over.length) lines.push("", "Already over. Never present these as something one can still get:", ...over.map(thing => `- ${thing.claim} (ended ${thing.ends})`));
   const shut = talk.pages.filter(page => !page.opened);
   if (shut.length) lines.push("", "These pages did not open today, so nothing is known to be true of them now. Leave out prices, dates and terms that rest only on them:", ...shut.map(page => `- ${page.url}`));
+  if (talk.earlier.length) lines.push("", "What the site said when it was last read. It was not opened again, so the post is not about these. But where one limits what the post says, such as a closure on days the post invites people to come, the post must not contradict it: it says so in the words given here, or makes no such promise.", ...talk.earlier.map(note => `- ${note.text} (${note.url}, read ${note.read})`));
   if (talk.twin) lines.push("", `The same post, already finished for ${PLATFORMS[talk.twin.platform]}. Its facts are agreed. Write this one on the terms of the platform named above, with its own first line and shape, not a copy cut to length:`, "<<<POST", talk.twin.text, "POST>>>");
   return lines;
 }

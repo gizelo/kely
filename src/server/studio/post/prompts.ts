@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { INTERFACE_LANGUAGE, languageName, PLATFORMS, postJobSchema, questionPurposeSchema, spanCategorySchema, type Angle, type BrandStyle, type Language, type Platform, type PostJob, type VersionWish } from "../../../shared/studio";
-import type { ModelMessage } from "../openai";
+import { reused, type ModelMessage } from "../openai";
 import { speaker } from "./style";
 
 // Model output shapes. Strings carry no length limits here: the strict JSON schema sent to the
@@ -20,32 +20,37 @@ export const questionsOutputSchema = z.object({
 
 export const swapOutputSchema = z.object({ question: questionItem }).strict();
 
-export const composeOutputSchema = z.object({
+const composedSchema = z.object({
   reader: z.string(),
   point: z.string(),
   post: z.string(),
   used_refs: z.array(z.string()),
   other_directions: z.array(z.object({ idea: z.string(), first_line: z.string(), ref_id: z.string() }).strict()),
 }).strict();
+export type Composed = z.infer<typeof composedSchema>;
+
+/** One shape for writing and for fixing: the shape is part of the cached prefix, so a second one would cost the whole prefix again. */
+export const textOutputSchema = z.object({
+  written: composedSchema.nullable(),
+  fixes: z.array(z.object({ span_ids: z.array(z.string()), passage: z.string(), replacement: z.string() }).strict()),
+}).strict();
+export type Fix = z.infer<typeof textOutputSchema>["fixes"][number];
 
 export const critiqueOutputSchema = z.object({
   spans: z.array(z.object({
     text: z.string(),
     type: z.enum(["cliche", "unsupported"]),
-    category: spanCategorySchema,
+    category: spanCategorySchema.exclude(["filler_exposition"]),
     reason: z.string(),
     closest_ref: z.string(),
   }).strict()),
 }).strict();
 
-export const rewriteOutputSchema = z.object({
-  replacements: z.array(z.object({ span_id: z.string(), replacement: z.string(), note: z.string() }).strict()),
-}).strict();
-
 export type Prompt = { developer: string; user: string };
 
-export function messages(shared: string, prompt: Prompt): ModelMessage[] {
-  return [{ role: "developer", content: shared }, { role: "developer", content: prompt.developer }, { role: "user", content: prompt.user }];
+/** `again`: a later call of the same post repeats both developer messages. */
+export function messages(shared: string, prompt: Prompt, again = false): ModelMessage[] {
+  return [{ role: "developer", content: shared }, { role: "developer", content: again ? [reused(prompt.developer)] : prompt.developer }, { role: "user", content: prompt.user }];
 }
 
 const PLATFORM_FORMAT: Record<Platform, string[]> = {
@@ -164,6 +169,7 @@ const truthLines = (name: string, gaps: boolean) => [
     : "- Never invent a fact, number, customer, name or quote. When the material does not contain a detail, write around it: say only what is known, so that the post is complete without it. Never leave a gap, a bracket or a note to the owner.",
   "- Follow the brand constraints and the brief.",
   "- Legal, eligibility, verification and fee caveats take at most one sentence in the whole post and are never repeated. Put that sentence next to the claim it qualifies; it is never the last line of the post. Keep only the caveats the claims in this post need (fees and limits if the post mentions topping up, verification if it invites the reader to start using something that requires it); drop the rest. A brand constraint of this kind counts toward that one sentence.",
+  "- The terms of the very offer the post is about are not caveats but content: what it costs, from when and until when, who gets it and how. Say those the reader needs, where they need them.",
 ];
 
 const voiceLines = (hasExamples: boolean) => [
@@ -213,11 +219,13 @@ export function composeDeveloper(platform: Platform, language: Language, hasExam
     "## Check before you return it",
     "Read the post as the reader you chose, on a phone, between two other posts. Fix the first line if you would scroll past it, cut any sentence you would skip, and remove anything the material does not support or any competitor could say word for word.",
     "",
-    "Return reader and point (one English sentence each), post (the full text, ready to paste), used_refs (IDs of the material used, the one the post rests on most first), and other_directions: two really different posts you could write from the same material, each with idea (one English sentence), first_line (in the post's language) and ref_id (the ID of the one material item it rests on most).",
+    "Asked to write, return in written: reader and point (one English sentence each), post (the full text, ready to paste), used_refs (IDs of the material used, the one the post rests on most first), and other_directions: two really different posts you could write from the same material, each with idea (one English sentence), first_line (in the post's language) and ref_id (the ID of the one material item it rests on most). fixes is then an empty list.",
+    "Asked to fix flagged words of a draft, return them in fixes, and null in written.",
   ].join("\n");
 }
 
-export const composePrompt = (writer: string): Prompt => ({ developer: writer, user: "Write the post." });
+/** `alone`: nobody will ask for another direction. */
+export const composePrompt = (writer: string, alone = false): Prompt => ({ developer: writer, user: alone ? "Write the post. Return an empty list in other_directions." : "Write the post." });
 
 const WISHES: Record<VersionWish, string> = {
   shorter: "clearly shorter than the posts below, about half their length. This overrides the length in the style settings; keep only what the point needs.",
@@ -245,7 +253,7 @@ export function anotherPrompt(writer: string, written: string[], direction: Pick
 
 // ---------- Critique (a different model from the writer; flags spans only) ----------
 
-export function critiquePrompt(angleId: string, draft: string): Prompt {
+export function critiquePrompt(angleId: string, draft: string, point: string): Prompt {
   return {
     developer: [
       "# Your task: flag spans in a draft post",
@@ -253,11 +261,10 @@ export function critiquePrompt(angleId: string, draft: string): Prompt {
       "You are a copy editor checking one draft for four narrow problems. You do not rewrite anything and you do not judge the post as a whole. You return a list of exact spans from the draft. One pass; flag what you find.",
       "",
       "## Problem 1: cliché",
-      "A stock phrase of machine-written or marketing text that carries no information specific to this company. Categories:",
+      "A stock phrase of machine-written or marketing text that carries no information specific to this company. Words that carry the point of the post, or that a reader needs to act on it, are not a cliché, however plain they are. Categories:",
       "- empty_opener: generic scene-setting at the start (\"In today's fast-paced world\", \"Have you ever wondered\", \"Let's talk about\"; \"In der heutigen Zeit\").",
       "- not_x_but_y: the \"it's not X, it's Y\" / \"this isn't just X\" contrast (\"Es geht nicht nur um X, sondern\").",
       "- hype_word: inflated words such as game-changer, revolutionary, unlock, elevate, seamless, journey, delve, landscape, testament, cutting-edge; revolutionär, nahtlos, auf das nächste Level.",
-      "- filler_exposition: a sentence that explains what the reader already understands or restates the previous sentence. A sentence that carries the contrast or the reason the next one answers is not filler, even if it echoes an earlier line.",
       "- vague_claim: praise without a concrete fact (\"high quality\", \"we care about every client\", \"the best service\").",
       "- forced_triplet: three adjectives or three parallel phrases used for rhythm rather than content.",
       "- engagement_bait: a closing question or a call to comment, like or share (\"What do you think? Let me know below\").",
@@ -265,10 +272,10 @@ export function critiquePrompt(angleId: string, draft: string): Prompt {
       "If the brand's example posts (E...) use a pattern themselves, such as a closing question, it is the brand's voice; do not flag it. Emoji and hashtags follow the style settings, not the examples.",
       "",
       "## Problem 2: unsupported claim",
-      "A statement of fact (a number, date, name, result, quality, availability, comparison, quote or customer) that the facts (F...), the idea (I0), the interview answers and messages (I1, I2, ...) and the pages (P...) above do not support. A rephrasing that keeps the meaning is supported; a claim that is stronger, broader or more specific than the material is not. [NEEDS: ...] placeholders are deliberate gaps; never flag them.",
+      "A statement of fact (a number, date, name, result, quality, availability, comparison, quote or customer) that the facts (F...), the idea (I0), the interview answers and messages (I1, I2, ...) and the pages (P...) above do not support. A limit repeated from what the site said when it was last read, such as days it is closed, is supported too. A rephrasing that keeps the meaning is supported; a claim that is stronger, broader or more specific than the material is not. [NEEDS: ...] placeholders are deliberate gaps; never flag them.",
       "",
       "## Problem 3: off style",
-      "A span that breaks the style settings above: the wrong person (for example \"I\" or \"my\" when the posts speak as the company, or the company voice claiming someone's private life, such as \"we saw a friend\" or \"our friend\"), the wrong form of address, emoji or hashtags where the settings allow none, or legal, eligibility or fee caveats beyond one sentence or repeated across paragraphs (flag the extra caveat sentences). Words inside a quotation the material attributes to a named person are not off style. Report these with type cliche and category off_style.",
+      "A span that breaks the style settings above: the wrong person (for example \"I\" or \"my\" when the posts speak as the company, or the company voice claiming someone's private life, such as \"we saw a friend\" or \"our friend\"), the wrong form of address, emoji or hashtags where the settings allow none, or legal, eligibility or fee caveats beyond one sentence or repeated across paragraphs (flag the extra caveat sentences). The terms of the very offer the post is about (what it costs, when it starts and ends, who gets it, how to take it) are its content and never excess caveats. Words inside a quotation the material attributes to a named person are not off style. Report these with type cliche and category off_style.",
       "",
       "## Problem 4: missing caveat",
       "A condition in the brand constraints (verification, fees, limits, eligibility, regional availability) that a reader has to know before doing what this post invites them to do, and that the post nowhere states. Flag it only when the post's own claims or invitation need it; a constraint about something the post does not mention is not missing. Report one span for all missing conditions together: text is the post's existing caveat sentence, or, if there is none, the sentence whose claim the condition qualifies; type unsupported, category missing_caveat; reason names each missing condition; closest_ref is the ID the constraint cites.",
@@ -280,7 +287,7 @@ export function critiquePrompt(angleId: string, draft: string): Prompt {
       "- reason: one English sentence.",
       "- closest_ref: for unsupported claims, the ID of the closest material item, or \"none\"; for clichés and off-style spans, an empty string.",
     ].join("\n"),
-    user: [`Draft for angle ${angleId}:`, "<<<DRAFT", draft, "DRAFT>>>"].join("\n"),
+    user: [`What the writer wants the reader to take away, as data: ${point}`, "", `Draft for angle ${angleId}:`, "<<<DRAFT", draft, "DRAFT>>>"].join("\n"),
   };
 }
 
@@ -291,13 +298,17 @@ export function rewritePrompt(writer: string, angleId: string, draft: string, sp
   return {
     developer: writer,
     user: [
-      "This call: fix flagged spans only. Do not write a new post.",
-      "An editor flagged spans in your draft below. For each flagged span, return one replacement that fixes the stated problem and fits the surrounding sentence, so that the post still reads naturally when the span is swapped for your replacement. Read the whole sentence with your replacement in it: what stays must still follow from it and make sense:",
-      "- cliché: say the same thing concretely with a detail from the material, or return an empty replacement if the sentence works without the span.",
-      `- unsupported: replace it with what the material actually supports, ${gaps ? "or with a [NEEDS: ...] placeholder for the missing fact, " : ""}or return an empty replacement to remove it.`,
+      "This call: fix the flagged words of your draft below. Do not write a new post. An editor flagged them; for each flag return one item in fixes:",
+      "- span_ids: the IDs it settles, usually one.",
+      "- passage: the words of the draft that go, copied character for character. It holds the flagged words and whatever has to change with them: the whole sentence, or the one next to it too, when they lean on the flagged words (they give its reason, answer it, or say \"that\", \"before\" or \"also\" about it). When one passage holds several flags, name all their IDs. Passages never overlap.",
+      "- replacement: what stands there instead, or an empty string.",
+      "By the kind of flag:",
+      "- cliche: say the same thing concretely with a detail from the material, or leave it out if nothing is lost. The editor can be wrong about these: when the words carry something the reader needs or the point rests on, return the passage unchanged as its replacement.",
+      `- unsupported: replace it with what the material actually supports, ${gaps ? "or with a [NEEDS: ...] placeholder for the missing fact, " : ""}or leave it out.`,
       "- off_style: say the same thing as the style settings above require (for example \"I\" becomes \"we\" or the brand name, with the verbs agreeing; a private anecdote becomes something the team came across or a situation people face, no more specific than the answer), keeping the meaning and the material it rests on.",
       "- missing_caveat: return the flagged sentence with the missing condition worked into it, or followed by one short plain sentence that states it, exactly as the material does.",
-      "Everything outside the spans stays exactly as it is. Keep the language of the draft and the voice the style settings set. Return one replacement per span ID.",
+      "Then read the whole post with all your fixes in it, as its reader would. Every sentence still follows from the one before, nothing points at words that are gone, and what the reader needs to understand the point or take the next step is still there. Change your fixes until that holds.",
+      "Everything outside the passages stays exactly as it is. Keep the language of the draft and the voice the style settings set.",
       "",
       `Draft for angle ${angleId}:`,
       "<<<DRAFT",

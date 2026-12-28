@@ -30,7 +30,7 @@ export function pipelineCost(brand: Brand, post: Pick<Post, "platform" | "job" |
   return [
     line("write", STUDIO_MODELS.compose, 1),
     line("critique", STUDIO_MODELS.critique, 1),
-    // The second pass runs only when a replacement breaks the brand's style again.
+    // The second pass runs only when a claim is still open or a fix breaks the brand's style again.
     line("rewrite", STUDIO_MODELS.fix, 2),
   ];
 }

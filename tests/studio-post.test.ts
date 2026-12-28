@@ -7,10 +7,10 @@ import type { Brand, CritiqueSpan, PostJob } from "../src/shared/studio";
 import { materialItems, sharedContext } from "../src/server/studio/post/material";
 import { normalisedEditDistance } from "../src/server/studio/post/measure";
 import { toSpans, withStyleSpans } from "../src/server/studio/post/pipeline";
-import { applySpans, keepingLength } from "../src/server/studio/post/spans";
+import { applySpans, withFixes } from "../src/server/studio/post/spans";
 
 const span = (id: string, text: string, replacement: string | null): CritiqueSpan => ({
-  id, text, type: "cliche", category: "filler_exposition", reason: "", closest_ref: "", found_in_draft: true, replacement, applied: false,
+  id, text, type: "cliche", category: "vague_claim", reason: "", closest_ref: "", found_in_draft: true, replacement, applied: false,
 });
 
 test("removing flagged spans leaves no stray spaces, blank lines or lowercase sentence starts", () => {
@@ -24,10 +24,34 @@ test("removing flagged spans leaves no stray spaces, blank lines or lowercase se
   assert.ok(spans.every(item => item.applied));
 });
 
-test("filler is cut only while the post stays long enough; other flags are always kept", () => {
-  const post = "One two three four five. Six seven. Eight nine ten.";
-  const flags = [span("S1", "Six seven.", null), span("S2", "Eight nine ten.", null), { ...span("S3", "One two three four five.", null), category: "unsupported" as const }];
-  assert.deepEqual(keepingLength(post, flags, 7).map(item => [item.id, item.text]), [["S1", "Six seven."], ["S2", "One two three four five."]]);
+test("a fix takes in the sentence that leans on the flagged words; one that cannot be placed leaves its flag open", () => {
+  const post = "Your bread rests a full day. Before that we mill the rye. It is the best in town. We won in 2019.";
+  const flags = [span("S1", "a full day", null), span("S2", "the best in town", null), { ...span("S3", "We won in 2019.", null), type: "unsupported" as const }];
+  const fixed = withFixes(post, flags, [
+    { span_ids: ["S1"], passage: "Your bread rests a full day. Before that we mill the rye.", replacement: "We mill the rye, then the bread rests." },
+    { span_ids: ["S2"], passage: "It is the best in town.", replacement: "It is the best in town." },
+    { span_ids: ["S3"], passage: "We have won in 2019.", replacement: "" },
+  ]);
+  const { text, spans } = applySpans(post, fixed);
+  assert.equal(text, "We mill the rye, then the bread rests. It is the best in town. We won in 2019.");
+  assert.deepEqual(spans.map(item => [item.id, item.applied, item.replacement === null]), [["S1", true, false], ["S2", false, false], ["S3", false, true]]);
+});
+
+test("a claim is settled only by a fix that names it and changes the words", () => {
+  const post = "Our seamless ordering has served 5,000 bakeries since 2019.";
+  const flags = [span("S1", "seamless", null), { ...span("S2", "5,000 bakeries", null), type: "unsupported" as const, category: "unsupported" as const }];
+  const after = (...fixes: { span_ids: string[]; replacement: string }[]) => withFixes(post, flags, fixes.map(fix => ({ ...fix, passage: post })));
+  const open = (spans: typeof flags) => spans.filter(item => item.replacement === null).map(item => item.id);
+  assert.deepEqual(open(after({ span_ids: ["S1"], replacement: "Our ordering has served 5,000 bakeries since 2019." })), ["S2"]);
+  assert.deepEqual(open(after({ span_ids: ["S1", "S2"], replacement: "Our ordering has served 5,000 bakeries since 2019." })), ["S2"]);
+  const both = after({ span_ids: ["S1"], replacement: post }, { span_ids: ["S2"], replacement: "Bakeries order with us since 2019." });
+  assert.equal(applySpans(post, both).text, "Bakeries order with us since 2019.");
+});
+
+test("a rewritten sentence never eats the start of the next one", () => {
+  const { text, spans } = applySpans("We are simply the best. We bake with rye flour from 5,000 farms.", [span("S1", "We are simply the best.", "This is why we bake with rye."), span("S2", "We bake with rye flour from 5,000 farms.", "We bake with rye flour.")]);
+  assert.equal(text, "This is why we bake with rye. We bake with rye flour.");
+  assert.ok(spans.every(item => item.applied));
 });
 
 test("a flag inside a longer one is joined to it, so neither problem is lost", () => {

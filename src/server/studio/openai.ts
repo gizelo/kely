@@ -25,7 +25,7 @@ export const STUDIO_MODELS = {
   questions: { model: "gpt-6-luna", effort: "low", maxOutputTokens: 3_000, fallback: "gpt-6.1-terra" },
   // One finished post measured 348 to 455 tokens at 120 to 130 words; the longest length setting is about three times that.
   compose: { model: "gpt-6.3-astra", effort: "medium", maxOutputTokens: 3_000, stream: true },
-  fix: { model: "gpt-6.3-astra", effort: "medium", maxOutputTokens: 1_500, stream: true },
+  fix: { model: "gpt-6.3-astra", effort: "medium", maxOutputTokens: 3_000, stream: true },
   critique: { model: "gpt-6.2-sol", effort: "medium", maxOutputTokens: 2_000 },
   slides: { model: "gpt-6.1-terra", effort: "medium", maxOutputTokens: 2_500 },
   // The largest measured answers are 2,471 and 843 tokens for three slides; a full set of six needs about twice that.
@@ -50,8 +50,15 @@ export const STUDIO_MODELS = {
  * An image is sent inline as a data URL. `low` detail fits it into 512×512; a `high` one must already fit 760×760. Both
  * bound its tokens (see pricing.ts).
  */
-export type ModelContentPart = { type: "input_text"; text: string } | { type: "input_image"; image_url: `data:image/${"jpeg" | "png"};base64,${string}`; detail: "low" | "high" } | { type: "input_file"; filename: string; file_data: `data:application/pdf;base64,${string}` };
+export type ModelContentPart = { type: "input_text"; text: string; prompt_cache_breakpoint?: { mode: "explicit" } } | { type: "input_image"; image_url: `data:image/${"jpeg" | "png"};base64,${string}`; detail: "low" | "high" } | { type: "input_file"; filename: string; file_data: `data:application/pdf;base64,${string}` };
 export type ModelMessage = { role: "developer" | "user"; content: string | ModelContentPart[] };
+
+/**
+ * Text that ends a beginning a later call will repeat: up to here the provider keeps the request for 30 minutes. Writing
+ * costs a quarter more than plain input and reading a twentieth of it, so it is only for calls that do come back. The
+ * later call needs the same model, effort, schema and schema name.
+ */
+export const reused = (text: string): ModelContentPart => ({ type: "input_text", text, prompt_cache_breakpoint: { mode: "explicit" } });
 
 /** Request size for the worst case: image data is counted by its token bound, not by its base64 bytes. */
 export function requestTokensUpperBound(body: ReturnType<typeof buildRequest>): number {
@@ -130,6 +137,8 @@ export function buildRequest(call: Pick<ModelCall<z.ZodType>, "step" | "model" |
     text: { format: { type: "json_schema" as const, name: call.schemaName ?? `studio_${call.step.replace(/[^a-z0-9]+/gu, "_")}`.slice(0, 64), schema: strictJsonSchema(call.schema), strict: true } },
     max_output_tokens: call.maxOutputTokens,
     store: false,
+    // Nothing is kept beyond the marked beginnings (see `reused`): by default every request is written whole, at a surcharge.
+    prompt_cache_options: { mode: "explicit" as const },
     ...(call.stream ? { stream: true as const } : {}),
     ...(call.webSearches ? { tools: [{ type: "web_search" as const, search_context_size: "low" as const }], max_tool_calls: call.webSearches } : {}),
     ...(call.cacheKey ? { prompt_cache_key: call.cacheKey } : {}),
@@ -292,7 +301,7 @@ async function callOnce<S extends z.ZodType>(call: ModelCall<S>): Promise<ModelR
   // Opening a page a search found is not billed as a call; an unnamed action is counted as a search.
   const searched = (parsed.output ?? []).filter(item => item?.type === "web_search_call" && (item.action?.type ?? "search") === "search").length;
   const cost = costMicros(call.model, usage) + searched * WEB_SEARCH_CALL_MICROS;
-  const unpriced = Object.keys(rawUsage.input_tokens_details ?? {}).filter(key => !["cached_tokens", "cache_write_tokens"].includes(key));
+  const unpriced = Object.keys(rawUsage.input_tokens_details ?? {}).filter(key => !["cached_tokens", "cache_write_tokens", "cache_write_tokens_details"].includes(key));
   await settleSpend(spendId, {
     usage, costMicros: cost, httpStatus: status, responseId,
     note: [call.note ?? "", searched ? `${searched} web search${searched > 1 ? "es" : ""}` : "", parsed.incomplete_details ? `incomplete: ${JSON.stringify(parsed.incomplete_details)}` : "", unpriced.length ? `unpriced input detail keys: ${unpriced.join(",")}` : ""].filter(Boolean).join("; "),
@@ -328,9 +337,9 @@ export function imageQuote(prompt = "x".repeat(2000)) {
 
 /** A slide is painted at exactly 4:5 in sides the model accepts, then scaled to 1080×1350. */
 export const POSTER_IMAGE_MODEL = { model: "gpt-image-2.6-sunburst", width: 1088, height: 1360, quality: "high" } as const satisfies { model: ImageModel; width: number; height: number; quality: string };
-export type PosterCall = { step: string; prompt: string; ownerId: string; postId: string; canned: () => Promise<Buffer>; /** PNG or JPEG, in the order the prompt numbers them. */ references: Buffer[] };
+export type PosterCall = { step: string; note?: string; prompt: string; ownerId: string; postId: string; canned: () => Promise<Buffer>; /** PNG or JPEG, in the order the prompt numbers them. */ references: Buffer[] };
 
-type ImageJob = Pick<ImageCall, "step" | "ownerId" | "postId" | "canned"> & { request: { model: ImageModel; size: string; quality: string; prompt: string; background: string }; pictures: Buffer[]; outputTokens?: number };
+type ImageJob = Pick<ImageCall, "step" | "ownerId" | "postId" | "canned"> & { note?: string; request: { model: ImageModel; size: string; quality: string; prompt: string; background: string }; pictures: Buffer[]; outputTokens?: number };
 
 /** One image, same guard as callModel: worst case reserved first, settled from `usage`, nothing retried. */
 export async function callImageModel({ source, prompt, ...call }: ImageCall): Promise<ImageResult> {
@@ -386,7 +395,7 @@ async function paintOnce(call: ImageJob): Promise<ImageResult> {
   const cost = imageCostMicros(model, priced);
   await settleSpend(spendId, {
     usage: { input_tokens: count(usage.input_tokens), cached_tokens: 0, cache_write_tokens: 0, output_tokens: priced.output_tokens, reasoning_tokens: 0 },
-    costMicros: cost, httpStatus: status, responseId: requestId, note: `image ${size} ${quality}`,
+    costMicros: cost, httpStatus: status, responseId: requestId, note: [`image ${size} ${quality}`, call.note ?? ""].filter(Boolean).join("; "),
   });
   const b64 = parsed.data?.[0]?.b64_json;
   if (typeof b64 !== "string" || !b64) throw modelError("model_invalid_output", "The image response carried no image.");

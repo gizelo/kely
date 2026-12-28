@@ -170,7 +170,7 @@ export function makingLine(post: Pick<PostVM, "status" | "progress" | "slides">)
 
 /** What pages say that still holds on `today`, an ISO day. A page that did not open vouches for nothing. */
 export const currentThings = (sources: PageSource[], today: string) => sources.filter(source => source.opened)
-  .flatMap(source => source.things.filter(thing => !thing.ends || thing.ends >= today).map(thing => ({ ...thing, url: source.url, checkedAt: source.checkedAt })));
+  .flatMap(source => source.things.filter(thing => thing.kind !== "detail" && (!thing.ends || thing.ends >= today)).map(thing => ({ ...thing, url: source.url, checkedAt: source.checkedAt })));
 export type CurrentThingVM = ReturnType<typeof currentThings>[number];
 
 /** "fieldnote.app/x" or "https://www.fieldnote.app" → "https://fieldnote.app/x"; null when it can't be an address. */

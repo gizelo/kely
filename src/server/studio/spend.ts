@@ -27,24 +27,41 @@ export const isBudgetStop = (error: unknown) => error instanceof AppError && (BU
 
 const KEPT = "Nothing was charged, and your work so far is kept.";
 
+type Query = (sql: string, values?: unknown[]) => Promise<{ rows: any[] }>;
+
+async function assertRoom(input: Pick<SpendReservation, "ownerId" | "step" | "worstCaseMicros"> & { model?: string }, capUsd: number, ownerCapUsd: number | null, query: Query) {
+  const { committed, pending } = await totals(query);
+  if (committed + pending + input.worstCaseMicros > usdToMicros(capUsd)) {
+    console.warn("Studio spend cap refused a call.", { step: input.step, model: input.model, committedUsd: microsToUsd(committed), pendingUsd: microsToUsd(pending), worstCaseUsd: microsToUsd(input.worstCaseMicros), capUsd });
+    throw new AppError("spend_cap_reached", `Kely's beta budget is used up for now, so this step was not started. ${KEPT}`, 409);
+  }
+  if (ownerCapUsd === null || input.ownerId === null) return;
+  const own = await ownerTotal(input.ownerId, query);
+  if (own + input.worstCaseMicros > usdToMicros(ownerCapUsd)) {
+    console.warn("Studio owner spend cap refused a call.", { ownerId: input.ownerId, step: input.step, model: input.model, ownerUsd: microsToUsd(own), worstCaseUsd: microsToUsd(input.worstCaseMicros), ownerCapUsd });
+    throw new AppError("owner_spend_cap_reached", `You've used your share of Kely's beta budget, so this step was not started. ${KEPT}`, 409);
+  }
+}
+
+/**
+ * What has to be free before a post is begun: its text at its usual cost and the largest reservation after the text,
+ * which is the picture plan or the design. Without it the text is paid for and the picture then refused.
+ */
+const POST_ROOM_USD = { painted: 0.5, designed: 0.8 };
+
+/** Refuses a post that the caps would stop halfway. Reserves nothing; every call still makes its own reservation. */
+export async function assertRoomForPost(ownerId: string, slides: keyof typeof POST_ROOM_USD, capUsd = studioSpendCapUsd(), ownerCapUsd = studioOwnerCapUsd()): Promise<void> {
+  // A share too small for that room twice over is a trial share: half of it is asked for, or nobody could begin.
+  const room = Math.min(POST_ROOM_USD[slides], (ownerCapUsd ?? Infinity) / 2);
+  if (studioLive()) await assertRoom({ ownerId, step: "post", worstCaseMicros: usdToMicros(room) }, capUsd, ownerCapUsd, (sql, values) => pool.query(sql, values));
+}
+
 // The advisory lock serialises every check-then-insert, so parallel calls cannot jointly pass the cap on a stale total.
 export async function reserveSpend(input: SpendReservation, capUsd = studioSpendCapUsd(), ownerCapUsd = studioOwnerCapUsd()): Promise<string> {
   if (!Number.isSafeInteger(input.worstCaseMicros) || input.worstCaseMicros < 0) throw new Error("Invalid worst-case cost.");
-  const capMicros = usdToMicros(capUsd);
   return transaction(async client => {
     await client.query("SELECT pg_advisory_xact_lock($1)", [SPEND_LOCK]);
-    const { committed, pending } = await totals((sql, values) => client.query(sql, values));
-    if (committed + pending + input.worstCaseMicros > capMicros) {
-      console.warn("Studio spend cap refused a call.", { step: input.step, model: input.model, committedUsd: microsToUsd(committed), pendingUsd: microsToUsd(pending), worstCaseUsd: microsToUsd(input.worstCaseMicros), capUsd });
-      throw new AppError("spend_cap_reached", `Kely's beta budget is used up for now, so this step was not started. ${KEPT}`, 409);
-    }
-    if (ownerCapUsd !== null && input.ownerId !== null) {
-      const own = await ownerTotal(input.ownerId, (sql, values) => client.query(sql, values));
-      if (own + input.worstCaseMicros > usdToMicros(ownerCapUsd)) {
-        console.warn("Studio owner spend cap refused a call.", { ownerId: input.ownerId, step: input.step, model: input.model, ownerUsd: microsToUsd(own), worstCaseUsd: microsToUsd(input.worstCaseMicros), ownerCapUsd });
-        throw new AppError("owner_spend_cap_reached", `You've used your share of Kely's beta budget, so this step was not started. ${KEPT}`, 409);
-      }
-    }
+    await assertRoom(input, capUsd, ownerCapUsd, (sql, values) => client.query(sql, values));
     const id = randomUUID();
     await client.query("INSERT INTO studio_spend(id,owner_id,post_id,brand_id,step,model,status,worst_case_micros) VALUES($1,$2,$3,$4,$5,$6,'pending',$7)", [id, input.ownerId, input.postId ?? null, input.brandId ?? null, input.step, input.model, input.worstCaseMicros]);
     return id;

@@ -592,7 +592,7 @@ export function structuredData(html: string, page: URL): { lines: string[]; imag
   return { lines: [...new Set(lines)], images };
 }
 
-export const NEWS_HINT = /(?:^|[/-])(?:news|blog|press|events?|sales?|offers?|deals?|promo\w*|promotions?|akci[\w-]*|aktsi[\w-]*|акці[^/]*|новини|novyny|novosti|новинки|novinki|aktuell\w*|neuigkeiten|angebote|aktionen|actualites|offres|noticias|ofertas|promocje|aktualnosci|novita|offerte)(?:[/-]|$)/iu;
+export const NEWS_HINT = /(?:^|[/-])(?:news|blog|press|events?|sales?|offers?|deals?|promo\w*|promotions?|akci[\w-]*|aktsi[\w-]*|акці[^/]*|новини|novyny|novosti|новинки|novinki|aktuell\w*|neuigkeiten|angebote|aktionen|actualites|offres|noticias|ofertas|promocje|aktualnosci|novita|offerte)(?:[/-]|\.(?:html?|php|aspx?)$|$)/iu;
 
 /** The home page and up to three pages for news and offers, as they are now. Throws when the home page cannot be read. */
 export async function newsPages(website: string): Promise<{ url: string; text: string }[]> {
