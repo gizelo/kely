@@ -552,6 +552,12 @@ export async function latestPostEvent(ownerId: string, postId: string, type: str
   return row ? eventFromRow(row) : null;
 }
 
+/** The slides of a post as they were before their first change; null while they never changed. */
+export async function firstSlides(ownerId: string, postId: string): Promise<PostSlides | null> {
+  const { rows: [row] } = await pool.query("SELECT payload->'before'->'slides' AS slides FROM studio_event WHERE owner_id=$1 AND post_id=$2 AND type='post_changed' AND payload->'before' ? 'slides' ORDER BY created_at, id LIMIT 1", [ownerId, postId]);
+  return row?.slides ?? null;
+}
+
 export async function postEvent(ownerId: string, eventId: string): Promise<StudioEvent | null> {
   const { rows: [row] } = await pool.query("SELECT * FROM studio_event WHERE owner_id=$1 AND id=$2", [ownerId, eventId]);
   return row ? eventFromRow(row) : null;

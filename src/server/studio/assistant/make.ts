@@ -6,10 +6,12 @@ import { findPictures, recheckPages } from "../brand/pages";
 import { listMessages, listSources } from "../conversation-store";
 import { writePost } from "../post/compose";
 import { photoHints } from "../post/photos";
-import { appendEvent, getVariant, listAssets, listVariants, replaceVariants, requireBrand, requirePost, updatePost } from "../store";
+import { appendEvent, firstSlides, getVariant, listAssets, listVariants, replaceVariants, requireBrand, requirePost, updatePost } from "../store";
 import { drawSlides } from "../visual/draw";
 import type { DrawNote } from "../visual/poster-run";
+import { numbersIn } from "./numbers";
 import { withCurrent } from "./rules";
+import { slideWords } from "./slides";
 import { briefingOf, isFound, isUnconfirmed, languageOf, OFFERS, ownerWords, proposeBriefing, readState, talkOf, type State } from "./state";
 import { inLanguage, say, type Listener } from "./tell";
 
@@ -21,8 +23,8 @@ const hostOf = (url: string) => new URL(url).hostname.replace(/^www\./u, "");
 const listed = (items: string[]) => [...new Set(items)].join(", ");
 
 export const DRAW_NOTES: Record<DrawNote, string> = {
-  product_differs: "The product in the picture does not look exactly like the real one, so look closely before you publish.",
-  product_unchecked: "I couldn't check that the product in the picture looks exactly like the real one, so please compare them.",
+  product_differs: "The picture differs a little from the real photo, so look closely before you publish.",
+  product_unchecked: "I couldn't compare the picture with the real photo, so please look closely before you publish.",
   words_unchecked: "I couldn't check every word on the picture, so please read it once.",
   fell_back: "The painted picture did not work out this time, so I made a designed one instead.",
 };
@@ -47,6 +49,22 @@ export function photosToUse(state: Pick<State, "photos" | "briefing" | "messages
   const own = state.briefing ? [] : usable.filter(photo => !isFound(photo));
   const chosen = picked.length ? picked : own.length ? own : usable.filter(isFound);
   return chosen.slice(0, MAX_PHOTOS).map(photo => assets.find(asset => asset.meta.from === photo.id && asset.meta.lightened) ?? photo);
+}
+
+/**
+ * The words that were changed on the picture of the same post for another network. A line with a number that this
+ * post's text does not have stays out: prices were checked again since.
+ */
+async function changedWording(user: StudioUser, twinId: string, caption: string): Promise<string | undefined> {
+  const [twin, first] = await Promise.all([requirePost(user.id, twinId), firstSlides(user.id, twinId)]);
+  if (!first) return undefined;
+  const [before, now] = [first, twin.slides].map(slides => slideWords(slides).flat());
+  const known = numbersIn(caption);
+  const holds = (line: string) => [...numbersIn(line)].every(number => known.has(number));
+  const changed = now.filter(line => !before.includes(line) && holds(line));
+  if (!changed.length) return undefined;
+  const gone = before.filter(line => !now.includes(line) && holds(line));
+  return `Changed wording: ${changed.map(line => `"${line}"`).join(", ")}. After changes it stands on the ${PLATFORMS[twin.platform]} picture of this same post${gone.length ? ` in place of ${gone.map(line => `"${line}"`).join(", ")}` : ""}. Where this picture says the same thing, use this wording. The caption still decides every fact.`;
 }
 
 const FAILED = "Something went wrong and I didn't finish. Everything so far is saved; press Try again and I'll go on.";
@@ -122,7 +140,8 @@ export async function startMake(user: StudioUser, postId: string, handOver: Hand
 
     const final = await requirePost(user.id, postId);
     const photos = final.withPictures ? photosToUse(state, await listAssets(user.id, { postId })) : [];
-    const drawn = await drawSlides(user.id, final, await requireBrand(user.id, post.brandId), photos);
+    const wording = briefing?.twin ? await changedWording(user, briefing.twin, final.finalText ?? "") : undefined;
+    const drawn = await drawSlides(user.id, final, await requireBrand(user.id, post.brandId), photos, wording);
     const text = await inLanguage(to, readyText(final, { sources: await listSources(user.id, { postId }), missing, notes: drawn.notes }));
     await handOver(() => transaction(async client => {
       await updatePost(user.id, postId, { status: "ready", slides: drawn.slides, canned: final.canned || drawn.canned, progress: null }, ["rendering"], runId, client);

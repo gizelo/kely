@@ -108,7 +108,17 @@ export function toSpans(output: z.output<typeof critiqueOutputSchema>, post: str
       found_in_draft: post.includes(text), replacement: null, applied: false,
     });
   }
-  return spans;
+  return joined(spans);
+}
+
+/** A flag inside a longer one goes into it: once one of the two is replaced, the other's words are no longer found. */
+function joined(spans: CritiqueSpan[]): CritiqueSpan[] {
+  const within = (a: CritiqueSpan, b: CritiqueSpan) => a !== b && a.found_in_draft && b.found_in_draft && b.text.includes(a.text);
+  return spans.filter(span => !spans.some(other => within(span, other))).map((span, index) => {
+    const all = [span, ...spans.filter(other => within(other, span))];
+    const { type, category, closest_ref } = all.find(item => item.type === "unsupported") ?? span;
+    return { ...span, id: `S${index + 1}`, type, category, closest_ref, reason: clip(all.map(item => item.reason).join(" "), 800) };
+  });
 }
 
 /**

@@ -274,7 +274,7 @@ export function critiquePrompt(angleId: string, draft: string): Prompt {
       "A condition in the brand constraints (verification, fees, limits, eligibility, regional availability) that a reader has to know before doing what this post invites them to do, and that the post nowhere states. Flag it only when the post's own claims or invitation need it; a constraint about something the post does not mention is not missing. Report one span for all missing conditions together: text is the post's existing caveat sentence, or, if there is none, the sentence whose claim the condition qualifies; type unsupported, category missing_caveat; reason names each missing condition; closest_ref is the ID the constraint cites.",
       "",
       "## How to report a span",
-      "- text: copied character for character from the draft, as short as possible while still containing the problem (a phrase, at most one sentence).",
+      "- text: copied character for character from the draft, as short as possible while still containing the problem (a phrase, at most one sentence). When the rest of the sentence leans on these words (they give the reason for it, or something later in it points back to them), copy the whole sentence, because only the copied words can be replaced.",
       "- Each span once. If the draft has none of these problems, return an empty list.",
       "- type: cliche or unsupported. category: one of the cliché categories, unsupported, off_style, or missing_caveat.",
       "- reason: one English sentence.",
@@ -292,7 +292,7 @@ export function rewritePrompt(writer: string, angleId: string, draft: string, sp
     developer: writer,
     user: [
       "This call: fix flagged spans only. Do not write a new post.",
-      "An editor flagged spans in your draft below. For each flagged span, return one replacement that fixes the stated problem and fits the surrounding sentence, so that the post still reads naturally when the span is swapped for your replacement:",
+      "An editor flagged spans in your draft below. For each flagged span, return one replacement that fixes the stated problem and fits the surrounding sentence, so that the post still reads naturally when the span is swapped for your replacement. Read the whole sentence with your replacement in it: what stays must still follow from it and make sense:",
       "- cliché: say the same thing concretely with a detail from the material, or return an empty replacement if the sentence works without the span.",
       `- unsupported: replace it with what the material actually supports, ${gaps ? "or with a [NEEDS: ...] placeholder for the missing fact, " : ""}or return an empty replacement to remove it.`,
       "- off_style: say the same thing as the style settings above require (for example \"I\" becomes \"we\" or the brand name, with the verbs agreeing; a private anecdote becomes something the team came across or a situation people face, no more specific than the answer), keeping the meaning and the material it rests on.",

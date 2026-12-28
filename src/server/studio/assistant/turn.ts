@@ -144,7 +144,8 @@ async function handled({ user, post, brand, messages, photos }: State, { context
   }
 }
 
-async function changeOrKeep(state: State, wanted: Wanted, to: Listener) {
+async function changeOrKeep(state: State, asked: Wanted, to: Listener) {
+  const wanted = { ...asked, language: to.language };
   if (!POST_IN_PROGRESS.includes(state.post.status)) return change(state, wanted, handOverTo(state.user, state.post.id));
   await keepChange(state.user.id, state.post.id, wanted);
   await tell(to, "Got it. I'll make this change as soon as the post is ready.");
@@ -158,6 +159,13 @@ type Outcome = { result: string } | null;
 const refuse = (why: string): Outcome => ({ result: `Not done. ${why}` });
 const UNCERTAIN = "One of these photos may not show the right person or place. Ask with consent first, or leave it out.";
 
+/** Who reads the answer to the message Kely has just read, in the language it was `written` in. */
+function answering({ user, post, messages }: State, written: string): Listener {
+  // A press carries the button's label, which is English whatever the owner speaks.
+  const pressed = Boolean(messages.findLast(isOwn)?.context.press);
+  return { ownerId: user.id, postId: post.id, language: (pressed ? languageOf(messages) : clip(written, 20)) || "en" };
+}
+
 /** Lets the model choose one action after another until one ends the turn. Returns the messages it has seen. */
 async function reason(user: StudioUser, postId: string): Promise<StoredMessage[]> {
   if (await changeReads(user.id, postId) >= MAX_CHANGE_READS) throw new AppError("change_limit_reached", "This conversation has reached its limit. You can still edit the text yourself and download the post.", 409);
@@ -166,17 +174,25 @@ async function reason(user: StudioUser, postId: string): Promise<StoredMessage[]
   const memory: Memory = { opened: [], found: [] };
   const today = new Date().toISOString().slice(0, 10);
   let state = await readState(user, postId);
+  let to: Listener = { ownerId: user.id, postId, language: languageOf(state.messages) };
   const links = openMessages(state).flatMap(message => message.context.url ?? []);
   for (const url of links) steps.push({ action: { do: "open_page", url }, result: await open(state, url, memory) });
   for (let count = 0; count < MAX_ACTIONS; count += 1) {
     state = await readState(user, postId);
     const { decision, canned } = await decide(state, steps, today);
     if (canned && !state.post.canned) await updatePost(user.id, postId, { canned: true });
-    const outcome = await act(state, decision, memory, today);
+    to = answering(state, decision.language);
+    let outcome: Outcome;
+    try {
+      outcome = await act(state, decision, to, memory, today);
+    } catch (error) {
+      await tellFailure(to, error);
+      return openMessages(state);
+    }
     if (!outcome) return openMessages(state);
     steps.push({ action: decision.action, result: outcome.result });
   }
-  await tell({ ownerId: user.id, postId, language: languageOf(state.messages) }, "I couldn't work that out. Could you say it another way?");
+  await tell(to, "I couldn't work that out. Could you say it another way?");
   return openMessages(state);
 }
 
@@ -229,12 +245,9 @@ async function agree(state: State, briefing: Briefing) {
 }
 
 /** Carries out one decision, or refuses it. What the owner has to have said is checked against their messages here. */
-async function act(state: State, { action, reply: raw, language: written }: Decision, memory: Memory, today: string): Promise<Outcome> {
+async function act(state: State, { action, reply: raw }: Decision, to: Listener, memory: Memory, today: string): Promise<Outcome> {
   const { user, post, brand, messages } = state;
   const reply = clip(raw, 1_500);
-  // A press carries the button's label, which is English whatever the owner speaks.
-  const pressed = Boolean(messages.findLast(isOwn)?.context.press);
-  const to: Listener = { ownerId: user.id, postId: post.id, language: (pressed ? languageOf(messages) : clip(written, 20)) || "en" };
   const card = async (value: MessageCard, asked = false): Promise<Outcome> => {
     if (!reply) return refuse("Write the reply that goes with this.");
     await say(to, reply, value, asked ? { asked: true } : {});
@@ -350,7 +363,7 @@ async function act(state: State, { action, reply: raw, language: written }: Deci
 
     case "make_version": {
       if (!said(action.words)) return unsaid;
-      await makeVersion(user, post.id, action.platform);
+      await makeVersion(user, post.id, action.platform, to.language);
       await say(to, reply || await inLanguage(to, "I'm making it. It is a post of its own; you'll find it above this one."));
       return null;
     }

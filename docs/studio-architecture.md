@@ -172,7 +172,7 @@ A post is made and changed in one conversation (`assistant/`). `POST posts` stor
 
 **Changing a post** (`change.ts`). A change of the text is made at once, of the pictures in the background; one asked for while the post is being made is kept and done right after. A number replaced in one place is replaced in the other too, and both are undone as one. After an edit by hand the same is offered as a card (`offer.ts`).
 
-**Another network** (`version.ts`). The version is stored together with copies of the photos and the agreed content in one transaction, or not at all. Asking twice returns the same post. It counts as another post.
+**Another network** (`version.ts`). The version is stored together with copies of the photos and the agreed content in one transaction, or not at all. Asking twice returns the same post. It counts as another post. Words changed on the first picture are given to the plan of the new one (`changedWording`); its facts still come only from the new caption.
 
 ## Model calls
 

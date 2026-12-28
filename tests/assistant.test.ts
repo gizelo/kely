@@ -65,7 +65,7 @@ test("a finished post says what was not checked and what was not found", () => {
   assert.match(text, /against salon\.example\./u);
   assert.match(text, /https:\/\/salon\.example\/menu did not open/u);
   assert.match(text, /no real photo of the red chair/u);
-  assert.match(text, /does not look exactly like the real one/u);
+  assert.match(text, /differs a little from the real photo/u);
 });
 
 test("only a page that opened and says every number itself backs a value", () => {

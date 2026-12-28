@@ -147,6 +147,19 @@ test("a change of the pictures is drawn beside the finished post and taken back 
   assert.deepEqual((await store.postView(viewer.id, ready.id)).slides, ready.slides);
 });
 
+test("after a change Kely goes on in the language the owner asked for it in", async () => {
+  const { viewer, brandId } = await owner();
+  const ready = await made(viewer, brandId);
+  const { readState } = await import("../../src/server/studio/assistant/state");
+  const { change } = await import("../../src/server/studio/assistant/change");
+  await change(await readState(viewer, ready.id), { part: "slides", slide: null, request: "A calmer picture", assetIds: [], examples: [], said: "Зроби спокійніше", reply: "Готово.", language: "uk" }, async store => { await store(); });
+  await idle(viewer, ready.id);
+  // The second half of the change, in the text, is kept for the next turn.
+  await turn.startTurn(viewer, ready.id);
+  await idle(viewer, ready.id);
+  assert.equal((await conversation.listMessages(viewer.id, ready.id)).at(-1)?.context.language, "uk");
+});
+
 test("a photo without words is asked about, and the first words become the idea", async () => {
   const { viewer, brandId } = await owner();
   const { post } = await posts.startPost(viewer, { brandId, platform: "instagram", idea: PHOTO_ONLY_IDEA, wait: true } as Parameters<typeof posts.startPost>[1]);
@@ -258,6 +271,17 @@ test("a price edited by hand on the picture is offered to the text under the pos
   assert.ok(cardOf(edited, "change"));
   await press(viewer, edited, "options", "update_caption");
   assert.notEqual((await idle(viewer, ready.id)).finalText, ready.finalText);
+});
+
+test("words changed on a picture go on into the version for another network", async () => {
+  const { viewer, brandId } = await owner();
+  const ready = await made(viewer, brandId);
+  assert.ok(ready.slides && "texts" in ready.slides && ready.slides.texts);
+  await visual.renderSlides(viewer, ready.id, { texts: ready.slides.texts.map((slide, index) => (index ? slide : ["Fridays have a report", ...slide.slice(1)])) });
+  await idle(viewer, ready.id);
+  const { post } = await kely.startVersion(viewer, ready.id, { platform: "instagram" });
+  const version = await idle(viewer, post.id);
+  assert.match(JSON.stringify(version.slides), /Changed wording: .*Fridays have a report/u, JSON.stringify(version.error));
 });
 
 test("a post from before the conversation goes on from the text it has", async () => {

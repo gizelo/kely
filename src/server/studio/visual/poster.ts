@@ -101,7 +101,8 @@ async function planContent({ brand, post, photos, brandPictures, look, current, 
 const namedPhoto = (named: string, photos: OfferedPicture[]) => { const ref = named.toUpperCase().match(/\bR\d+\b/u)?.[0]; return photos.find(item => item.ref === ref); };
 
 export function readPlan(output: PlanOutput, input: Pick<PlanInput, "post" | "request" | "current" | "photos" | "brandPictures" | "brand">): { plan: Omit<PosterPlan, "canned">; issues: string[]; lost: string[] } {
-  const source = `${input.post.finalText ?? ""}\n${input.request ?? ""}`;
+  // The owner may name a new fact when changing a finished slide; a first plan has only the caption to go by.
+  const source = `${input.post.finalText ?? ""}\n${input.current ? input.request ?? "" : ""}`;
   const issues: string[] = [];
   const lost: string[] = [];
   const known = (input.current?.slides ?? []).flatMap(slide => slide.lines.map(line => line.text));

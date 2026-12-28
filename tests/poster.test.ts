@@ -106,3 +106,9 @@ test("a plan that counts on a photo nobody has is sent back, and the painter is 
     assert.match(paintPrompt({ brand: input.brand, look, slide, index: 0, total: 1, hasLogo: false, references: [] }), /Show no person/u);
   }
 });
+
+test("an old price in the wish for a first plan does not count as a fact", () => {
+  const input = { post: { finalText: "A haircut costs 450 today" }, brand: { language: "en", name: "Salon" }, photos: [], brandPictures: [], request: "Changed wording: \"Haircut 490\"" } as unknown as Parameters<typeof readPlan>[1];
+  const { issues } = readPlan({ look: "", props: [], slides: [{ change: "new", lines: [{ role: "headline", text: "Haircut 490" }], scene: "A chair", photo: "", keep: "nothing" }] }, input);
+  assert.equal(issues.length, 1);
+});

@@ -25,12 +25,14 @@ const wantedSchema = z.object({
   said: z.string(),
   /** Told once the change is made, already in the owner's language. */
   reply: z.string(),
+  /** The language the owner asked in; the conversation may still stand in another one. */
+  language: z.string().optional(),
   /** Set on the second half of a change: the event of the first, which undo takes back together with it. */
   second: z.string().optional(),
 });
 export type Wanted = z.infer<typeof wantedSchema>;
 
-const listenerOf = ({ user, post, messages }: State): Listener => ({ ownerId: user.id, postId: post.id, language: languageOf(messages) });
+const listenerOf = ({ user, post, messages }: State, { language }: Wanted): Listener => ({ ownerId: user.id, postId: post.id, language: language ?? languageOf(messages) });
 
 /** Failures the owner can act on by saying something else; pressing Try again would only repeat them. */
 const FINAL = new Set(["nothing_changed", "photo_not_used", "scope_mismatch", "invalid_input", "trial_exhausted", "word_edit_limit_reached", "redesign_limit_reached", "change_limit_reached", "post_changed", "illustration_off"]);
@@ -69,7 +71,7 @@ function slideWith(numbers: string[], words: string[][]): number | null {
  */
 export async function change(state: State, wanted: Wanted, handOver: HandOver): Promise<void> {
   const { user, post } = state;
-  const to = listenerOf(state);
+  const to = listenerOf(state, wanted);
   const words = slideWords(post.slides);
   const { part, request, said, assetIds, second } = wanted;
   let made: string | undefined;
@@ -106,7 +108,7 @@ export async function change(state: State, wanted: Wanted, handOver: HandOver): 
 async function changePictures(state: State, wanted: Wanted, slides: { slide: number | null; request: string }, first: string | undefined, handOver: HandOver): Promise<void> {
   const { user, brand } = state;
   const postId = state.post.id;
-  const to = listenerOf(state);
+  const to = listenerOf(state, wanted);
   const runId = newRunId();
   const progress = startProgress("render");
   const post = await updatePost(user.id, postId, { status: "rendering", runId, error: null, progress }, ["ready"]);
